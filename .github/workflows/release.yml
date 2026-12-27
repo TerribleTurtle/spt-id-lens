@@ -64,10 +64,17 @@ jobs:
               }
           } elseif ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
               $isDryRun = if ($env:INPUT_DRY_RUN -eq "false") { "false" } else { "true" }
-              if ($env:GITHUB_REF -ne "refs/heads/main" -and -not $env:GITHUB_REF.StartsWith("refs/tags/v")) {
-                  throw "Manual release dispatch must run from 'main' or a 'v*' tag (got '$($env:GITHUB_REF)')."
+              $expectedTag = "v$version"
+              if ($env:GITHUB_REF -eq "refs/heads/main") {
+                  $tag = $expectedTag
+              } elseif ($env:GITHUB_REF.StartsWith("refs/tags/")) {
+                  $tag = $env:GITHUB_REF.Substring("refs/tags/".Length)
+                  if ($tag -cne $expectedTag) {
+                      throw "Dispatched tag '$tag' does not match expected '$expectedTag' from package.json."
+                  }
+              } else {
+                  throw "Manual release dispatch must run from 'main' or tag '$expectedTag' (got '$($env:GITHUB_REF)')."
               }
-              $tag = "v$version"
           } else {
               throw "Unsupported release trigger: $($env:GITHUB_EVENT_NAME) ($($env:GITHUB_REF))."
           }
@@ -273,7 +280,7 @@ jobs:
     needs:
       - build
       - github-release
-    if: needs.build.outputs.dry_run != 'true'
+    if: needs.build.outputs.dry_run != 'true' && needs.build.outputs.prerelease != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -323,21 +330,25 @@ jobs:
     needs:
       - build
       - github-release
-    if: needs.build.outputs.dry_run != 'true'
+    if: needs.build.outputs.dry_run != 'true' && needs.build.outputs.prerelease != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Setup Node.js 22
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+          cache: "npm"
 
-      - name: Install Pinned ovsx CLI Without Lifecycle Scripts
-        run: |
-          set -euo pipefail
-          npm install --prefix "${RUNNER_TEMP}/ovsx-cli" --no-save --ignore-scripts ovsx@1.5.0
+      - name: Install Lockfile Tooling Without Lifecycle Scripts
+        run: npm ci --ignore-scripts
 
       - name: Download Release Assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -360,6 +371,6 @@ jobs:
             echo "Missing OVSX_PAT repository secret. Configure OVSX_PAT before publishing." >&2
             exit 1
           fi
-          "${RUNNER_TEMP}/ovsx-cli/node_modules/.bin/ovsx" publish \
+          ./node_modules/.bin/ovsx publish \
             "./release-assets/spt-id-lens-${VERSION}.vsix" \
             --skip-duplicate
