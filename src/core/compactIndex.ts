@@ -102,10 +102,11 @@ export function formatHoverMarkdown(
   lines.push(badges.join(' · '));
 
   const detailRows: string[] = [];
-  if (entity.parentName || entity.parentId) {
+  const resolvedParentName = entity.parentName || options.actions?.parentEntity?.name;
+  if (resolvedParentName || entity.parentId) {
     const safeParentId = sanitizeCodeSpan(entity.parentId ?? '');
-    const parentText = entity.parentName
-      ? `${escapeMdSingleLine(entity.parentName)} (\`${safeParentId}\`)`
+    const parentText = resolvedParentName
+      ? `${escapeMdSingleLine(resolvedParentName)} (\`${safeParentId}\`)`
       : `\`${safeParentId}\``;
     detailRows.push(`**Parent:** ${parentText}`);
   }

@@ -208,14 +208,27 @@ export class InlineLabelsController implements vscode.Disposable {
         lookup,
       });
 
-      const options: vscode.DecorationOptions[] = labels.map((item) => ({
-        range: new vscode.Range(item.line, item.startCol, item.line, item.endCol),
-        renderOptions: {
-          after: {
-            contentText: stripComments ? `/* ${item.label} */` : `[${item.label}]`,
+      const options: vscode.DecorationOptions[] = labels.map((item) => {
+        let endCol = item.endCol;
+        if (stripComments && item.startCol > 0 && item.line < doc.lineCount) {
+          const lineText = doc.lineAt(item.line).text;
+          const openQuote = lineText.charAt(item.startCol - 1);
+          if (
+            (openQuote === '"' || openQuote === '\'') &&
+            lineText.charAt(item.endCol) === openQuote
+          ) {
+            endCol = item.endCol + 1;
+          }
+        }
+        return {
+          range: new vscode.Range(item.line, item.startCol, item.line, endCol),
+          renderOptions: {
+            after: {
+              contentText: stripComments ? `/* ${item.label} */` : `[${item.label}]`,
+            },
           },
-        },
-      }));
+        };
+      });
       editor.setDecorations(this.decorationType, options);
       this.appliedLabelsByUri.set(docKey, labels);
     }

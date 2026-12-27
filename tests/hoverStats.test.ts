@@ -657,6 +657,26 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     expect(questMd).toContain('**Parent:** Prapor');
     expect(questMd).not.toContain('**Trader:** Prapor');
 
+    // Hover falls back to actions.parentEntity.name when entity.parentName is absent (e.g. Customizations)
+    const custMd = formatHoverMarkdown(
+      {
+        id: '5d1f566d86f7744bcd13459a',
+        kind: 'customization',
+        name: 'BEAR Black Lynx',
+        parentId: '5cc0868e14c02e000c6bea68',
+      },
+      {
+        actions: {
+          parentEntity: {
+            id: '5cc0868e14c02e000c6bea68',
+            kind: 'customizationNode',
+            name: 'Body',
+          },
+        },
+      }
+    );
+    expect(custMd).toContain('**Parent:** Body (`5cc0868e14c02e000c6bea68`)');
+
     // String-encoded productionTime parses cleanly for live/snapshot parity
     const strRecipeMeta = buildHideoutRecipeHoverMeta({ productionTime: '3600' });
     expect(strRecipeMeta['Craft Time']).toBe('1h');
