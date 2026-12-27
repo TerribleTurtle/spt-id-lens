@@ -18,8 +18,8 @@ This document captures alternative user perspectives, concrete gaps observed in 
 | [IDEA-10](#idea-10-expanded-c-and-spt-45-schema-autocomplete--constant-helpers) | Expanded SPT 4–5 C#/JSON autocomplete & inline-comment Refactor Action | SPT 4–5 C# Server Mod Authors | Phase 5 (never offers `//` in strict `.json`) | `Promoted` |
 | [IDEA-11](#idea-11-watch-valid-id-code-actions-for-modwatchjsonc) | "Add to `watchedIds` / `watchedParents`" Refactor Code Actions | `spt-data-diff` Users / Maintainers | Phase 5 (in-memory `watchProfile` gate, zero `existsSync`) | `Promoted` |
 | [IDEA-12](#idea-12-spt-data-diff-report--two-snapshot-upgrade-overlay) | `spt-data-diff` report / two-snapshot upgrade overlay | SPT Upgrade Maintainers | Cut — duplicates `spt-data-diff --format sarif` | `Refuted` |
-| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) | Multi-Mod / Framework Authors | Post-v1 (needs trust/UNC guards + external watchers) | `Deferred` |
-| [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline CLI / MCP server over pure `src/core` | AI Coding Agents & Automation | Post-v1 (separate npm package lifecycle) | `Deferred` |
+| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) & `user/mods/` indexing | Multi-Mod / Framework Authors | Workbench Phase 3 (opt-in, Workspace Trust-gated) | `Promoted` |
+| [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline bundled stdio MCP server over pure `src/core` | AI Coding Agents & Automation | Workbench Phase 5 (zero-dep `dist/mcp-server.js` in `.vsix`) | `Promoted` |
 | [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Post-v1 (high multi-IDE client maintenance cost) | `Deferred` |
 
 ---
@@ -125,18 +125,18 @@ This document captures alternative user perspectives, concrete gaps observed in 
 ---
 
 ### IDEA-13: Opt-In Multi-Mod Dependency `.sptids` Files
-- **Status:** `Deferred` (Post-v1)
+- **Status:** `Promoted` (Workbench Phase 3)
 - **Perspective:** Authors building compatibility patches for large mod packs (WTT, Realism, custom traders).
 - **Current Gap:** Workspaces only load `.sptids*` files inside open workspace folders.
-- **Decision Notes:** **Deferred.** Wait for post-v1 community adoption of `.sptids` conventions before adding external path settings (`extraIdFiles`), which require `vscode.workspace.isTrusted` UNC/path-traversal guards and external `RelativePattern` file watchers.
+- **Decision Notes:** **Promoted** into unreleased `v0.1.0` Workbench Phase 3 as opt-in resource-scoped `sptIdLens.extraIdFiles` + `sptIdLens.indexInstalledMods` (default `false`), both strictly gated on `vscode.workspace.isTrusted` with non-symlink/non-UNC/size caps, worker-side WTT `db/*` indexing, and one-click `"Export .sptids.jsonc from Mod"`.
 
 ---
 
 ### IDEA-14: Offline CLI & MCP Server Companion over `src/core`
-- **Status:** `Deferred` (Post-v1)
+- **Status:** `Promoted` (Workbench Phase 5)
 - **Perspective:** Modders using AI coding assistants that hallucinate 24-hex SPT MongoIds.
 - **Current Gap:** `src/core/**` is pure TypeScript but exposed only inside the VS Code extension.
-- **Decision Notes:** **Deferred.** Requires a separate npm distribution/versioning lifecycle and overlaps partly with `spt-data-diff` CLI. Keeping `src/core/**` strictly `vscode`-free preserves this option at zero pre-v1 cost.
+- **Decision Notes:** **Promoted** into unreleased `v0.1.0` Workbench Phase 5 as a zero-dependency read-only stdio JSON-RPC 2.0 MCP server bundled to `dist/mcp-server.js` inside the `.vsix` (preserving `engines.vscode: "^1.85.0"` and the `< 500 KB` `.vsix` cap), plus a `"Copy MCP Server Config"` command and `package.json` `bin` entry.
 
 ---
 
