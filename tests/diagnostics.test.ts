@@ -7,8 +7,10 @@ import {
   collectWorkspaceSelfIds,
   discoverScannableWorkspaceFiles,
   evaluateFileDiagnostics,
+  evaluateSptIdsShadowDiagnostics,
   scanWorkspaceForDiagnostics,
   UNKNOWN_ID_DIAGNOSTIC_CODE,
+  VANILLA_SHADOW_DIAGNOSTIC_CODE,
 } from '../src/core/diagnosticsEngine.js';
 import { detectDataSource, readDotEnvValue, resolveSptDataPaths } from '../src/core/paths.js';
 import {
@@ -607,5 +609,61 @@ describe('False-positive guards, self-IDs, and precedence', () => {
     expect(scan.filesScanned).toBeGreaterThan(0);
     expect(scan.results).toEqual([]);
     expect(scan.totalDiagnostics).toBe(0);
+  });
+
+  it('emits sptIdLens.vanillaShadow warnings in .sptids* files when an entry shadows a vanilla catalog ID', () => {
+    const index = loadFixtureIndex();
+    const sptIdsText = [
+      '{',
+      '  // 100000000000000000000002 in comment must NOT trigger',
+      '  "schemaVersion": 1,',
+      '  "100000000000000000000002": "Accidental Vanilla Shadow",',
+      '  "cccccccccccc000000000001": {',
+      '    "name": "Valid Custom Item",',
+      '    "description": "Cloned from 100000000000000000000002"',
+      '  },',
+      '  "100000000000000000000003": "Shadows Vanilla Slot"',
+      '}',
+      '',
+    ].join('\n');
+
+    const diags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/.sptids.jsonc',
+      workspaceRoot: 'C:/mod',
+      text: sptIdsText,
+      isSptWorkspace: true,
+      index,
+    });
+    expect(diags).toHaveLength(2);
+    expect(diags[0]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(diags[0]?.id).toBe('100000000000000000000002');
+    expect(diags[0]?.line).toBe(3);
+    expect(diags[0]?.startCol).toBe(3);
+    expect(diags[0]?.endCol).toBe(27);
+    expect(diags[0]?.message).toContain('Test Carbines Mk1');
+
+    expect(diags[1]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(diags[1]?.id).toBe('100000000000000000000003');
+    expect(diags[1]?.line).toBe(8);
+
+    // Non-SPT workspace or skipped runtime dir stays quiet
+    expect(
+      evaluateSptIdsShadowDiagnostics({
+        filePath: 'C:/mod/.sptids.jsonc',
+        workspaceRoot: 'C:/mod',
+        text: sptIdsText,
+        isSptWorkspace: false,
+        index,
+      })
+    ).toEqual([]);
+    expect(
+      evaluateFileDiagnostics({
+        filePath: 'C:/game/SPT_Data/.sptids.jsonc',
+        workspaceRoot: 'C:/game',
+        text: sptIdsText,
+        isSptWorkspace: true,
+        index,
+      })
+    ).toEqual([]);
   });
 });

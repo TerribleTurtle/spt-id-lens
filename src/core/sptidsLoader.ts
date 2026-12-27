@@ -1,6 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
+import {
+  applyEdits,
+  modify,
+  parseTree,
+  type FormattingOptions,
+  type ParseError,
+} from 'jsonc-parser';
 import { getNonEmptyString, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
 import { isSkippedRelativeDir, resolveNearestWorkspaceConfigFile } from './scanner.js';
 import { ENTITY_KIND_LABELS, type CompactEntity, type EntityKind } from './types.js';
@@ -10,6 +16,94 @@ export const SPTIDS_FILENAMES: readonly string[] = [
   '.sptids.json',
   '.sptids.jsonc',
 ];
+
+export interface SptIdsKeyLocation {
+  id: string;
+  raw: string;
+  line: number;
+  startCol: number;
+  endCol: number;
+}
+
+export function isSptIdsFilename(filePath: string): boolean {
+  const fileName = basename(filePath.replace(/\\/g, '/')).toLowerCase();
+  return SPTIDS_FILENAMES.includes(fileName);
+}
+
+function buildLineStarts(text: string): number[] {
+  const starts: number[] = [0];
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      starts.push(i + 1);
+    }
+  }
+  return starts;
+}
+
+function offsetToLineCol(lineStarts: readonly number[], offset: number): { line: number; col: number } {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((lineStarts[mid] ?? 0) <= offset) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return { line: lo, col: offset - (lineStarts[lo] ?? 0) };
+}
+
+/**
+ * Extracts exact 0-based line/column positions for all root 24-hex MongoId entry keys
+ * in a `.sptids*` JSON/JSONC document (ignoring comments, `$schema`, `schemaVersion`, and values).
+ */
+export function extractSptIdsKeyLocations(text: string): SptIdsKeyLocation[] {
+  const errors: ParseError[] = [];
+  const root = parseTree(text, errors, { allowTrailingComma: true });
+  if (!root || root.type !== 'object' || !root.children) {
+    return [];
+  }
+
+  const lineStarts = buildLineStarts(text);
+  const locations: SptIdsKeyLocation[] = [];
+
+  for (const prop of root.children) {
+    if (prop.type !== 'property' || !prop.children || prop.children.length === 0) {
+      continue;
+    }
+    const keyNode = prop.children[0];
+    if (!keyNode || keyNode.type !== 'string' || typeof keyNode.value !== 'string') {
+      continue;
+    }
+    if (keyNode.value === '$schema' || keyNode.value === 'schemaVersion') {
+      continue;
+    }
+    const id = normalizeMongoId(keyNode.value);
+    if (!id) {
+      continue;
+    }
+
+    const tokenText = text.slice(keyNode.offset, keyNode.offset + keyNode.length);
+    const hasQuotes = tokenText.length >= 2 && tokenText.startsWith('"') && tokenText.endsWith('"');
+    const startOffset = hasQuotes ? keyNode.offset + 1 : keyNode.offset;
+    const endOffset = hasQuotes ? keyNode.offset + keyNode.length - 1 : keyNode.offset + keyNode.length;
+    const start = offsetToLineCol(lineStarts, startOffset);
+    const end = offsetToLineCol(lineStarts, endOffset);
+    if (start.line !== end.line) {
+      continue;
+    }
+    locations.push({
+      id,
+      raw: keyNode.value,
+      line: start.line,
+      startCol: start.col,
+      endCol: end.col,
+    });
+  }
+
+  return locations;
+}
 
 const DEFAULT_FORMATTING: FormattingOptions = {
   tabSize: 2,

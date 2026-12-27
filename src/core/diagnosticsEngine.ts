@@ -2,17 +2,23 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { CompactIndex } from './compactIndex.js';
 import {
+  hasSkippedDirectorySegment,
   isGeneratedSptDataDiffArtifact,
   isSkippedRelativeDir,
   scanMongoIdOccurrences,
   shouldSkipPathForDiagnostics,
 } from './scanner.js';
 import { extractSelfIdsFromFile } from './selfIds.js';
-import { loadWorkspaceSptIds } from './sptidsLoader.js';
-import type { CompactEntity } from './types.js';
+import {
+  extractSptIdsKeyLocations,
+  isSptIdsFilename,
+  loadWorkspaceSptIds,
+} from './sptidsLoader.js';
+import { ENTITY_KIND_LABELS, type CompactEntity } from './types.js';
 import { loadWorkspaceWatchProfiles } from './watchProfile.js';
 
 export const UNKNOWN_ID_DIAGNOSTIC_CODE = 'sptIdLens.unknownId';
+export const VANILLA_SHADOW_DIAGNOSTIC_CODE = 'sptIdLens.vanillaShadow';
 
 export interface UnknownIdDiagnostic {
   code: typeof UNKNOWN_ID_DIAGNOSTIC_CODE;
@@ -24,7 +30,20 @@ export interface UnknownIdDiagnostic {
   message: string;
 }
 
-export type CatalogIdLookup = Pick<CompactIndex, 'hasCatalogId'>;
+export interface VanillaShadowDiagnostic {
+  code: typeof VANILLA_SHADOW_DIAGNOSTIC_CODE;
+  id: string;
+  raw: string;
+  line: number;
+  startCol: number;
+  endCol: number;
+  message: string;
+}
+
+export type FileDiagnostic = UnknownIdDiagnostic | VanillaShadowDiagnostic;
+
+export type CatalogIdLookup = Pick<CompactIndex, 'hasCatalogId'> &
+  Partial<Pick<CompactIndex, 'get'>>;
 
 export interface EvaluateDiagnosticsInput {
   filePath: string;
@@ -38,11 +57,70 @@ export interface EvaluateDiagnosticsInput {
   workspaceSelfIds?: ReadonlySet<string>;
 }
 
-export function evaluateFileDiagnostics(
-  input: EvaluateDiagnosticsInput
-): UnknownIdDiagnostic[] {
+export interface EvaluateSptIdsShadowInput {
+  filePath: string;
+  workspaceRoot?: string;
+  text: string;
+  isSptWorkspace: boolean;
+  index: CatalogIdLookup;
+}
+
+export function evaluateSptIdsShadowDiagnostics(
+  input: EvaluateSptIdsShadowInput
+): VanillaShadowDiagnostic[] {
   if (!input.isSptWorkspace) {
     return [];
+  }
+  if (!isSptIdsFilename(input.filePath)) {
+    return [];
+  }
+  if (hasSkippedDirectorySegment(input.filePath, input.workspaceRoot)) {
+    return [];
+  }
+
+  const locations = extractSptIdsKeyLocations(input.text);
+  if (locations.length === 0) {
+    return [];
+  }
+
+  const diagnostics: VanillaShadowDiagnostic[] = [];
+  for (const loc of locations) {
+    if (!input.index.hasCatalogId(loc.id)) {
+      continue;
+    }
+    const entity = input.index.get?.(loc.id);
+    const message = entity
+      ? `ID "${loc.raw}" shadows vanilla SPT ${ENTITY_KIND_LABELS[entity.kind] ?? entity.kind} "${entity.name}". Vanilla database entries take precedence over .sptids.`
+      : `ID "${loc.raw}" shadows a vanilla SPT catalog ID. Vanilla database entries take precedence over .sptids.`;
+
+    diagnostics.push({
+      code: VANILLA_SHADOW_DIAGNOSTIC_CODE,
+      id: loc.id,
+      raw: loc.raw,
+      line: loc.line,
+      startCol: loc.startCol,
+      endCol: loc.endCol,
+      message,
+    });
+  }
+
+  return diagnostics;
+}
+
+export function evaluateFileDiagnostics(
+  input: EvaluateDiagnosticsInput
+): FileDiagnostic[] {
+  if (!input.isSptWorkspace) {
+    return [];
+  }
+  if (isSptIdsFilename(input.filePath)) {
+    return evaluateSptIdsShadowDiagnostics({
+      filePath: input.filePath,
+      workspaceRoot: input.workspaceRoot,
+      text: input.text,
+      isSptWorkspace: input.isSptWorkspace,
+      index: input.index,
+    });
   }
   if (shouldSkipPathForDiagnostics(input.filePath, input.workspaceRoot)) {
     return [];
@@ -96,7 +174,7 @@ export function evaluateFileDiagnostics(
 
 export interface WorkspaceScanFileResult {
   filePath: string;
-  diagnostics: UnknownIdDiagnostic[];
+  diagnostics: FileDiagnostic[];
 }
 
 const EXTRA_WALK_SKIP_DIRS: ReadonlySet<string> = new Set([

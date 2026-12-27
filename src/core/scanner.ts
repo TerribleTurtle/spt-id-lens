@@ -240,24 +240,11 @@ export function isSupportedModExtension(filePath: string): boolean {
   return SUPPORTED_SCAN_EXTENSIONS.has(extname(lower));
 }
 
-export function shouldSkipPathForDiagnostics(
+export function hasSkippedDirectorySegment(
   filePath: string,
   workspaceRoot?: string
 ): boolean {
   const normalizedFull = filePath.replace(/\\/g, '/');
-  const fileName = basename(normalizedFull).toLowerCase();
-
-  if (
-    fileName.endsWith('.d.ts') ||
-    fileName.endsWith('.d.mts') ||
-    fileName.endsWith('.d.cts') ||
-    fileName.endsWith('.csproj') ||
-    fileName.endsWith('.dll') ||
-    SKIPPED_LOCKFILES.has(fileName) ||
-    SKIPPED_CONFIG_FILES.has(fileName)
-  ) {
-    return true;
-  }
 
   // When a workspaceRoot is provided, inspect ONLY workspace-relative directory segments
   // so workspaces living inside `.worktrees/`, `~/.local/`, or a `build/` ancestor still scan.
@@ -284,6 +271,32 @@ export function shouldSkipPathForDiagnostics(
     if (seg.startsWith('.') && seg !== '.' && seg !== '..') {
       return true;
     }
+  }
+
+  return false;
+}
+
+export function shouldSkipPathForDiagnostics(
+  filePath: string,
+  workspaceRoot?: string
+): boolean {
+  const normalizedFull = filePath.replace(/\\/g, '/');
+  const fileName = basename(normalizedFull).toLowerCase();
+
+  if (
+    fileName.endsWith('.d.ts') ||
+    fileName.endsWith('.d.mts') ||
+    fileName.endsWith('.d.cts') ||
+    fileName.endsWith('.csproj') ||
+    fileName.endsWith('.dll') ||
+    SKIPPED_LOCKFILES.has(fileName) ||
+    SKIPPED_CONFIG_FILES.has(fileName)
+  ) {
+    return true;
+  }
+
+  if (hasSkippedDirectorySegment(filePath, workspaceRoot)) {
+    return true;
   }
 
   return !isSupportedModExtension(filePath);

@@ -1,8 +1,117 @@
 import { shouldStripCommentsForInlineLabels } from './inlineLabelsCore.js';
-import { scanMongoIdOccurrences, type MongoIdOccurrence } from './scanner.js';
+import {
+  scanMongoIdOccurrences,
+  stripCommentsPreservingPositions,
+  type MongoIdOccurrence,
+} from './scanner.js';
 import type { CompactEntity } from './types.js';
 
 export type AnnotationStyle = 'block-comment' | 'bracket';
+
+const LINE_COMMENT_LANGUAGE_IDS = new Set([
+  'csharp',
+  'typescript',
+  'javascript',
+  'typescriptreact',
+  'javascriptreact',
+  'jsonc',
+]);
+
+const LINE_COMMENT_EXTENSIONS = new Set([
+  '.cs',
+  '.ts',
+  '.mts',
+  '.cts',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.jsonc',
+]);
+
+export interface InlineCommentAnnotationInput {
+  lineText: string;
+  tokenStartCol: number;
+  tokenEndCol: number;
+  ext: string;
+  languageId?: string;
+  entity: CompactEntity;
+}
+
+export interface InlineCommentAnnotationEdit {
+  insertCol: number;
+  text: string;
+  commentLabel: string;
+}
+
+/**
+ * Returns true only for C-style `//` comment-capable files/languages.
+ * Strictly forbids `.json` files and `json` language buffers so Refactor actions never break strict JSON.
+ */
+export function canAnnotateWithLineComment(ext: string, languageId?: string): boolean {
+  const lowerExt = ext.trim().toLowerCase();
+  const lowerLang = languageId?.trim().toLowerCase();
+
+  if (lowerExt === '.json' || lowerLang === 'json') {
+    return false;
+  }
+  if (lowerLang && !LINE_COMMENT_LANGUAGE_IDS.has(lowerLang)) {
+    return false;
+  }
+  if (lowerExt.length > 0 && !LINE_COMMENT_EXTENSIONS.has(lowerExt)) {
+    return false;
+  }
+  return Boolean(lowerLang || lowerExt);
+}
+
+/**
+ * Computes a single-line trailing `// <Name>` Refactor edit for a recognized 24-hex ID,
+ * returning `null` for strict `.json`, non-C-style files, tokens already inside comments,
+ * or lines that already have a trailing `//` comment.
+ */
+export function buildInlineCommentAnnotation(
+  input: InlineCommentAnnotationInput
+): InlineCommentAnnotationEdit | null {
+  if (!canAnnotateWithLineComment(input.ext, input.languageId)) {
+    return null;
+  }
+  const effectiveExt = input.ext.trim().length > 0 ? input.ext : '.jsonc';
+  const stripped = stripCommentsPreservingPositions(input.lineText, effectiveExt);
+
+  // Skip if the ID token itself is inside a comment
+  if (
+    stripped.slice(input.tokenStartCol, input.tokenEndCol) !==
+    input.lineText.slice(input.tokenStartCol, input.tokenEndCol)
+  ) {
+    return null;
+  }
+
+  // Skip if the line already has a trailing `//` comment after the token (outside string literals)
+  const rawAfter = input.lineText.slice(input.tokenEndCol);
+  const strippedAfter = stripped.slice(input.tokenEndCol);
+  for (let i = 0; i + 1 < rawAfter.length; i++) {
+    if (
+      rawAfter.charAt(i) === '/' &&
+      rawAfter.charAt(i + 1) === '/' &&
+      strippedAfter.charAt(i) === ' ' &&
+      strippedAfter.charAt(i + 1) === ' '
+    ) {
+      return null;
+    }
+  }
+
+  const rawLabel = (input.entity.name || input.entity.shortName || input.entity.id)
+    .replace(/\s+/g, ' ')
+    .trim();
+  const commentLabel = rawLabel.length > 80 ? `${rawLabel.slice(0, 77)}...` : rawLabel;
+  const separator =
+    input.lineText.endsWith(' ') || input.lineText.endsWith('\t') ? '' : ' ';
+
+  return {
+    insertCol: input.lineText.length,
+    text: `${separator}// ${commentLabel}`,
+    commentLabel,
+  };
+}
 
 export interface AnnotateSelectionInput {
   text: string;

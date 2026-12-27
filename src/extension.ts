@@ -45,6 +45,7 @@ export interface WorkspaceStateSnapshot {
   readonly customEntityCount: number;
   readonly ignoredIdCount: number;
   readonly watchedIdCount: number;
+  readonly watchedParentCount: number;
   readonly workspaceSelfIdCount: number;
   readonly loadedSptIdsFiles: readonly string[];
   readonly loadedWatchProfileFiles: readonly string[];
@@ -174,7 +175,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   };
 
   const hoverProvider = new SptHoverProvider(lookup);
-  const codeActionProvider = new SptCodeActionProvider();
+  const codeActionProvider = new SptCodeActionProvider(client, workspaceContext);
   const completionProvider = new SptCompletionProvider(client, workspaceContext);
   const docSelector: vscode.DocumentSelector = [{ scheme: 'file' }, { scheme: 'untitled' }];
 
@@ -288,6 +289,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
         customEntityCount: workspaceContext.getCustomEntities().size,
         ignoredIdCount: workspaceContext.getIgnoredIds().size,
         watchedIdCount: workspaceContext.getWatchedIds().size,
+        watchedParentCount: workspaceContext.getWatchedParents().size,
         workspaceSelfIdCount: workspaceContext.getWorkspaceSelfIds().size,
         loadedSptIdsFiles: [...workspaceContext.getLoadedSptIdsFiles()],
         loadedWatchProfileFiles: [...workspaceContext.getLoadedWatchProfileFiles()],

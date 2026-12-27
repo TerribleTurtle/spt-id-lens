@@ -6,6 +6,8 @@ import type { SptIdLensApi } from '../src/extension.js';
 
 const CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
 const CMD_IGNORE_WATCH = 'sptIdLens._addIgnoredIdToWatchProfile';
+const CMD_ADD_WATCHED_ID = 'sptIdLens._addWatchedIdToWatchProfile';
+const CMD_ADD_WATCHED_PARENT = 'sptIdLens._addWatchedParentToWatchProfile';
 
 async function waitFor<T>(
   fn: () => Promise<T | null | undefined> | T | null | undefined,
@@ -326,7 +328,7 @@ async function runSptWorkspaceMatrix(
     return ours.length === 0 ? true : null;
   });
 
-  // 5. Programmatic quickSearch insert
+  // 5. Programmatic quickSearch insert (bare, @parent: commented, and node descendants bulk insert)
   const qsDoc = await vscode.workspace.openTextDocument({ language: 'jsonc', content: '' });
   await vscode.window.showTextDocument(qsDoc);
   const insertedId = await vscode.commands.executeCommand<string | undefined>(
@@ -335,6 +337,211 @@ async function runSptWorkspaceMatrix(
   );
   assert.equal(insertedId, '100000000000000000000002');
   assert.equal(qsDoc.getText().trim(), '100000000000000000000002');
+
+  const qsCommentedDoc = await vscode.workspace.openTextDocument({ language: 'jsonc', content: '' });
+  await vscode.window.showTextDocument(qsCommentedDoc);
+  const insertedCommented = await vscode.commands.executeCommand<string | undefined>(
+    'sptIdLens.quickSearch',
+    { query: '@parent:Rifle', selectFirst: true, mode: 'commented' }
+  );
+  assert.equal(insertedCommented, '"100000000000000000000002", // Test Carbines Mk1');
+  assert.equal(
+    qsCommentedDoc.getText().trim(),
+    '"100000000000000000000002", // Test Carbines Mk1'
+  );
+
+  const qsBulkDoc = await vscode.workspace.openTextDocument({ language: 'jsonc', content: '' });
+  await vscode.window.showTextDocument(qsBulkDoc);
+  const insertedBulk = await vscode.commands.executeCommand<string | undefined>(
+    'sptIdLens.quickSearch',
+    {
+      query: 'Rifle Node',
+      selectId: '100000000000000000000001',
+      mode: 'descendants',
+    }
+  );
+  assert.equal(insertedBulk, '"100000000000000000000002", // Test Carbines Mk1');
+  assert.equal(qsBulkDoc.getText().trim(), '"100000000000000000000002", // Test Carbines Mk1');
+
+  // 5a. .sptids vanilla shadow warning (sptIdLens.vanillaShadow)
+  const originalSptIdsText = nestedSptIdsDoc.getText();
+  const shadowEdit = new vscode.WorkspaceEdit();
+  shadowEdit.replace(
+    nestedSptIdsDoc.uri,
+    new vscode.Range(0, 0, nestedSptIdsDoc.lineCount, 0),
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        '100000000000000000000002': 'Accidental Vanilla Shadow',
+        cccccccccccc000000000001: 'Host Smoke Custom Item',
+        aaaa00000000000000000001: 'Nested Dirty Custom',
+        deadbeefdeadbeefdeadbeef: 'Sole Loaded Fallback Custom',
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  await vscode.workspace.applyEdit(shadowEdit);
+  await vscode.window.showTextDocument(nestedSptIdsDoc);
+  const shadowDiags = await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(nestedSptIdsDoc.uri)
+      .filter((d) => d.source === 'SPT ID Lens' && d.code === 'sptIdLens.vanillaShadow');
+    return ours.length === 1 ? ours : null;
+  });
+  assert.ok(
+    shadowDiags[0]?.message.includes('Test Carbines Mk1'),
+    `Expected vanilla shadow message to cite Test Carbines Mk1, got: ${shadowDiags[0]?.message}`
+  );
+  // Restore clean Server/.sptids.jsonc and confirm shadow warning clears
+  const restoreSptIdsEdit = new vscode.WorkspaceEdit();
+  restoreSptIdsEdit.replace(
+    nestedSptIdsDoc.uri,
+    new vscode.Range(0, 0, nestedSptIdsDoc.lineCount, 0),
+    originalSptIdsText
+  );
+  await vscode.workspace.applyEdit(restoreSptIdsEdit);
+  await nestedSptIdsDoc.save();
+  await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(nestedSptIdsDoc.uri)
+      .filter((d) => d.source === 'SPT ID Lens');
+    return ours.length === 0 ? true : null;
+  });
+
+  // 5a2. SPT 4/5 C# autocomplete & Refactor Code Actions (inline comment + watchedIds/watchedParents)
+  const csScratchDoc = await vscode.workspace.openTextDocument({
+    language: 'csharp',
+    content: [
+      'public class Demo {',
+      '  public void Test() {',
+      '    var item = tables.Templates.Items[""];',
+      '    var nodeId = "100000000000000000000001";',
+      '    var itemId = "100000000000000000000002";',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  await vscode.window.showTextDocument(csScratchDoc);
+
+  const csCompletions = await vscode.commands.executeCommand<vscode.CompletionList>(
+    'vscode.executeCompletionItemProvider',
+    csScratchDoc.uri,
+    new vscode.Position(2, 39),
+    '"'
+  );
+  assert.ok(
+    csCompletions && csCompletions.items.length > 0,
+    'Expected C# Templates.Items[""] completions'
+  );
+
+  // Refactor actions on a node ID: inline comment + watchedIds + watchedParents
+  const nodeActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    csScratchDoc.uri,
+    new vscode.Range(3, 20, 3, 20)
+  );
+  const nodeTitles = (nodeActions ?? []).map((a) => a.title);
+  assert.ok(
+    nodeTitles.some((t) => t.includes('Annotate ID with inline comment')),
+    `Expected inline comment Refactor action in C#, got: ${nodeTitles.join(', ')}`
+  );
+  assert.ok(
+    nodeTitles.some((t) => t.includes('watchedIds in mod.watch.jsonc')),
+    `Expected watchedIds Refactor action, got: ${nodeTitles.join(', ')}`
+  );
+  assert.ok(
+    nodeTitles.some((t) => t.includes('watchedParents in mod.watch.jsonc')),
+    `Expected watchedParents Refactor action on node ID, got: ${nodeTitles.join(', ')}`
+  );
+
+  // Apply inline comment WorkspaceEdit directly and confirm idempotency
+  const inlineAction = (nodeActions ?? []).find((a) =>
+    a.title.includes('Annotate ID with inline comment')
+  );
+  assert.ok(inlineAction?.edit, 'Inline comment Refactor action must provide a WorkspaceEdit');
+  await vscode.workspace.applyEdit(inlineAction.edit);
+  assert.ok(
+    csScratchDoc.lineAt(3).text.includes('// Rifle Node'),
+    `Expected inline comment appended to line 3, got: ${csScratchDoc.lineAt(3).text}`
+  );
+  const afterCommentActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    csScratchDoc.uri,
+    new vscode.Range(3, 20, 3, 20)
+  );
+  assert.equal(
+    (afterCommentActions ?? []).some((a) => a.title.includes('Annotate ID with inline comment')),
+    false,
+    'Inline comment Refactor action must not offer duplicate // comments'
+  );
+
+  // Refactor actions on an item ID: watchedIds yes, watchedParents no
+  const itemActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    csScratchDoc.uri,
+    new vscode.Range(4, 20, 4, 20)
+  );
+  const itemTitles = (itemActions ?? []).map((a) => a.title);
+  assert.ok(
+    itemTitles.some((t) => t.includes('watchedIds in mod.watch.jsonc')),
+    `Expected watchedIds Refactor action on item ID, got: ${itemTitles.join(', ')}`
+  );
+  assert.equal(
+    itemTitles.some((t) => t.includes('watchedParents in mod.watch.jsonc')),
+    false,
+    'Item ID must not offer watchedParents Refactor action'
+  );
+
+  // Execute watchedIds & watchedParents commands and verify nested Server/mod.watch.jsonc updates cleanly
+  await vscode.commands.executeCommand(
+    CMD_ADD_WATCHED_ID,
+    nestedModDoc.uri,
+    '100000000000000000000002'
+  );
+  await vscode.commands.executeCommand(
+    CMD_ADD_WATCHED_PARENT,
+    nestedModDoc.uri,
+    '100000000000000000000001'
+  );
+  const updatedWatchText = readFileSync(nestedWatchPath, 'utf8');
+  assert.ok(updatedWatchText.includes('// keep nested watch comment'));
+  assert.ok(updatedWatchText.includes('"watchedIds"'));
+  assert.ok(updatedWatchText.includes('100000000000000000000002'));
+  assert.ok(updatedWatchText.includes('"watchedParents"'));
+  assert.ok(updatedWatchText.includes('100000000000000000000001'));
+  assert.ok(api.getWorkspaceState().watchedIdCount >= 1);
+  assert.ok(api.getWorkspaceState().watchedParentCount >= 1);
+
+  // Once watched, the Refactor actions MUST hide
+  const afterWatchNodeActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    csScratchDoc.uri,
+    new vscode.Range(3, 20, 3, 20)
+  );
+  assert.equal(
+    (afterWatchNodeActions ?? []).some((a) => a.title.includes('watchedParents in mod.watch.jsonc')),
+    false,
+    'watchedParents Refactor action must hide once already watched'
+  );
+
+  // Strict .json document MUST NEVER offer inline // comment Refactor action
+  const strictJsonDoc = await vscode.workspace.openTextDocument({
+    language: 'json',
+    content: '{\n  "_tpl": "100000000000000000000002"\n}\n',
+  });
+  await vscode.window.showTextDocument(strictJsonDoc);
+  const strictJsonActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    strictJsonDoc.uri,
+    new vscode.Range(1, 14, 1, 14)
+  );
+  assert.equal(
+    (strictJsonActions ?? []).some((a) => a.title.includes('Annotate ID with inline comment')),
+    false,
+    'Strict .json must NEVER offer // inline comment Refactor action'
+  );
 
   // 5b. Plain-text .log inline labels (stripComments: false) + Copy Selection with Resolved Names
   const logPath = join(wsRoot, 'logs', 'server.log');
@@ -597,6 +804,23 @@ async function runNonSptGlobalScenario(
   assert.deepEqual(
     vscode.languages.getDiagnostics(appDoc.uri).filter((d) => d.source === 'SPT ID Lens'),
     []
+  );
+
+  // Strict .json + absent mod.watch.jsonc must never offer inline // comments or watchedIds actions
+  const nonSptActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    appDoc.uri,
+    new vscode.Range(1, 16, 1, 16)
+  );
+  assert.equal(
+    (nonSptActions ?? []).some((a) => a.title.includes('Annotate ID with inline comment')),
+    false,
+    'Strict .json must never offer inline // comment action'
+  );
+  assert.equal(
+    (nonSptActions ?? []).some((a) => a.title.includes('mod.watch.jsonc')),
+    false,
+    'Workspaces without a loaded mod.watch.jsonc must never offer watchedIds/watchedParents actions'
   );
 }
 

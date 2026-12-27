@@ -18,10 +18,13 @@ export interface ParsedWatchProfile {
   filePath?: string;
   schemaVersion: number;
   watchedIds: Set<string>;
+  watchedParents: Set<string>;
   ignoredIds: Set<string>;
   scanDirs: string[];
   excludeDirs: string[] | null;
 }
+
+export type WatchProfileTargetArray = 'watchedIds' | 'watchedParents';
 
 export function parseWatchProfileText(
   text: string,
@@ -34,6 +37,7 @@ export function parseWatchProfileText(
 
   const schemaVersion = getNumber(parsed, 'schemaVersion') ?? 2;
   const watchedIds = new Set<string>();
+  const watchedParents = new Set<string>();
   const ignoredIds = new Set<string>();
 
   const watchedArr = getArray(parsed, 'watchedIds');
@@ -43,6 +47,20 @@ export function parseWatchProfileText(
       if (id) {
         watchedIds.add(id);
       }
+    }
+  }
+
+  const watchedParentsArr = getArray(parsed, 'watchedParents');
+  if (watchedParentsArr) {
+    for (const item of watchedParentsArr) {
+      if (typeof item !== 'string') {
+        continue;
+      }
+      const trimmed = item.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      watchedParents.add(normalizeMongoId(trimmed) ?? trimmed);
     }
   }
 
@@ -77,6 +95,7 @@ export function parseWatchProfileText(
     filePath,
     schemaVersion,
     watchedIds,
+    watchedParents,
     ignoredIds,
     scanDirs,
     excludeDirs,
@@ -126,11 +145,13 @@ export function loadWorkspaceWatchProfiles(
   openFileOverrides?: ReadonlyMap<string, string>
 ): {
   watchedIds: Set<string>;
+  watchedParents: Set<string>;
   ignoredIds: Set<string>;
   filesLoaded: string[];
   warnings: string[];
 } {
   const watchedIds = new Set<string>();
+  const watchedParents = new Set<string>();
   const ignoredIds = new Set<string>();
   const filesLoaded: string[] = [];
   const warnings: string[] = [];
@@ -146,6 +167,9 @@ export function loadWorkspaceWatchProfiles(
         for (const id of profile.watchedIds) {
           watchedIds.add(id);
         }
+        for (const parent of profile.watchedParents) {
+          watchedParents.add(parent);
+        }
         for (const id of profile.ignoredIds) {
           ignoredIds.add(id);
         }
@@ -157,7 +181,7 @@ export function loadWorkspaceWatchProfiles(
     }
   }
 
-  return { watchedIds, ignoredIds, filesLoaded, warnings };
+  return { watchedIds, watchedParents, ignoredIds, filesLoaded, warnings };
 }
 
 export function resolveTargetWatchProfileFile(
@@ -174,17 +198,25 @@ export function resolveTargetWatchProfileFile(
   });
 }
 
-/**
- * Comment-safely adds an ID to `ignoredIds` in `mod.watch.jsonc` using jsonc-parser `modify()` / `applyEdits()`,
- * preserving all comments and watch-profile.v2.schema.json validity.
- */
-export function addIgnoredIdToWatchProfile(
+function addEntryToWatchProfileArray(
   existingText: string | null,
-  rawId: string
+  field: 'ignoredIds' | 'watchedIds' | 'watchedParents',
+  rawValue: string
 ): { updatedText: string; alreadyPresent: boolean } {
-  const id = normalizeMongoId(rawId);
-  if (!id) {
-    throw new Error(`Invalid 24-hex MongoId: ${rawId}`);
+  const requireMongoId = field !== 'watchedParents';
+  const normalizedId = normalizeMongoId(rawValue);
+  let value: string;
+  if (requireMongoId) {
+    if (!normalizedId) {
+      throw new Error(`Invalid 24-hex MongoId: ${rawValue}`);
+    }
+    value = normalizedId;
+  } else {
+    const trimmed = rawValue.trim();
+    if (trimmed.length === 0) {
+      throw new Error('Watched parent value cannot be empty.');
+    }
+    value = normalizedId ?? trimmed;
   }
 
   if (existingText === null || existingText.trim().length === 0) {
@@ -193,7 +225,7 @@ export function addIgnoredIdToWatchProfile(
         $schema: WATCH_PROFILE_V2_SCHEMA_URI,
         schemaVersion: 2,
         scanDirs: ['.'],
-        ignoredIds: [id],
+        [field]: [value],
       },
       null,
       2
@@ -206,21 +238,49 @@ export function addIgnoredIdToWatchProfile(
     throw new Error('Existing mod.watch.jsonc root is not a JSON object.');
   }
 
-  const existingIgnored = getArray(parsed, 'ignoredIds');
-  if (existingIgnored) {
-    for (const item of existingIgnored) {
-      if (normalizeMongoId(item) === id) {
+  const existingArray = getArray(parsed, field);
+  if (existingArray) {
+    const valueLower = value.toLowerCase();
+    for (const item of existingArray) {
+      if (normalizedId) {
+        if (normalizeMongoId(item) === normalizedId) {
+          return { updatedText: existingText, alreadyPresent: true };
+        }
+      } else if (typeof item === 'string' && item.trim().toLowerCase() === valueLower) {
         return { updatedText: existingText, alreadyPresent: true };
       }
     }
-    const edits = modify(existingText, ['ignoredIds', -1], id, {
+    const edits = modify(existingText, [field, -1], value, {
       formattingOptions: DEFAULT_FORMATTING,
     });
     return { updatedText: applyEdits(existingText, edits), alreadyPresent: false };
   }
 
-  const edits = modify(existingText, ['ignoredIds'], [id], {
+  const edits = modify(existingText, [field], [value], {
     formattingOptions: DEFAULT_FORMATTING,
   });
   return { updatedText: applyEdits(existingText, edits), alreadyPresent: false };
+}
+
+/**
+ * Comment-safely adds an ID to `ignoredIds` in `mod.watch.jsonc` using jsonc-parser `modify()` / `applyEdits()`,
+ * preserving all comments and watch-profile.v2.schema.json validity.
+ */
+export function addIgnoredIdToWatchProfile(
+  existingText: string | null,
+  rawId: string
+): { updatedText: string; alreadyPresent: boolean } {
+  return addEntryToWatchProfileArray(existingText, 'ignoredIds', rawId);
+}
+
+/**
+ * Comment-safely adds an ID or parent node to `watchedIds` / `watchedParents` in `mod.watch.jsonc`
+ * using jsonc-parser `modify()` / `applyEdits()`, preserving all comments and schema v2 validity.
+ */
+export function addWatchedTargetToWatchProfile(
+  existingText: string | null,
+  target: WatchProfileTargetArray,
+  rawValue: string
+): { updatedText: string; alreadyPresent: boolean } {
+  return addEntryToWatchProfileArray(existingText, target, rawValue);
 }

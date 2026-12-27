@@ -1,65 +1,169 @@
 import { existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname, extname } from 'node:path';
 import * as vscode from 'vscode';
+import { buildInlineCommentAnnotation } from '../core/annotateSelection.js';
+import { extractMongoIdAtColumn } from '../core/compactIndex.js';
 import { UNKNOWN_ID_DIAGNOSTIC_CODE } from '../core/diagnosticsEngine.js';
 import { resolveTargetSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
 import {
   addIgnoredIdToWatchProfile,
+  addWatchedTargetToWatchProfile,
   resolveTargetWatchProfileFile,
+  WATCH_PROFILE_FILENAME,
+  type WatchProfileTargetArray,
 } from '../core/watchProfile.js';
+import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export const INTERNAL_CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
 export const INTERNAL_CMD_IGNORE_WATCH = 'sptIdLens._addIgnoredIdToWatchProfile';
+export const INTERNAL_CMD_ADD_WATCHED_ID = 'sptIdLens._addWatchedIdToWatchProfile';
+export const INTERNAL_CMD_ADD_WATCHED_PARENT = 'sptIdLens._addWatchedParentToWatchProfile';
 
 export interface AddCustomIdOptions {
   label?: string;
 }
 
 export class SptCodeActionProvider implements vscode.CodeActionProvider {
-  public static readonly providedCodeActionKinds = [vscode.CodeActionKind.QuickFix];
+  public static readonly providedCodeActionKinds = [
+    vscode.CodeActionKind.QuickFix,
+    vscode.CodeActionKind.Refactor,
+  ];
+
+  public constructor(
+    private readonly client: IndexClient,
+    private readonly workspaceContext: WorkspaceContext
+  ) {}
 
   public provideCodeActions(
     document: vscode.TextDocument,
-    _range: vscode.Range | vscode.Selection,
+    range: vscode.Range | vscode.Selection,
     context: vscode.CodeActionContext
   ): vscode.CodeAction[] {
     const actions: vscode.CodeAction[] = [];
 
-    for (const diag of context.diagnostics) {
-      if (diag.code !== UNKNOWN_ID_DIAGNOSTIC_CODE) {
-        continue;
-      }
-      const rawId = document.getText(diag.range).trim();
-      if (!/^[0-9a-fA-F]{24}$/.test(rawId)) {
-        continue;
-      }
-      const id = rawId.toLowerCase();
+    const wantsQuickFix =
+      !context.only || context.only.intersects(vscode.CodeActionKind.QuickFix);
+    const wantsRefactor =
+      !context.only || context.only.intersects(vscode.CodeActionKind.Refactor);
 
-      const addSptIdAction = new vscode.CodeAction(
-        `SPT ID Lens: Add "${id}" to .sptids.jsonc`,
-        vscode.CodeActionKind.QuickFix
-      );
-      addSptIdAction.diagnostics = [diag];
-      addSptIdAction.isPreferred = true;
-      addSptIdAction.command = {
-        command: INTERNAL_CMD_ADD_SPTID,
-        title: `Add ${id} to .sptids.jsonc`,
-        arguments: [document.uri, id],
-      };
-      actions.push(addSptIdAction);
+    if (wantsQuickFix) {
+      for (const diag of context.diagnostics) {
+        if (diag.code !== UNKNOWN_ID_DIAGNOSTIC_CODE) {
+          continue;
+        }
+        const rawId = document.getText(diag.range).trim();
+        if (!/^[0-9a-fA-F]{24}$/.test(rawId)) {
+          continue;
+        }
+        const id = rawId.toLowerCase();
 
-      const ignoreAction = new vscode.CodeAction(
-        `SPT ID Lens: Ignore "${id}" in mod.watch.jsonc`,
-        vscode.CodeActionKind.QuickFix
-      );
-      ignoreAction.diagnostics = [diag];
-      ignoreAction.command = {
-        command: INTERNAL_CMD_IGNORE_WATCH,
-        title: `Ignore ${id} in mod.watch.jsonc`,
-        arguments: [document.uri, id],
-      };
-      actions.push(ignoreAction);
+        const addSptIdAction = new vscode.CodeAction(
+          `SPT ID Lens: Add "${id}" to .sptids.jsonc`,
+          vscode.CodeActionKind.QuickFix
+        );
+        addSptIdAction.diagnostics = [diag];
+        addSptIdAction.isPreferred = true;
+        addSptIdAction.command = {
+          command: INTERNAL_CMD_ADD_SPTID,
+          title: `Add ${id} to .sptids.jsonc`,
+          arguments: [document.uri, id],
+        };
+        actions.push(addSptIdAction);
+
+        const ignoreAction = new vscode.CodeAction(
+          `SPT ID Lens: Ignore "${id}" in mod.watch.jsonc`,
+          vscode.CodeActionKind.QuickFix
+        );
+        ignoreAction.diagnostics = [diag];
+        ignoreAction.command = {
+          command: INTERNAL_CMD_IGNORE_WATCH,
+          title: `Ignore ${id} in mod.watch.jsonc`,
+          arguments: [document.uri, id],
+        };
+        actions.push(ignoreAction);
+      }
+    }
+
+    if (wantsRefactor && range.start.line === range.end.line) {
+      const lineText = document.lineAt(range.start.line).text;
+      let token = extractMongoIdAtColumn(lineText, range.start.character);
+      if (!token && !range.isEmpty && range.start.character + 1 < range.end.character) {
+        token = extractMongoIdAtColumn(lineText, range.start.character + 1);
+      }
+
+      if (token) {
+        const vanilla = this.client.getIndex()?.get(token.id);
+        const entity = vanilla ?? this.workspaceContext.getCustomEntity(token.id);
+
+        if (entity) {
+          const ext = document.uri.scheme === 'file' ? extname(document.uri.fsPath) : '';
+          const commentEdit = buildInlineCommentAnnotation({
+            lineText,
+            tokenStartCol: token.startCol,
+            tokenEndCol: token.endCol,
+            ext,
+            languageId: document.languageId,
+            entity,
+          });
+          if (commentEdit) {
+            const annotateAction = new vscode.CodeAction(
+              `SPT ID Lens: Annotate ID with inline comment (// ${commentEdit.commentLabel})`,
+              vscode.CodeActionKind.Refactor
+            );
+            annotateAction.isPreferred = false;
+            const wsEdit = new vscode.WorkspaceEdit();
+            wsEdit.insert(
+              document.uri,
+              new vscode.Position(range.start.line, commentEdit.insertCol),
+              commentEdit.text
+            );
+            annotateAction.edit = wsEdit;
+            actions.push(annotateAction);
+          }
+
+          // Strictly in-memory watch profile gate (zero existsSync in provideCodeActions)
+          const isEditingWatchProfile =
+            document.uri.scheme === 'file' &&
+            basename(document.uri.fsPath).toLowerCase() === WATCH_PROFILE_FILENAME;
+          if (
+            vanilla &&
+            !isEditingWatchProfile &&
+            this.workspaceContext.getLoadedWatchProfileFiles().length > 0
+          ) {
+            if (!this.workspaceContext.getWatchedIds().has(token.id)) {
+              const watchIdAction = new vscode.CodeAction(
+                `SPT ID Lens: Add "${token.id}" to watchedIds in mod.watch.jsonc`,
+                vscode.CodeActionKind.Refactor
+              );
+              watchIdAction.isPreferred = false;
+              watchIdAction.command = {
+                command: INTERNAL_CMD_ADD_WATCHED_ID,
+                title: `Add ${token.id} to watchedIds in mod.watch.jsonc`,
+                arguments: [document.uri, token.id],
+              };
+              actions.push(watchIdAction);
+            }
+
+            if (
+              vanilla.kind === 'node' &&
+              !this.workspaceContext.getWatchedParents().has(token.id)
+            ) {
+              const watchParentAction = new vscode.CodeAction(
+                `SPT ID Lens: Add "${token.id}" to watchedParents in mod.watch.jsonc`,
+                vscode.CodeActionKind.Refactor
+              );
+              watchParentAction.isPreferred = false;
+              watchParentAction.command = {
+                command: INTERNAL_CMD_ADD_WATCHED_PARENT,
+                title: `Add ${token.id} to watchedParents in mod.watch.jsonc`,
+                arguments: [document.uri, token.id],
+              };
+              actions.push(watchParentAction);
+            }
+          }
+        }
+      }
     }
 
     return actions;
@@ -214,5 +318,59 @@ export function registerQuickFixCommands(
     }
   );
 
-  return [addSptIdDisposable, ignoreWatchDisposable];
+  const updateWatchTarget = async (
+    docUri: vscode.Uri,
+    target: WatchProfileTargetArray,
+    id: string
+  ): Promise<void> => {
+    const folder = resolveTargetFolder(docUri);
+    if (!folder) {
+      void vscode.window.showWarningMessage(
+        'SPT ID Lens: Open a workspace folder to update mod.watch.jsonc.'
+      );
+      return;
+    }
+
+    const docPath = docUri.scheme === 'file' ? docUri.fsPath : undefined;
+    const targetPath = resolveTargetWatchProfileFile(
+      folder,
+      docPath,
+      workspaceContext.getLoadedWatchProfileFiles()
+    );
+    try {
+      const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) => {
+        const { updatedText, alreadyPresent } = addWatchedTargetToWatchProfile(
+          existing,
+          target,
+          id
+        );
+        return alreadyPresent ? null : updatedText;
+      });
+      if (applied) {
+        await workspaceContext.refresh();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      void vscode.window.showErrorMessage(
+        `SPT ID Lens: Failed to update mod.watch.jsonc: ${msg}`
+      );
+    }
+  };
+
+  const addWatchedIdDisposable = vscode.commands.registerCommand(
+    INTERNAL_CMD_ADD_WATCHED_ID,
+    (docUri: vscode.Uri, id: string) => updateWatchTarget(docUri, 'watchedIds', id)
+  );
+
+  const addWatchedParentDisposable = vscode.commands.registerCommand(
+    INTERNAL_CMD_ADD_WATCHED_PARENT,
+    (docUri: vscode.Uri, id: string) => updateWatchTarget(docUri, 'watchedParents', id)
+  );
+
+  return [
+    addSptIdDisposable,
+    ignoreWatchDisposable,
+    addWatchedIdDisposable,
+    addWatchedParentDisposable,
+  ];
 }

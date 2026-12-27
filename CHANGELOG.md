@@ -14,6 +14,9 @@
 - Plain-text inline labels (`stripComments: false`, `[Name]` rendering) for `.log`, `.txt`, `.md`, and untitled plain-text log pastes without emitting diagnostics on log/note files.
 - **Copy Selection with Resolved Names** (`sptIdLens.copySelectionWithNames`) using auto-by-file-type formatting (`/* Name */` in code/JSONC; `[Name]` in logs/plain text).
 - Worker-backed **Scan Workspace for Unknown IDs** (`sptIdLens.scanWorkspace` + Status Sidebar row) that skips SPT runtime/log/profile/cache directories, honors dirty open buffers, persists Problems diagnostics when tabs close, and updates or clears cleanly on edits and re-scans.
+- Quick Search `@parent:<node>` transitive non-`Node` descendant filtering and `QuickPickItem.buttons` (`"<id>", // Name` and bulk descendant insertion while preserving single-Enter bare ID insert).
+- `.sptids` vanilla-shadow diagnostics (`sptIdLens.vanillaShadow`) warning when a `.sptids*` entry key collides with a vanilla SPT catalog ID.
+- Expanded SPT 4/5 autocomplete (`parentId` -> `node`, `handbookParentId`, `cloneId`, `barter_scheme`, and C# `MongoId` casts, `Parse`, collection initializers, SPT table indexers, and `.Contains(...)` triggers) plus Refactor Code Actions for inline `// Name` comments (comment-capable files only, never strict `.json`) and comment-safe `watchedIds` / `watchedParents` additions in `mod.watch.jsonc`.
 - 6-layer verification & dogfooding harness: `fast-check` parser/scanner property fuzzing, `ajv` draft-07/2020-12 schema validation for `.sptids*` and `mod.watch.jsonc`, V8 coverage (`test:coverage`), skip-if-absent multi-snapshot & `spt-data-diff` differential corpus suite (`test:corpus`), read-only `SptIdLensApi` + optional programmatic command args, isolated Extension Host E2E matrix (`test:host`), black-box installed `.vsix` smoke (`test:vsix`), and `F5` / `install:local` local dogfooding.
 
 ### Fixed

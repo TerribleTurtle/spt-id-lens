@@ -10,6 +10,8 @@ import {
 } from '../src/core/sptidsLoader.js';
 import {
   addIgnoredIdToWatchProfile,
+  addWatchedTargetToWatchProfile,
+  loadWorkspaceWatchProfiles,
   parseWatchProfileText,
   resolveTargetWatchProfileFile,
   WATCH_PROFILE_V2_SCHEMA_URI,
@@ -189,5 +191,94 @@ describe('Comment-safe mod.watch.jsonc & .sptids.jsonc edits', () => {
     writeFileSync(deepWatch, '{"schemaVersion": 2}\n', 'utf8');
     expect(resolveTargetSptIdsFile(ws, deepMod, [serverSptIds, rootSptIds])).toBe(rootSptIds);
     expect(resolveTargetWatchProfileFile(ws, deepMod, [serverWatch, rootWatch])).toBe(rootWatch);
+  });
+
+  it('parses watchedParents and comment-safely adds watchedIds / watchedParents to mod.watch.jsonc', () => {
+    const initial = [
+      '{',
+      '  // Preserve top watch comment',
+      `  "$schema": "${WATCH_PROFILE_V2_SCHEMA_URI}",`,
+      '  "schemaVersion": 2,',
+      '  "scanDirs": ["."],',
+      '  "watchedParents": [',
+      '    "KeyMechanical",',
+      '    "100000000000000000000001"',
+      '  ],',
+      '  "watchedIds": [',
+      '    "100000000000000000000002"',
+      '  ]',
+      '}',
+      '',
+    ].join('\n');
+
+    const parsed = parseWatchProfileText(initial);
+    expect(parsed.watchedParents.has('KeyMechanical')).toBe(true);
+    expect(parsed.watchedParents.has('100000000000000000000001')).toBe(true);
+    expect(parsed.watchedIds.has('100000000000000000000002')).toBe(true);
+
+    // Add new watchedId
+    const addedId = addWatchedTargetToWatchProfile(
+      initial,
+      'watchedIds',
+      '100000000000000000000009'
+    );
+    expect(addedId.alreadyPresent).toBe(false);
+    expect(addedId.updatedText).toContain('// Preserve top watch comment');
+    expect(parseWatchProfileText(addedId.updatedText).watchedIds.has('100000000000000000000009')).toBe(
+      true
+    );
+
+    // Duplicate watchedId is a no-op (case-insensitive)
+    const dupId = addWatchedTargetToWatchProfile(
+      addedId.updatedText,
+      'watchedIds',
+      '100000000000000000000002'
+    );
+    expect(dupId.alreadyPresent).toBe(true);
+    expect(dupId.updatedText).toBe(addedId.updatedText);
+
+    // Add new watchedParent (24-hex node ID)
+    const addedParent = addWatchedTargetToWatchProfile(
+      addedId.updatedText,
+      'watchedParents',
+      '200000000000000000000001'
+    );
+    expect(addedParent.alreadyPresent).toBe(false);
+    expect(addedParent.updatedText).toContain('// Preserve top watch comment');
+    expect(
+      parseWatchProfileText(addedParent.updatedText).watchedParents.has('200000000000000000000001')
+    ).toBe(true);
+
+    // Duplicate watchedParent (both ID and template _name) is a no-op
+    expect(
+      addWatchedTargetToWatchProfile(
+        addedParent.updatedText,
+        'watchedParents',
+        '100000000000000000000001'
+      ).alreadyPresent
+    ).toBe(true);
+    expect(
+      addWatchedTargetToWatchProfile(addedParent.updatedText, 'watchedParents', 'keymechanical')
+        .alreadyPresent
+    ).toBe(true);
+
+    // Fresh file creation for watchedParents
+    const freshParent = addWatchedTargetToWatchProfile(
+      null,
+      'watchedParents',
+      '100000000000000000000001'
+    );
+    expect(freshParent.alreadyPresent).toBe(false);
+    const freshParsed = parseWatchProfileText(freshParent.updatedText);
+    expect(freshParsed.schemaVersion).toBe(2);
+    expect(freshParsed.watchedParents.has('100000000000000000000001')).toBe(true);
+
+    // Workspace loader aggregates watchedParents across folders
+    const ws = makeTempDir('spt-wp-parents-');
+    writeFileSync(join(ws, 'mod.watch.jsonc'), addedParent.updatedText, 'utf8');
+    const loaded = loadWorkspaceWatchProfiles([ws]);
+    expect(loaded.watchedParents.has('100000000000000000000001')).toBe(true);
+    expect(loaded.watchedParents.has('200000000000000000000001')).toBe(true);
+    expect(loaded.watchedParents.has('KeyMechanical')).toBe(true);
   });
 });

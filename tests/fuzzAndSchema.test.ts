@@ -22,7 +22,10 @@ import {
 } from '../src/core/scanner.js';
 import { upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
 import type { CompactEntity } from '../src/core/types.js';
-import { addIgnoredIdToWatchProfile } from '../src/core/watchProfile.js';
+import {
+  addIgnoredIdToWatchProfile,
+  addWatchedTargetToWatchProfile,
+} from '../src/core/watchProfile.js';
 
 const HEX_CHARS = '0123456789abcdefABCDEF';
 const HEX_CHAR_RE = /^[0-9a-fA-F]$/;
@@ -368,5 +371,49 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
     expect(validateWatchProfile({ schemaVersion: 1 })).toBe(false);
     expect(validateWatchProfile({ schemaVersion: 2, ignoredIds: ['not-24-hex'] })).toBe(false);
     expect(validateWatchProfile({ schemaVersion: 2, unknownField: true })).toBe(false);
+  });
+
+  it('validates all fresh and comment-preserving addWatchedTargetToWatchProfile mutations against watch-profile.v2.schema.json', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom<'watchedIds' | 'watchedParents'>('watchedIds', 'watchedParents'),
+        fc.array(mongoIdArb, { minLength: 1, maxLength: 5 }),
+        (target, ids) => {
+          const fresh = addWatchedTargetToWatchProfile(null, target, ids[0]!);
+          expect(fresh.alreadyPresent).toBe(false);
+          let text = fresh.updatedText;
+          expect(
+            validateWatchProfile(parseJsoncText(text, 'mod.watch.jsonc')),
+            JSON.stringify(validateWatchProfile.errors)
+          ).toBe(true);
+
+          for (const id of ids.slice(1)) {
+            text = addWatchedTargetToWatchProfile(text, target, id).updatedText;
+            expect(
+              validateWatchProfile(parseJsoncText(text, 'mod.watch.jsonc')),
+              JSON.stringify(validateWatchProfile.errors)
+            ).toBe(true);
+          }
+
+          let commented = [
+            '{',
+            '  // keep watched comment',
+            '  "schemaVersion": 2,',
+            '  "scanDirs": ["."]',
+            '}',
+            '',
+          ].join('\n');
+          for (const id of ids) {
+            commented = addWatchedTargetToWatchProfile(commented, target, id).updatedText;
+            expect(commented).toContain('// keep watched comment');
+            expect(
+              validateWatchProfile(parseJsoncText(commented, 'mod.watch.jsonc')),
+              JSON.stringify(validateWatchProfile.errors)
+            ).toBe(true);
+          }
+        }
+      ),
+      { numRuns: 40 }
+    );
   });
 });

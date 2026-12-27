@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { evaluateFileDiagnostics } from '../core/diagnosticsEngine.js';
+import { isSptIdsFilename } from '../core/sptidsLoader.js';
 import type { WorkspaceDiagnosticItem } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
 import { resolveDocumentScanExt } from './inlineLabels.js';
@@ -225,9 +226,14 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
         this.workspaceScanUris.set(uri.toString(), uri);
       }
 
-      // Re-evaluate open dirty or untitled documents so edits made during the worker scan stay fresh
+      // Re-evaluate open dirty, untitled, or .sptids* documents so edits made during the
+      // worker scan and .sptids vanilla-shadow warnings stay fresh
       for (const doc of vscode.workspace.textDocuments) {
-        if (doc.isDirty || doc.uri.scheme === 'untitled') {
+        if (
+          doc.isDirty ||
+          doc.uri.scheme === 'untitled' ||
+          (doc.uri.scheme === 'file' && isSptIdsFilename(doc.uri.fsPath))
+        ) {
           this.evaluateDocument(doc);
         }
       }

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildInlineCommentAnnotation,
+  canAnnotateWithLineComment,
+} from '../src/core/annotateSelection.js';
+import {
   analyzeCompletionContext,
   buildCompletionCandidates,
   MAX_ARRAY_LOOKBACK_LINES,
@@ -7,7 +11,12 @@ import {
   shouldOfferCompletions,
 } from '../src/core/completionEngine.js';
 import { generateMongoId } from '../src/core/mongoId.js';
-import { searchEntities } from '../src/core/search.js';
+import {
+  formatBulkDescendantsSnippet,
+  formatCommentedIdSnippet,
+  findTransitiveDescendants,
+  searchEntities,
+} from '../src/core/search.js';
 import type { CompactEntity } from '../src/core/types.js';
 
 function makeEntity(
@@ -101,6 +110,132 @@ describe('Search ranking & kind filters', () => {
       'cccccccccccc000000000001',
       'cccccccccccc000000000002',
     ]);
+  });
+
+  it('supports @parent:<node> filtering, cycle-safe transitive non-Node descendants, and snippet formatting', () => {
+    const hierarchy: CompactEntity[] = [
+      { id: '100000000000000000000000', kind: 'node', name: 'Weapon', source: 'vanilla' },
+      {
+        id: '100000000000000000000001',
+        kind: 'node',
+        name: 'AssaultRifle',
+        parentId: '100000000000000000000000',
+        parentName: 'Weapon',
+        source: 'vanilla',
+      },
+      {
+        id: '100000000000000000000002',
+        kind: 'item',
+        name: 'AK-74N',
+        shortName: 'AK-74N',
+        parentId: '100000000000000000000001',
+        parentName: 'AssaultRifle',
+        source: 'vanilla',
+      },
+      {
+        id: '100000000000000000000003',
+        kind: 'item',
+        name: 'M4A1',
+        shortName: 'M4A1',
+        parentId: '100000000000000000000001',
+        parentName: 'AssaultRifle',
+        source: 'vanilla',
+      },
+      // Structural / derived entities pointing to an item MUST NOT be pulled in as node descendants
+      {
+        id: '100000000000000000000004',
+        kind: 'itemSlot',
+        name: 'AK-74N (mod_barrel)',
+        parentId: '100000000000000000000002',
+        source: 'vanilla',
+      },
+      {
+        id: '100000000000000000000005',
+        kind: 'itemPreset',
+        name: 'AK-74N Default',
+        parentId: '100000000000000000000002',
+        source: 'vanilla',
+      },
+      // Handbook category hierarchy
+      {
+        id: '200000000000000000000001',
+        kind: 'handbookCategory',
+        name: 'Weapons',
+        source: 'vanilla',
+      },
+      {
+        id: '200000000000000000000002',
+        kind: 'handbookCategory',
+        name: 'Assault rifles',
+        parentId: '200000000000000000000001',
+        source: 'vanilla',
+      },
+      // Cyclic nodes must terminate cleanly
+      {
+        id: '300000000000000000000001',
+        kind: 'node',
+        name: 'CycleA',
+        parentId: '300000000000000000000002',
+        source: 'vanilla',
+      },
+      {
+        id: '300000000000000000000002',
+        kind: 'node',
+        name: 'CycleB',
+        parentId: '300000000000000000000001',
+        source: 'vanilla',
+      },
+      {
+        id: '300000000000000000000003',
+        kind: 'item',
+        name: 'Cycle Leaf',
+        parentId: '300000000000000000000002',
+        source: 'vanilla',
+      },
+    ];
+
+    // Transitive non-Node descendants of root Weapon node
+    const weaponLeaves = findTransitiveDescendants(hierarchy, '100000000000000000000000');
+    expect(weaponLeaves.map((e) => e.id)).toEqual([
+      '100000000000000000000002',
+      '100000000000000000000003',
+    ]);
+
+    // Cycle safety
+    const cycleLeaves = findTransitiveDescendants(hierarchy, '300000000000000000000001');
+    expect(cycleLeaves.map((e) => e.id)).toEqual(['300000000000000000000003']);
+
+    // Handbook category descendants
+    const hbDesc = findTransitiveDescendants(hierarchy, '200000000000000000000001');
+    expect(hbDesc.map((e) => e.id)).toEqual(['200000000000000000000002']);
+
+    // @parent:<name> and @parent:<id> queries
+    const byParentName = searchEntities(hierarchy, '@parent:Weapon');
+    expect(byParentName.hits.map((h) => h.id)).toEqual([
+      '100000000000000000000002',
+      '100000000000000000000003',
+    ]);
+
+    const byParentAndText = searchEntities(hierarchy, '@parent:Weapon m4');
+    expect(byParentAndText.hits.map((h) => h.id)).toEqual(['100000000000000000000003']);
+
+    const byParentId = searchEntities(hierarchy, '@parent:100000000000000000000001');
+    expect(byParentId.hits.map((h) => h.id)).toEqual([
+      '100000000000000000000002',
+      '100000000000000000000003',
+    ]);
+
+    // Unknown or empty @parent: returns 0 hits
+    expect(searchEntities(hierarchy, '@parent:DoesNotExist').hits).toEqual([]);
+    expect(searchEntities(hierarchy, '@parent:').hits).toEqual([]);
+
+    // Snippet formatting
+    expect(formatCommentedIdSnippet(weaponLeaves[0]!)).toBe(
+      '"100000000000000000000002", // AK-74N'
+    );
+    expect(formatBulkDescendantsSnippet(weaponLeaves, '\n', '    ')).toBe(
+      '"100000000000000000000002", // AK-74N\n    "100000000000000000000003", // M4A1'
+    );
   });
 });
 
@@ -243,5 +378,180 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
     expect(shouldOfferCompletions(nonSptQuoteCtx, true)).toBe(false);
     expect(shouldOfferCompletions(nonSptQuoteCtx, false)).toBe(true);
     expect(shouldOfferCompletions(deepCtx, true)).toBe(true);
+  });
+
+  it('supports SPT 4/5 keys (parentId=node, handbookParentId, cloneId, barter_scheme) and strictly gated C# MongoId triggers', () => {
+    // Fixed parentId -> node + new SPT 4/5 keys
+    const parentCtx = analyzeCompletionContext([], '  "parentId": ""', 15, '.jsonc');
+    expect(parentCtx.isSptKeyContext).toBe(true);
+    expect(parentCtx.preferredKind).toBe('node');
+
+    const hbParentCtx = analyzeCompletionContext([], '  HandbookParentId = ""', 22, '.cs');
+    expect(hbParentCtx.isSptKeyContext).toBe(true);
+    expect(hbParentCtx.preferredKind).toBe('handbookCategory');
+
+    const cloneCtx = analyzeCompletionContext([], '  "cloneId": ""', 14, '.jsonc');
+    expect(cloneCtx.isSptKeyContext).toBe(true);
+    expect(cloneCtx.preferredKind).toBe('item');
+
+    const barterCtx = analyzeCompletionContext([], '  "barter_scheme": ""', 20, '.jsonc');
+    expect(barterCtx.isSptKeyContext).toBe(true);
+    expect(barterCtx.preferredKind).toBe('item');
+
+    // C# MongoId casts, Parse, and typed variable declarations
+    expect(analyzeCompletionContext([], 'MongoId id = "";', 14, '.cs').isSptKeyContext).toBe(true);
+    expect(analyzeCompletionContext([], 'var id = (MongoId)"";', 19, '.cs').isSptKeyContext).toBe(true);
+    expect(analyzeCompletionContext([], 'var id = MongoId.Parse("");', 24, '.cs').isSptKeyContext).toBe(true);
+
+    // C# MongoId collection initializers (inline, multi-line, C# 12 collection expression, Dictionary key)
+    expect(
+      analyzeCompletionContext([], 'var set = new HashSet<MongoId> { "" };', 34, '.cs').isSptKeyContext
+    ).toBe(true);
+    expect(
+      analyzeCompletionContext(
+        ['HashSet<MongoId> ids = [', '    "100000000000000000000001",'],
+        '    ""',
+        5,
+        '.cs'
+      ).isSptKeyContext
+    ).toBe(true);
+    expect(
+      analyzeCompletionContext(
+        ['var prices = new Dictionary<MongoId, double> {'],
+        '    [""] = 1000',
+        6,
+        '.cs'
+      ).isSptKeyContext
+    ).toBe(true);
+    expect(
+      analyzeCompletionContext(
+        ['var list = new List<MongoId>() {', '    // comment { with brace'],
+        '    ""',
+        5,
+        '.cs'
+      ).isSptKeyContext
+    ).toBe(true);
+
+    // C# SPT database table indexers & lookup methods
+    const itemsIdx = analyzeCompletionContext([], 'var item = tables.Templates.Items[""];', 35, '.cs');
+    expect(itemsIdx.isSptKeyContext).toBe(true);
+    expect(itemsIdx.preferredKind).toBe('item');
+
+    const questsContains = analyzeCompletionContext(
+      [],
+      'if (databaseService.GetQuests().ContainsKey(""))',
+      45,
+      '.cs'
+    );
+    expect(questsContains.isSptKeyContext).toBe(true);
+    expect(questsContains.preferredKind).toBe('quest');
+
+    const tradersIdx = analyzeCompletionContext(
+      [],
+      'var trader = databaseService.GetTraders()[""];',
+      43,
+      '.cs'
+    );
+    expect(tradersIdx.isSptKeyContext).toBe(true);
+    expect(tradersIdx.preferredKind).toBe('trader');
+
+    // Known SPT ID collection Contains / property Equals
+    const blacklistContains = analyzeCompletionContext([], 'if (blacklist.Contains(""))', 24, '.cs');
+    expect(blacklistContains.isSptKeyContext).toBe(true);
+    expect(blacklistContains.preferredKind).toBe('item');
+
+    const tplEq = analyzeCompletionContext([], 'if (item.Template == "")', 22, '.cs');
+    expect(tplEq.isSptKeyContext).toBe(true);
+    expect(tplEq.preferredKind).toBe('item');
+
+    // Negative guards: generic/untyped C# patterns MUST stay silent on quote trigger
+    expect(analyzeCompletionContext([], 'var x = dict[""];', 14, '.cs').isSptKeyContext).toBe(false);
+    expect(analyzeCompletionContext([], 'if (names.Contains(""))', 20, '.cs').isSptKeyContext).toBe(false);
+    expect(analyzeCompletionContext([], 'var s = new List<string> { "" };', 28, '.cs').isSptKeyContext).toBe(false);
+    expect(analyzeCompletionContext([], '  "target": ""', 13, '.jsonc').isSptKeyContext).toBe(false);
+  });
+
+  it('computes inline comment refactor edits for comment-capable languages and never for strict .json', () => {
+    const entity = makeEntity('100000000000000000000002', 'item', 'Test Carbines Mk1', 'Mk1');
+
+    // Strict .json and non-C-style formats are strictly forbidden
+    expect(canAnnotateWithLineComment('.json', 'json')).toBe(false);
+    expect(canAnnotateWithLineComment('.json', 'jsonc')).toBe(false);
+    expect(canAnnotateWithLineComment('.log', 'log')).toBe(false);
+    expect(canAnnotateWithLineComment('.xml', 'xml')).toBe(false);
+    expect(canAnnotateWithLineComment('.cfg', 'ini')).toBe(false);
+
+    // Comment-capable C-style languages are allowed
+    expect(canAnnotateWithLineComment('.jsonc', 'jsonc')).toBe(true);
+    expect(canAnnotateWithLineComment('.cs', 'csharp')).toBe(true);
+    expect(canAnnotateWithLineComment('.ts', 'typescript')).toBe(true);
+    expect(canAnnotateWithLineComment('.js', 'javascript')).toBe(true);
+
+    // Annotates bare code/JSONC line cleanly
+    const edit = buildInlineCommentAnnotation({
+      lineText: '  "_tpl": "100000000000000000000002",',
+      tokenStartCol: 11,
+      tokenEndCol: 35,
+      ext: '.jsonc',
+      languageId: 'jsonc',
+      entity,
+    });
+    expect(edit).toEqual({
+      insertCol: 37,
+      text: ' // Test Carbines Mk1',
+      commentLabel: 'Test Carbines Mk1',
+    });
+
+    // Strict .json returns null
+    expect(
+      buildInlineCommentAnnotation({
+        lineText: '  "_tpl": "100000000000000000000002",',
+        tokenStartCol: 11,
+        tokenEndCol: 35,
+        ext: '.json',
+        languageId: 'json',
+        entity,
+      })
+    ).toBeNull();
+
+    // Skips lines that already have a trailing // comment
+    expect(
+      buildInlineCommentAnnotation({
+        lineText: '  "_tpl": "100000000000000000000002", // Test Carbines Mk1',
+        tokenStartCol: 11,
+        tokenEndCol: 35,
+        ext: '.jsonc',
+        languageId: 'jsonc',
+        entity,
+      })
+    ).toBeNull();
+
+    // Skips IDs inside a // comment
+    expect(
+      buildInlineCommentAnnotation({
+        lineText: '  // 100000000000000000000002',
+        tokenStartCol: 5,
+        tokenEndCol: 29,
+        ext: '.ts',
+        languageId: 'typescript',
+        entity,
+      })
+    ).toBeNull();
+
+    // Still annotates when // appears inside a string literal (e.g. URL)
+    const urlLine = 'const url = "http://127.0.0.1/100000000000000000000002";';
+    const urlEdit = buildInlineCommentAnnotation({
+      lineText: urlLine,
+      tokenStartCol: 30,
+      tokenEndCol: 54,
+      ext: '.ts',
+      languageId: 'typescript',
+      entity,
+    });
+    expect(urlEdit).toEqual({
+      insertCol: urlLine.length,
+      text: ' // Test Carbines Mk1',
+      commentLabel: 'Test Carbines Mk1',
+    });
   });
 });

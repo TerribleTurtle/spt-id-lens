@@ -7,6 +7,7 @@ export interface SearchOptions {
   limit?: number;
   preferredKind?: EntityKind;
   includeStructural?: boolean;
+  parentChildrenMap?: ReadonlyMap<string, readonly CompactEntity[]>;
 }
 
 export interface SearchResult {
@@ -21,6 +22,33 @@ const STRUCTURAL_KINDS = new Set<EntityKind>([
   'questCondition',
   'questVariable',
   'config',
+]);
+
+/** Container kinds traversed recursively during transitive descendant expansion. */
+const RECURSIVE_CONTAINER_KINDS = new Set<EntityKind>([
+  'node',
+  'customizationNode',
+  'handbookCategory',
+]);
+
+/** Abstract SPT template `_type: "Node"` kinds excluded from leaf descendant results. */
+const EXCLUDED_NODE_KINDS = new Set<EntityKind>([
+  'node',
+  'customizationNode',
+]);
+
+/** Entity kinds eligible for the Quick Search "Insert all descendants" bulk button. */
+export const BULK_PARENT_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>([
+  'node',
+  'customizationNode',
+  'handbookCategory',
+]);
+
+const PARENT_QUERY_CAPABLE_KINDS = new Set<EntityKind>([
+  'node',
+  'customizationNode',
+  'handbookCategory',
+  'trader',
 ]);
 
 const KIND_PRIORITY: Readonly<Partial<Record<EntityKind, number>>> = {
@@ -72,10 +100,13 @@ const FILTER_ALIASES: Readonly<Record<string, readonly EntityKind[]>> = {
 };
 
 const CUSTOM_SOURCE_ALIASES = new Set(['custom', 'sptids']);
+const PARENT_FILTER_PREFIX = '@parent:';
 
-interface ParsedQuery {
+export interface ParsedQuery {
   kindFilter: Set<EntityKind> | null;
   includeCustomSource: boolean;
+  parentFilters: string[];
+  hasEmptyParentFilter: boolean;
   text: string;
   tokens: string[];
 }
@@ -84,11 +115,23 @@ export function parseSearchQuery(rawQuery: string): ParsedQuery {
   const parts = rawQuery.trim().split(/\s+/).filter((p) => p.length > 0);
   let kindFilter: Set<EntityKind> | null = null;
   let includeCustomSource = false;
+  const parentFilters: string[] = [];
+  let hasEmptyParentFilter = false;
   const textTokens: string[] = [];
 
   for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (lower.startsWith(PARENT_FILTER_PREFIX)) {
+      const value = lower.slice(PARENT_FILTER_PREFIX.length).trim();
+      if (value.length > 0) {
+        parentFilters.push(value);
+      } else {
+        hasEmptyParentFilter = true;
+      }
+      continue;
+    }
     if (part.startsWith('@') && part.length > 1) {
-      const alias = part.slice(1).toLowerCase();
+      const alias = lower.slice(1);
       if (CUSTOM_SOURCE_ALIASES.has(alias)) {
         includeCustomSource = true;
         continue;
@@ -104,15 +147,152 @@ export function parseSearchQuery(rawQuery: string): ParsedQuery {
         continue;
       }
     }
-    textTokens.push(part.toLowerCase());
+    textTokens.push(lower);
   }
 
   return {
     kindFilter,
     includeCustomSource,
+    parentFilters,
+    hasEmptyParentFilter,
     text: textTokens.join(' '),
     tokens: textTokens,
   };
+}
+
+export function buildParentChildrenMap(
+  entities: readonly CompactEntity[]
+): Map<string, CompactEntity[]> {
+  const map = new Map<string, CompactEntity[]>();
+  for (const entity of entities) {
+    if (!entity.parentId || STRUCTURAL_KINDS.has(entity.kind)) {
+      continue;
+    }
+    const parentKey = entity.parentId.toLowerCase();
+    const bucket = map.get(parentKey);
+    if (bucket) {
+      bucket.push(entity);
+    } else {
+      map.set(parentKey, [entity]);
+    }
+  }
+  return map;
+}
+
+/**
+ * Returns all cycle-safe transitive non-`Node` descendants of `parentId`, sorted by name then ID.
+ * Recurses only into container kinds (`node`, `customizationNode`, `handbookCategory`) so leaf
+ * items never pull in slots, prototypes, presets, or hideout recipes.
+ */
+export function findTransitiveDescendants(
+  entities: readonly CompactEntity[],
+  parentId: string,
+  parentChildrenMap?: ReadonlyMap<string, readonly CompactEntity[]>
+): CompactEntity[] {
+  const rootId = parentId.trim().toLowerCase();
+  if (rootId.length === 0) {
+    return [];
+  }
+
+  const childrenMap = parentChildrenMap ?? buildParentChildrenMap(entities);
+  const visited = new Set<string>([rootId]);
+  const queue: string[] = [rootId];
+  const descendants: CompactEntity[] = [];
+
+  while (queue.length > 0) {
+    const currentId = queue.shift();
+    if (!currentId) {
+      break;
+    }
+    const children = childrenMap.get(currentId);
+    if (!children) {
+      continue;
+    }
+    for (const child of children) {
+      if (visited.has(child.id)) {
+        continue;
+      }
+      visited.add(child.id);
+      if (RECURSIVE_CONTAINER_KINDS.has(child.kind)) {
+        queue.push(child.id);
+      }
+      if (!EXCLUDED_NODE_KINDS.has(child.kind)) {
+        descendants.push(child);
+      }
+    }
+  }
+
+  descendants.sort((a, b) => {
+    const cmp = a.name.localeCompare(b.name);
+    return cmp !== 0 ? cmp : a.id.localeCompare(b.id);
+  });
+
+  return descendants;
+}
+
+function resolveParentRootIds(
+  entities: readonly CompactEntity[],
+  childrenMap: ReadonlyMap<string, readonly CompactEntity[]>,
+  rawFilter: string
+): string[] {
+  const query = rawFilter.trim().toLowerCase();
+  if (query.length === 0) {
+    return [];
+  }
+
+  const exactMatches: string[] = [];
+  const partialMatches: string[] = [];
+
+  for (const entity of entities) {
+    const isParentCandidate =
+      PARENT_QUERY_CAPABLE_KINDS.has(entity.kind) || childrenMap.has(entity.id);
+    if (!isParentCandidate) {
+      continue;
+    }
+    const idLower = entity.id;
+    const nameLower = entity.name.toLowerCase();
+    const shortLower = entity.shortName ? entity.shortName.toLowerCase() : '';
+
+    if (idLower === query || nameLower === query || (shortLower.length > 0 && shortLower === query)) {
+      exactMatches.push(entity.id);
+    } else if (
+      idLower.startsWith(query) ||
+      nameLower.includes(query) ||
+      (shortLower.length > 0 && shortLower.includes(query))
+    ) {
+      partialMatches.push(entity.id);
+    }
+  }
+
+  return exactMatches.length > 0 ? exactMatches : partialMatches;
+}
+
+function sanitizeInlineCommentName(entity: CompactEntity): string {
+  const raw = (entity.name || entity.shortName || entity.id)
+    .replace(/\s+/g, ' ')
+    .trim();
+  return raw.length > 80 ? `${raw.slice(0, 77)}...` : raw;
+}
+
+export function formatCommentedIdSnippet(entity: CompactEntity): string {
+  return `"${entity.id}", // ${sanitizeInlineCommentName(entity)}`;
+}
+
+export function formatBulkDescendantsSnippet(
+  entities: readonly CompactEntity[],
+  eol = '\n',
+  continuationIndent = ''
+): string {
+  if (entities.length === 0) {
+    return '';
+  }
+  return entities
+    .map((entity, idx) =>
+      idx === 0
+        ? formatCommentedIdSnippet(entity)
+        : `${continuationIndent}${formatCommentedIdSnippet(entity)}`
+    )
+    .join(eol);
 }
 
 export function collectCombinedEntities(
@@ -147,6 +327,33 @@ export function searchEntities(
 ): SearchResult {
   const limit = Math.max(1, options.limit ?? DEFAULT_SEARCH_LIMIT);
   const parsed = parseSearchQuery(rawQuery);
+  if (parsed.hasEmptyParentFilter && parsed.parentFilters.length === 0) {
+    return { hits: [], totalMatches: 0, hasMore: false };
+  }
+
+  let candidateEntities: readonly CompactEntity[] = entities;
+  if (parsed.parentFilters.length > 0) {
+    const childrenMap = options.parentChildrenMap ?? buildParentChildrenMap(entities);
+    const seenDescendantIds = new Set<string>();
+    const filtered: CompactEntity[] = [];
+    for (const parentFilter of parsed.parentFilters) {
+      const rootIds = resolveParentRootIds(entities, childrenMap, parentFilter);
+      for (const rootId of rootIds) {
+        const descendants = findTransitiveDescendants(entities, rootId, childrenMap);
+        for (const desc of descendants) {
+          if (!seenDescendantIds.has(desc.id)) {
+            seenDescendantIds.add(desc.id);
+            filtered.push(desc);
+          }
+        }
+      }
+    }
+    if (filtered.length === 0) {
+      return { hits: [], totalMatches: 0, hasMore: false };
+    }
+    candidateEntities = filtered;
+  }
+
   const isHexLike = parsed.text.length >= 4 && /^[0-9a-f]+$/.test(parsed.text);
   const hasFilter = parsed.kindFilter !== null || parsed.includeCustomSource;
   const includeStructural =
@@ -155,7 +362,7 @@ export function searchEntities(
 
   const scored: Array<{ entity: CompactEntity; score: number }> = [];
 
-  for (const entity of entities) {
+  for (const entity of candidateEntities) {
     if (hasFilter) {
       const matchesKind = parsed.kindFilter?.has(entity.kind) ?? false;
       const matchesCustom =

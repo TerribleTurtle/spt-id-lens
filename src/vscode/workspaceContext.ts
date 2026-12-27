@@ -13,6 +13,7 @@ export class WorkspaceContext implements vscode.Disposable {
   private signal: WorkspaceSignalResult = { isSptWorkspace: false, reasons: [] };
   private customEntities = new Map<string, CompactEntity>();
   private watchedIds = new Set<string>();
+  private watchedParents = new Set<string>();
   private ignoredIds = new Set<string>();
   private workspaceSelfIds = new Set<string>();
   private sptidsFiles: string[] = [];
@@ -108,6 +109,7 @@ export class WorkspaceContext implements vscode.Disposable {
 
     const watch = loadWorkspaceWatchProfiles(folders, openOverrides);
     this.watchedIds = watch.watchedIds;
+    this.watchedParents = watch.watchedParents;
     this.ignoredIds = watch.ignoredIds;
     this.watchProfileFiles = watch.filesLoaded;
     for (const w of watch.warnings) {
@@ -199,6 +201,10 @@ export class WorkspaceContext implements vscode.Disposable {
 
   public getWatchedIds(): ReadonlySet<string> {
     return this.watchedIds;
+  }
+
+  public getWatchedParents(): ReadonlySet<string> {
+    return this.watchedParents;
   }
 
   public getIgnoredIds(): ReadonlySet<string> {
