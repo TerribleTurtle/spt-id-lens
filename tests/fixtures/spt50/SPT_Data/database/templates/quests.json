@@ -1,0 +1,40 @@
+{
+  "400000000000000000000001": {
+    "_id": "400000000000000000000001",
+    "QuestName": "Synthetic Task",
+    "name": "400000000000000000000001 name",
+    "traderId": "500000000000000000000001",
+    "type": "Elimination",
+    "conditions": {
+      "AvailableForStart": [
+        {
+          "id": "400000000000000000000002",
+          "conditionType": "GlobalVariableValue",
+          "target": "400000000000000000000003"
+        }
+      ],
+      "AvailableForFinish": [
+        {
+          "id": "400000000000000000000004",
+          "conditionType": "CounterCreator",
+          "counter": {
+            "conditions": [
+              {
+                "id": "400000000000000000000005",
+                "conditionType": "Kills"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "rewards": {
+      "Success": [
+        {
+          "type": "GlobalVariable",
+          "target": "400000000000000000000006"
+        }
+      ]
+    }
+  }
+}

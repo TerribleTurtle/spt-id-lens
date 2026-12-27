@@ -1,0 +1,251 @@
+import * as vscode from 'vscode';
+import { discoverSptInstalls } from '../core/paths.js';
+import type { IndexClient } from './indexClient.js';
+
+const PROMPTED_MULTI_KEY = 'sptIdLens.promptedMultiInstalls';
+
+export interface ExtensionSettings {
+  dataSource: string;
+  locale: string;
+  autoDetect: boolean;
+  inlineLabelsEnabled: boolean;
+  diagnosticsEnabled: boolean;
+}
+
+export function readSettings(): ExtensionSettings {
+  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  return {
+    dataSource: cfg.get<string>('dataSource', '').trim(),
+    locale: cfg.get<string>('locale', 'en').trim() || 'en',
+    autoDetect: cfg.get<boolean>('autoDetect', true),
+    inlineLabelsEnabled: cfg.get<boolean>('inlineLabels.enabled', true),
+    diagnosticsEnabled: cfg.get<boolean>('diagnostics.enabled', true),
+  };
+}
+
+export function getWorkspaceFolderPaths(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+}
+
+export async function initializeDataSource(
+  context: vscode.ExtensionContext,
+  client: IndexClient,
+  output: vscode.OutputChannel
+): Promise<void> {
+  const settings = readSettings();
+
+  if (settings.dataSource.length > 0) {
+    await loadAndReport(client, settings.dataSource, settings.locale, output);
+    return;
+  }
+
+  if (!settings.autoDetect) {
+    client.setUnconfigured();
+    await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
+    return;
+  }
+
+  const discovered = discoverSptInstalls({
+    workspaceFolders: getWorkspaceFolderPaths(),
+  });
+
+  if (discovered.length === 1 && discovered[0]) {
+    output.appendLine(`[SPT ID Lens] Auto-detected SPT data source: ${discovered[0]}`);
+    await loadAndReport(client, discovered[0], settings.locale, output);
+    return;
+  }
+
+  if (discovered.length >= 2) {
+    await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
+    client.setUnconfigured();
+    const alreadyPrompted = context.workspaceState.get<boolean>(PROMPTED_MULTI_KEY, false);
+    if (!alreadyPrompted) {
+      await context.workspaceState.update(PROMPTED_MULTI_KEY, true);
+      const choice = await vscode.window.showInformationMessage(
+        `SPT ID Lens found ${discovered.length} local SPT installations. Choose which one to index.`,
+        'Select Data Source'
+      );
+      if (choice === 'Select Data Source') {
+        await runSelectDataSource(client, output, discovered);
+      }
+    }
+    return;
+  }
+
+  client.setUnconfigured();
+  await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
+}
+
+export async function loadAndReport(
+  client: IndexClient,
+  sourcePath: string,
+  locale: string,
+  output: vscode.OutputChannel,
+  options: { bypassCache?: boolean } = {}
+): Promise<void> {
+  await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', true);
+  try {
+    const index = await client.load(sourcePath, locale, options);
+    const s = index.summary;
+    output.appendLine(
+      `[SPT ID Lens] Loaded ${s.entityCount} entities (${s.catalogIdCount} catalog IDs) from ${s.source.kind} (${s.source.rootPath}) in ${s.elapsedMs} ms (cache=${s.fromCache}, locale=${s.locale}).`
+    );
+    for (const w of s.warnings) {
+      output.appendLine(`[SPT ID Lens] Warning: ${w}`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    output.appendLine(`[SPT ID Lens] Load error: ${msg}`);
+    void vscode.window.showErrorMessage(`SPT ID Lens: ${msg}`);
+  }
+}
+
+export async function runSelectDataSource(
+  client: IndexClient,
+  output: vscode.OutputChannel,
+  preDiscovered?: readonly string[]
+): Promise<void> {
+  const discovered =
+    preDiscovered ??
+    discoverSptInstalls({
+      workspaceFolders: getWorkspaceFolderPaths(),
+    });
+
+  type PickItem = vscode.QuickPickItem & { action: 'folder' | 'snapshot' | 'path'; path?: string };
+  const items: PickItem[] = [
+    {
+      label: '$(folder-opened) Browse for SPT / SPT_Data folder...',
+      description: 'Live SPT installation or SPT_Data directory',
+      action: 'folder',
+    },
+    {
+      label: '$(file-zip) Browse for spt-data-diff .json.gz snapshot...',
+      description: 'Portable compressed v2 snapshot (English display names)',
+      action: 'snapshot',
+    },
+  ];
+
+  for (const path of discovered) {
+    items.push({
+      label: `$(database) ${path}`,
+      description: 'Auto-detected local SPT installation',
+      action: 'path',
+      path,
+    });
+  }
+
+  const picked = await vscode.window.showQuickPick(items, {
+    title: 'SPT ID Lens: Select Data Source',
+    placeHolder: 'Choose an SPT installation folder, SPT_Data directory, or .json.gz snapshot',
+  });
+  if (!picked) {
+    return;
+  }
+
+  let selectedPath: string | undefined;
+  if (picked.action === 'path' && picked.path) {
+    selectedPath = picked.path;
+  } else if (picked.action === 'folder') {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      openLabel: 'Select SPT Folder',
+    });
+    selectedPath = uris?.[0]?.fsPath;
+  } else if (picked.action === 'snapshot') {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      filters: { 'SPT Snapshot (.json.gz)': ['gz'] },
+      openLabel: 'Select Snapshot',
+    });
+    selectedPath = uris?.[0]?.fsPath;
+  }
+
+  if (!selectedPath) {
+    return;
+  }
+
+  const target =
+    vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+  await vscode.workspace
+    .getConfiguration('sptIdLens')
+    .update('dataSource', selectedPath, target);
+
+  const settings = readSettings();
+  await loadAndReport(client, selectedPath, settings.locale, output);
+}
+
+export async function runSelectLocale(
+  client: IndexClient,
+  output: vscode.OutputChannel
+): Promise<void> {
+  const index = client.getIndex();
+  if (!index) {
+    void vscode.window.showInformationMessage(
+      'SPT ID Lens: Select a data source first to choose a locale.'
+    );
+    return;
+  }
+
+  if (index.summary.source.kind === 'snapshot') {
+    const action = await vscode.window.showInformationMessage(
+      'Snapshots store English display names only. Switch to a live SPT_Data folder to use other locales.',
+      'Select SPT_Data Folder'
+    );
+    if (action === 'Select SPT_Data Folder') {
+      await runSelectDataSource(client, output);
+    }
+    return;
+  }
+
+  const locales = index.summary.availableLocales;
+  if (locales.length === 0) {
+    void vscode.window.showWarningMessage(
+      'SPT ID Lens: No locale files found under database/locales/global/.'
+    );
+    return;
+  }
+
+  const currentLocale = index.summary.locale;
+  const picked = await vscode.window.showQuickPick(
+    locales.map((loc) => ({
+      label: loc,
+      description: loc === currentLocale ? '(active)' : undefined,
+    })),
+    {
+      title: 'SPT ID Lens: Select Locale',
+      placeHolder: `Current locale: ${currentLocale}`,
+    }
+  );
+  if (!picked) {
+    return;
+  }
+
+  await vscode.workspace
+    .getConfiguration('sptIdLens')
+    .update('locale', picked.label, vscode.ConfigurationTarget.Global);
+  await loadAndReport(client, index.summary.source.rootPath, picked.label, output);
+}
+
+export async function runReloadDatabase(
+  client: IndexClient,
+  output: vscode.OutputChannel
+): Promise<void> {
+  const settings = readSettings();
+  const currentSource =
+    settings.dataSource ||
+    client.getIndex()?.summary.source.rootPath ||
+    '';
+
+  if (!currentSource) {
+    await runSelectDataSource(client, output);
+    return;
+  }
+
+  await loadAndReport(client, currentSource, settings.locale, output, { bypassCache: true });
+}

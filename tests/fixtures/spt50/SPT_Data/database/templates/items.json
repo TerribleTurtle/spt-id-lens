@@ -1,0 +1,27 @@
+{
+  // Clean-room synthetic items fixture (JSONC comments + trailing comma)
+  "100000000000000000000001": {
+    "_id": "100000000000000000000001",
+    "_name": "Node_Category_Root",
+    "_type": "Node",
+    "_props": {}
+  },
+  "100000000000000000000002": {
+    "_id": "100000000000000000000002",
+    "_name": "Synthetic_Rifle",
+    "_parent": "100000000000000000000001",
+    "_type": "Item",
+    "_proto": "100000000000000000000004",
+    "_props": {
+      "Width": 4,
+      "Height": 2,
+      "Slots": [
+        {
+          "_id": "100000000000000000000003",
+          "_name": "mod_barrel",
+          "_proto": "100000000000000000000005"
+        }
+      ],
+    }
+  },
+}

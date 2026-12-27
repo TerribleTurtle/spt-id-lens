@@ -1,0 +1,14 @@
+{
+  "globals": [
+    {
+      "id": "730000000000000000000001",
+      "systemName": "WallPoster_01"
+    }
+  ],
+  "slots": [
+    {
+      "id": "730000000000000000000002",
+      "systemName": "WallSlot_01"
+    }
+  ]
+}

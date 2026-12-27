@@ -1,21 +1,25 @@
 export type EntityKind =
   | 'item'
+  | 'node'
+  | 'itemSlot'
+  | 'itemPrototype'
   | 'quest'
+  | 'storyChapter'
+  | 'questCondition'
+  | 'questVariable'
   | 'trader'
+  | 'suit'
   | 'location'
+  | 'handbookCategory'
   | 'hideoutArea'
   | 'hideoutRecipe'
-  | 'scavCaseRecipe'
+  | 'hideoutCustomisation'
+  | 'itemPreset'
   | 'customization'
-  | 'handbookCategory'
-  | 'preset'
-  | 'buff'
+  | 'customizationNode'
   | 'achievement'
-  | 'slot'
-  | 'questCondition'
-  | 'bot'
-  | 'custom'
-  | 'unknown';
+  | 'config'
+  | 'custom';
 
 export type DataSourceKind = 'spt-data' | 'snapshot';
 
@@ -25,10 +29,10 @@ export interface DataSourceDescriptor {
   rootPath: string;
   /** Resolved database directory for live SPT_Data sources. */
   resolvedDatabasePath?: string;
+  /** Resolved data root containing database/ and optional configs/. */
+  resolvedDataRoot?: string;
   /** Snapshot schemaVersion (must be 2). */
   snapshotSchemaVersion?: number;
-  /** Optional SPT version hint detected from snapshot or directory. */
-  sptVersionHint?: string;
 }
 
 export interface CompactEntity {
@@ -60,7 +64,7 @@ export interface IndexSummary {
 export interface SerializedIndexPayload {
   summary: IndexSummary;
   entities: CompactEntity[];
-  /** All valid vanilla catalog IDs (including structural IDs without display cards). */
+  /** All valid vanilla catalog IDs (including structural IDs). */
   catalogIds: string[];
 }
 
@@ -89,3 +93,27 @@ export interface WorkerErrorResponse {
 }
 
 export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;
+
+export const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
+  item: 'Item',
+  node: 'Item Node',
+  itemSlot: 'Item Slot',
+  itemPrototype: 'Item Prototype',
+  quest: 'Quest',
+  storyChapter: 'Story Chapter',
+  questCondition: 'Quest Condition',
+  questVariable: 'Quest Variable',
+  trader: 'Trader',
+  suit: 'Trader Suit',
+  location: 'Location',
+  handbookCategory: 'Handbook Category',
+  hideoutArea: 'Hideout Area',
+  hideoutRecipe: 'Hideout Recipe',
+  hideoutCustomisation: 'Hideout Customisation',
+  itemPreset: 'Item Preset',
+  customization: 'Customization',
+  customizationNode: 'Customization Node',
+  achievement: 'Achievement',
+  config: 'Config ID',
+  custom: 'Custom (.sptids)',
+};

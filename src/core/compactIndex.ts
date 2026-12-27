@@ -1,0 +1,164 @@
+import { ENTITY_KIND_LABELS, type CompactEntity, type IndexSummary, type SerializedIndexPayload } from './types.js';
+import { normalizeMongoId } from './json.js';
+
+export class CompactIndex {
+  public readonly summary: IndexSummary;
+  private readonly entitiesById: Map<string, CompactEntity>;
+  private readonly catalogIds: Set<string>;
+  private readonly allEntities: CompactEntity[];
+
+  public constructor(payload: SerializedIndexPayload) {
+    this.summary = payload.summary;
+    this.allEntities = payload.entities;
+    this.entitiesById = new Map<string, CompactEntity>();
+    for (const entity of payload.entities) {
+      this.entitiesById.set(entity.id, entity);
+    }
+    this.catalogIds = new Set<string>(payload.catalogIds);
+    for (const entity of payload.entities) {
+      this.catalogIds.add(entity.id);
+    }
+  }
+
+  public get(id: string): CompactEntity | undefined {
+    const normalized = normalizeMongoId(id);
+    if (!normalized) {
+      return undefined;
+    }
+    return this.entitiesById.get(normalized);
+  }
+
+  public hasCatalogId(id: string): boolean {
+    const normalized = normalizeMongoId(id);
+    if (!normalized) {
+      return false;
+    }
+    return this.catalogIds.has(normalized);
+  }
+
+  public getAllEntities(): readonly CompactEntity[] {
+    return this.allEntities;
+  }
+
+  public getEntityCount(): number {
+    return this.entitiesById.size;
+  }
+
+  public getCatalogIdCount(): number {
+    return this.catalogIds.size;
+  }
+}
+
+export function formatInlineLabel(entity: CompactEntity): string {
+  if (entity.shortName && entity.shortName.trim().length > 0 && entity.shortName !== entity.name) {
+    return entity.shortName;
+  }
+  return entity.name;
+}
+
+export function formatHoverMarkdown(
+  entity: CompactEntity,
+  options: { isSnapshot?: boolean; locale?: string } = {}
+): string {
+  const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
+  const lines: string[] = [];
+
+  const title = entity.shortName && entity.shortName !== entity.name
+    ? `**${escapeMd(entity.name)}** (${escapeMd(entity.shortName)})`
+    : `**${escapeMd(entity.name)}**`;
+  lines.push(`${title}  `);
+
+  const badges: string[] = [`\`${kindLabel}\``, `\`${entity.id}\``];
+  if (entity.source === 'sptids') {
+    badges.push('`.sptids`');
+  } else if (options.isSnapshot) {
+    badges.push('`Snapshot (English display names)`');
+  } else if (options.locale && options.locale !== 'en') {
+    badges.push(`\`locale: ${escapeMd(options.locale)}\``);
+  }
+  lines.push(badges.join(' · '));
+
+  const detailRows: string[] = [];
+  if (entity.parentName || entity.parentId) {
+    const parentText = entity.parentName
+      ? `${escapeMd(entity.parentName)} (\`${entity.parentId ?? ''}\`)`
+      : `\`${entity.parentId ?? ''}\``;
+    detailRows.push(`**Parent:** ${parentText}`);
+  }
+
+  if (entity.meta) {
+    for (const [key, val] of Object.entries(entity.meta)) {
+      detailRows.push(`**${escapeMd(key)}:** ${escapeMd(String(val))}`);
+    }
+  }
+
+  if (detailRows.length > 0) {
+    lines.push('');
+    lines.push(detailRows.join('  \n'));
+  }
+
+  if (entity.description && entity.description.trim().length > 0) {
+    const cleanDesc = entity.description.trim();
+    const truncated = cleanDesc.length > 320 ? `${cleanDesc.slice(0, 317)}...` : cleanDesc;
+    lines.push('');
+    lines.push(escapeMd(truncated));
+  }
+
+  return lines.join('\n');
+}
+
+function escapeMd(text: string): string {
+  return text.replace(/[\\`*_{}[\]()#+\-.!|]/g, '\\$&');
+}
+
+const HEX_CHAR_RE = /[0-9a-fA-F]/;
+const WORD_CHAR_RE = /[A-Za-z0-9_]/;
+
+export interface ExtractedToken {
+  id: string;
+  startCol: number;
+  endCol: number;
+}
+
+/**
+ * Extracts a standalone 24-hex MongoId containing `col` on `lineText`,
+ * enforcing non-alphanumeric/non-underscore boundaries on both sides.
+ */
+export function extractMongoIdAtColumn(lineText: string, col: number): ExtractedToken | null {
+  if (lineText.length < 24 || col < 0 || col > lineText.length) {
+    return null;
+  }
+
+  let seed = col;
+  if (seed >= lineText.length || !HEX_CHAR_RE.test(lineText.charAt(seed))) {
+    seed = col - 1;
+    if (seed < 0 || !HEX_CHAR_RE.test(lineText.charAt(seed))) {
+      return null;
+    }
+  }
+
+  let start = seed;
+  while (start > 0 && WORD_CHAR_RE.test(lineText.charAt(start - 1))) {
+    start--;
+  }
+  let end = seed + 1;
+  while (end < lineText.length && WORD_CHAR_RE.test(lineText.charAt(end))) {
+    end++;
+  }
+
+  if (end - start !== 24) {
+    return null;
+  }
+
+  const candidate = lineText.slice(start, end);
+  if (!/^[0-9a-fA-F]{24}$/.test(candidate)) {
+    return null;
+  }
+
+  return {
+    id: candidate.toLowerCase(),
+    startCol: start,
+    endCol: end,
+  };
+}
+

@@ -11,6 +11,7 @@ const sharedOptions = {
   platform: 'node',
   target: 'node20',
   format: 'cjs',
+  mainFields: ['module', 'main'],
   external: ['vscode'],
   sourcemap: true,
   minifyWhitespace: false,

@@ -1,0 +1,498 @@
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  CompactIndex,
+  extractMongoIdAtColumn,
+  formatHoverMarkdown,
+} from '../src/core/compactIndex.js';
+import {
+  detectDataSource,
+  discoverSptInstalls,
+  resolveSptDataPaths,
+} from '../src/core/paths.js';
+import { loadFromSnapshot, SnapshotLoadError } from '../src/core/snapshotLoader.js';
+import { loadFromSptData } from '../src/core/sptLoader.js';
+import { handleWorkerRequest } from '../src/worker/indexer.worker.js';
+
+const FIXTURE_SPT50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('SPT_Data path resolution & auto-discovery', () => {
+  it('resolves SPT 3.11, 4.x, 5.0, SPT/SPT_Data, and direct database/ layouts', () => {
+    const base = makeTempDir('spt-layouts-');
+    const layouts = [
+      '',
+      'Server',
+      'SPT_Data',
+      join('SPT_Data', 'Server'),
+      join('SPT', 'SPT_Data'),
+      join('SPT', 'SPT_Runtime', 'SPT_Data'),
+      join('SPT_Runtime', 'SPT_Data'),
+      join('SPT_Runtime', 'SPT_Data', 'Server'),
+      join('Aki_Data', 'Server'),
+      'Aki_Data',
+    ];
+
+    for (const [idx, sub] of layouts.entries()) {
+      const root = join(base, `layout_${idx}`);
+      const dbDir = join(root, sub, 'database', 'templates');
+      mkdirSync(dbDir, { recursive: true });
+      const resolved = resolveSptDataPaths(root);
+      expect(resolved, `failed for layout "${sub}"`).not.toBeNull();
+      expect(resolved?.databaseDir).toBe(join(root, sub, 'database'));
+    }
+
+    // Direct `database/` directory fallback
+    const directDb = join(base, 'direct_root', 'database');
+    mkdirSync(join(directDb, 'templates'), { recursive: true });
+    const resolvedDirect = resolveSptDataPaths(directDb);
+    expect(resolvedDirect).not.toBeNull();
+    expect(resolvedDirect?.databaseDir).toBe(directDb);
+    expect(resolvedDirect?.dataRoot).toBe(join(base, 'direct_root'));
+  });
+
+  it('discovers SPT installs via env, workspace .env, parent walk, and shallow drive probe with deduplication', () => {
+    const sandbox = makeTempDir('spt-discover-');
+    const envInstall = join(sandbox, 'env_spt', 'SPT_Data');
+    mkdirSync(join(envInstall, 'database'), { recursive: true });
+
+    const wsRoot = join(sandbox, 'workspace', 'user', 'mods', 'my-mod');
+    mkdirSync(wsRoot, { recursive: true });
+    const parentInstall = join(sandbox, 'workspace', 'SPT_Data');
+    mkdirSync(join(parentInstall, 'database'), { recursive: true });
+
+    const driveFake = join(sandbox, 'fake_drive');
+    mkdirSync(join(driveFake, 'SPT_50', 'SPT_Data', 'database'), { recursive: true });
+    mkdirSync(join(driveFake, 'Games', 'SPT_40', 'SPT_Runtime', 'SPT_Data', 'database'), {
+      recursive: true,
+    });
+    // Non-SPT dir should not be probed
+    mkdirSync(join(driveFake, 'OtherGame', 'SPT_Data', 'database'), { recursive: true });
+
+    writeFileSync(join(wsRoot, '.env'), `SPT_DATA_DIR="${envInstall}"\n`, 'utf8');
+
+    const found = discoverSptInstalls({
+      workspaceFolders: [wsRoot],
+      env: { SPT_DATA_DIR: envInstall },
+      driveRoots: [driveFake],
+    });
+
+    expect(found).toHaveLength(4);
+    expect(found[0]).toBe(envInstall);
+    expect(found).toContain(parentInstall);
+    expect(found).toContain(join(driveFake, 'SPT_50', 'SPT_Data'));
+    expect(found).toContain(join(driveFake, 'Games', 'SPT_40', 'SPT_Runtime', 'SPT_Data'));
+  });
+});
+
+describe('Live SPT_Data loader (all 16+ domains, achievements, BOM/JSONC, 1-locale lazy load)', () => {
+  it('indexes all 16 catalog domains + achievements, skips giant/corrupt files, and lazy-loads 1 locale', () => {
+    const source = detectDataSource(FIXTURE_SPT50);
+    expect(source.kind).toBe('spt-data');
+    const resolved = resolveSptDataPaths(FIXTURE_SPT50);
+    expect(resolved).not.toBeNull();
+    if (!resolved) {
+      return;
+    }
+
+    const payload = loadFromSptData(source, resolved, 'en');
+    // de.json, assort.json, looseLoot.json, dialogue.json are intentionally corrupt and MUST NOT be read
+    expect(payload.summary.warnings).toEqual([]);
+    expect(payload.summary.locale).toBe('en');
+    expect(payload.summary.availableLocales).toEqual(['de', 'en', 'fr']);
+
+    const index = new CompactIndex(payload);
+
+    // Priority 7: Items & Nodes
+    expect(index.get('100000000000000000000001')?.kind).toBe('node');
+    const rifle = index.get('100000000000000000000002');
+    expect(rifle?.kind).toBe('item');
+    expect(rifle?.name).toBe('Test Carbines Mk1');
+    expect(rifle?.shortName).toBe('Mk1');
+    expect(rifle?.description).toBe('Clean-room synthetic test carbine.');
+    expect(rifle?.parentName).toBe('Rifle Node');
+    expect(rifle?.meta?.['Handbook']).toBe('42,000 ₽');
+    expect(rifle?.meta?.['Flea']).toBe('58,500 ₽');
+    expect(rifle?.meta?.['Size']).toBe('4×2');
+
+    // Priority 1a & 1c: Slots & Prototypes
+    expect(index.get('100000000000000000000003')?.kind).toBe('itemSlot');
+    expect(index.get('100000000000000000000004')?.kind).toBe('itemPrototype');
+    expect(index.get('100000000000000000000005')?.kind).toBe('itemPrototype');
+    expect(index.get('300000000000000000000003')?.kind).toBe('itemPrototype');
+
+    // Handbook category
+    expect(index.get('200000000000000000000001')?.kind).toBe('handbookCategory');
+    expect(index.get('200000000000000000000001')?.name).toBe('Synthetic Weapons');
+
+    // Customization & CustomizationNode
+    expect(index.get('300000000000000000000001')?.kind).toBe('customizationNode');
+    expect(index.get('300000000000000000000002')?.kind).toBe('customization');
+    expect(index.get('300000000000000000000002')?.name).toBe('Field Jacket');
+
+    // Quest, StoryChapter, QuestCondition (nested counter), QuestVariable (cond & reward)
+    expect(index.get('400000000000000000000001')?.kind).toBe('quest');
+    expect(index.get('400000000000000000000001')?.name).toBe('Opening Test Task');
+    expect(index.get('400000000000000000000001')?.meta?.['Trader']).toBe('Quartermaster');
+    expect(index.get('400000000000000000000002')?.kind).toBe('questCondition');
+    expect(index.get('400000000000000000000003')?.kind).toBe('questVariable');
+    expect(index.get('400000000000000000000004')?.kind).toBe('questCondition');
+    expect(index.get('400000000000000000000005')?.kind).toBe('questCondition');
+    expect(index.get('400000000000000000000006')?.kind).toBe('questVariable');
+    expect(index.get('410000000000000000000001')?.kind).toBe('storyChapter');
+
+    // Achievements + achievement condition
+    expect(index.get('420000000000000000000001')?.kind).toBe('achievement');
+    expect(index.get('420000000000000000000001')?.name).toBe('First Victory');
+    expect(index.get('420000000000000000000002')?.kind).toBe('questCondition');
+
+    // Trader & Suits
+    expect(index.get('500000000000000000000001')?.kind).toBe('trader');
+    expect(index.get('500000000000000000000001')?.name).toBe('Quartermaster');
+    expect(index.get('510000000000000000000001')?.kind).toBe('suit');
+    expect(index.get('510000000000000000000002')?.kind).toBe('suit');
+
+    // Location
+    expect(index.get('600000000000000000000001')?.kind).toBe('location');
+    expect(index.get('600000000000000000000001')?.name).toBe('Alpha Sector');
+
+    // Hideout areas, production recipes, scav recipes, customisation
+    expect(index.get('700000000000000000000001')?.kind).toBe('hideoutArea');
+    expect(index.get('700000000000000000000001')?.name).toBe('Workbench');
+    expect(index.get('710000000000000000000001')?.kind).toBe('hideoutRecipe');
+    expect(index.get('720000000000000000000001')?.kind).toBe('hideoutRecipe');
+    expect(index.get('730000000000000000000001')?.kind).toBe('hideoutCustomisation');
+    expect(index.get('730000000000000000000002')?.kind).toBe('hideoutCustomisation');
+
+    // Globals ItemPresets
+    expect(index.get('800000000000000000000001')?.kind).toBe('itemPreset');
+    expect(index.get('800000000000000000000001')?.name).toBe('Mk1 Factory Preset');
+
+    // Configs (includes real blacklist/preset key, EXCLUDES ephemeral customItemGlobalPresets instance _id/parentId)
+    expect(index.get('900000000000000000000001')?.kind).toBe('config');
+    expect(index.get('900000000000000000000002')?.kind).toBe('config');
+    expect(index.hasCatalogId('999999999999999999999991')).toBe(false);
+    expect(index.hasCatalogId('999999999999999999999992')).toBe(false);
+
+    // Switch to French locale: reads fr.json only (never corrupt de.json)
+    const frPayload = loadFromSptData(source, resolved, 'fr');
+    expect(frPayload.summary.warnings).toEqual([]);
+    expect(frPayload.summary.locale).toBe('fr');
+    const frIndex = new CompactIndex(frPayload);
+    expect(frIndex.get('100000000000000000000002')?.name).toBe('Carabine de Test Mk1');
+    expect(frIndex.get('100000000000000000000002')?.shortName).toBe('Mk1-FR');
+  });
+
+  it('strips UTF-8 BOM from SPT_Data JSONC files cleanly', () => {
+    const dir = makeTempDir('spt-bom-');
+    cpSync(FIXTURE_SPT50, dir, { recursive: true });
+    const itemsPath = join(dir, 'SPT_Data', 'database', 'templates', 'items.json');
+    const bomPayload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(
+        `{\n  // BOM + comment\n  "aaaaaaaaaaaaaaaaaaaaaaaa": { "_id": "aaaaaaaaaaaaaaaaaaaaaaaa", "_name": "BomItem", "_type": "Item", "_props": {}, },\n}\n`,
+        'utf8'
+      ),
+    ]);
+    writeFileSync(itemsPath, bomPayload);
+
+    const source = detectDataSource(dir);
+    const resolved = resolveSptDataPaths(dir);
+    expect(resolved).not.toBeNull();
+    if (!resolved) {
+      return;
+    }
+    const loaded = loadFromSptData(source, resolved, 'en');
+    const index = new CompactIndex(loaded);
+    expect(index.get('aaaaaaaaaaaaaaaaaaaaaaaa')?.name).toBe('BomItem');
+  });
+});
+
+describe('Snapshot (.json.gz) loader', () => {
+  function writeGzJson(dir: string, filename: string, obj: unknown): string {
+    const p = join(dir, filename);
+    writeFileSync(p, gzipSync(Buffer.from(JSON.stringify(obj), 'utf8')));
+    return p;
+  }
+
+  function makeMinimalV2Snapshot(includeCustomization: 'present' | 'omitted' | 'null'): Record<string, unknown> {
+    const base: Record<string, unknown> = {
+      schemaVersion: 2,
+      locales: {
+        '100000000000000000000002 Name': 'Snap Rifle',
+        '100000000000000000000002 ShortName': 'SR',
+        '300000000000000000000002 Name': 'Snap Coat',
+        '400000000000000000000001 name': 'Snap Quest',
+        '500000000000000000000001 Nickname': 'Snap Trader',
+        '600000000000000000000001 Name': 'Snap Map',
+        hideout_area_10_name: 'Workbench',
+      },
+      items: {
+        '100000000000000000000002': {
+          id: '100000000000000000000002',
+          name: 'Snap_Rifle',
+          type: 'Item',
+          protoId: '100000000000000000000004',
+          width: 3,
+          height: 1,
+          grids: [],
+          props: {
+            Slots: [{ _id: '100000000000000000000003', _name: 'mod_scope' }],
+          },
+        },
+      },
+      economy: {
+        handbookCategories: { '200000000000000000000001': { id: '200000000000000000000001' } },
+        handbookItems: {
+          '100000000000000000000002': {
+            id: '100000000000000000000002',
+            parentId: '200000000000000000000001',
+            price: 12000,
+          },
+        },
+        fleaPrices: { '100000000000000000000002': 19500 },
+      },
+      configs: { 'item.json': { blacklist: ['900000000000000000000001'] } },
+      locations: {
+        zone_a: {
+          mapKey: 'zone_a',
+          base: { baseId: '600000000000000000000001', id: 'zone_a', rawName: 'Zone A' },
+        },
+      },
+      quests: {
+        '400000000000000000000001': {
+          id: '400000000000000000000001',
+          rawQuestName: 'Snap Quest',
+          nameLocaleKey: '400000000000000000000001 name',
+          traderId: '500000000000000000000001',
+          storyChapterId: '410000000000000000000001',
+          conditions: {
+            availableForStart: [
+              {
+                id: '400000000000000000000002',
+                conditionType: 'GlobalVariableValue',
+                targets: ['400000000000000000000003'],
+                counterConditions: [],
+                visibilityConditions: [],
+              },
+            ],
+            availableForFinish: [],
+            fail: [],
+            autoStart: [],
+          },
+          rewards: { started: [], success: [], fail: [] },
+        },
+      },
+      traders: {
+        '500000000000000000000001': {
+          id: '500000000000000000000001',
+          base: { nickname: 'Snap Trader', currency: 'RUB' },
+          offers: [],
+          suits: [{ id: '510000000000000000000002', suiteId: '510000000000000000000001' }],
+          services: [],
+        },
+      },
+      hideout: {
+        settings: {},
+        areas: { '700000000000000000000001': { id: '700000000000000000000001', type: 10 } },
+        recipes: {
+          '710000000000000000000001': {
+            id: '710000000000000000000001',
+            areaType: 10,
+            endProduct: '100000000000000000000002',
+          },
+        },
+        scavRecipes: { '720000000000000000000001': { id: '720000000000000000000001' } },
+        customisationGlobals: {
+          '730000000000000000000001': { id: '730000000000000000000001', systemName: 'Poster' },
+        },
+        customisationSlots: {},
+      },
+      globals: {
+        config: {},
+        mastering: {},
+        itemPresets: {
+          '800000000000000000000001': {
+            id: '800000000000000000000001',
+            name: 'Snap Preset',
+            rootTpl: '100000000000000000000002',
+          },
+        },
+      },
+      bots: { core: {}, types: {} },
+    };
+
+    if (includeCustomization === 'present') {
+      base['customization'] = {
+        '300000000000000000000002': {
+          id: '300000000000000000000002',
+          name: 'Snap_Coat',
+          type: 'Item',
+          props: {},
+        },
+      };
+    } else if (includeCustomization === 'null') {
+      base['customization'] = null;
+    }
+
+    return base;
+  }
+
+  it('rejects non-gzip files and schemaVersion 1 with upgrade guidance', async () => {
+    const dir = makeTempDir('spt-snap-err-');
+    const plainJson = join(dir, 'plain.json.gz');
+    writeFileSync(plainJson, '{"schemaVersion":2}', 'utf8');
+    expect(() => detectDataSource(plainJson)).toThrow(/0x1F 0x8B/);
+
+    const v1Path = writeGzJson(dir, 'v1.json.gz', { schemaVersion: 1, locales: {}, items: {} });
+    const v1Source = detectDataSource(v1Path);
+    await expect(loadFromSnapshot(v1Source, 'en')).rejects.toMatchObject({
+      code: 'SNAPSHOT_V1_UNSUPPORTED',
+    });
+    await expect(loadFromSnapshot(v1Source, 'en')).rejects.toThrow(/spt-data-diff snapshot/);
+  });
+
+  it('enforces inflated byte cap against zip-bomb snapshots', async () => {
+    const dir = makeTempDir('spt-snap-cap-');
+    const bigPayload = { schemaVersion: 2, pad: 'A'.repeat(200_000) };
+    const p = writeGzJson(dir, 'big.json.gz', bigPayload);
+    const source = detectDataSource(p);
+    await expect(loadFromSnapshot(source, 'en', 32_768)).rejects.toBeInstanceOf(SnapshotLoadError);
+    await expect(loadFromSnapshot(source, 'en', 32_768)).rejects.toMatchObject({
+      code: 'SNAPSHOT_TOO_LARGE',
+    });
+  });
+
+  it('accepts v2 snapshots with, without, or null customization and warns on non-en locale', async () => {
+    const dir = makeTempDir('spt-snap-v2-');
+
+    for (const mode of ['present', 'omitted', 'null'] as const) {
+      const p = writeGzJson(dir, `snap_${mode}.json.gz`, makeMinimalV2Snapshot(mode));
+      const source = detectDataSource(p);
+      const loaded = await loadFromSnapshot(source, mode === 'omitted' ? 'fr' : 'en');
+      expect(loaded.summary.source.snapshotSchemaVersion).toBe(2);
+      expect(loaded.summary.locale).toBe('en');
+      expect(loaded.summary.availableLocales).toEqual(['en']);
+
+      const index = new CompactIndex(loaded);
+      expect(index.get('100000000000000000000002')?.name).toBe('Snap Rifle');
+      expect(index.get('100000000000000000000003')?.kind).toBe('itemSlot');
+      expect(index.get('100000000000000000000004')?.kind).toBe('itemPrototype');
+      expect(index.get('400000000000000000000001')?.name).toBe('Snap Quest');
+      expect(index.get('400000000000000000000003')?.kind).toBe('questVariable');
+      expect(index.get('710000000000000000000001')?.kind).toBe('hideoutRecipe');
+      expect(index.get('800000000000000000000001')?.kind).toBe('itemPreset');
+      expect(index.get('900000000000000000000001')?.kind).toBe('config');
+
+      if (mode === 'present') {
+        expect(index.get('300000000000000000000002')?.name).toBe('Snap Coat');
+      } else {
+        expect(index.get('300000000000000000000002')).toBeUndefined();
+      }
+      if (mode === 'omitted') {
+        expect(loaded.summary.warnings.some((w) => w.includes('English display names only'))).toBe(true);
+      }
+    }
+  });
+});
+
+describe('Disk cache & worker handler + hover helpers', () => {
+  it('caches worker index on disk and invalidates when source mtime changes', async () => {
+    const dir = makeTempDir('spt-cache-src-');
+    const cacheDir = makeTempDir('spt-cache-store-');
+    cpSync(FIXTURE_SPT50, dir, { recursive: true });
+
+    const r1 = await handleWorkerRequest({
+      type: 'load',
+      requestId: 1,
+      sourcePath: dir,
+      locale: 'en',
+      cacheDir,
+    });
+    expect(r1.type).toBe('loaded');
+    if (r1.type !== 'loaded') {
+      return;
+    }
+    expect(r1.payload.summary.fromCache).toBe(false);
+
+    const r2 = await handleWorkerRequest({
+      type: 'load',
+      requestId: 2,
+      sourcePath: dir,
+      locale: 'en',
+      cacheDir,
+    });
+    expect(r2.type).toBe('loaded');
+    if (r2.type !== 'loaded') {
+      return;
+    }
+    expect(r2.payload.summary.fromCache).toBe(true);
+    expect(r2.payload.summary.entityCount).toBe(r1.payload.summary.entityCount);
+
+    // Bump mtime of items.json -> cache must invalidate
+    const itemsFile = join(dir, 'SPT_Data', 'database', 'templates', 'items.json');
+    const future = new Date(Date.now() + 60_000);
+    utimesSync(itemsFile, future, future);
+
+    const r3 = await handleWorkerRequest({
+      type: 'load',
+      requestId: 3,
+      sourcePath: dir,
+      locale: 'en',
+      cacheDir,
+    });
+    expect(r3.type).toBe('loaded');
+    if (r3.type !== 'loaded') {
+      return;
+    }
+    expect(r3.payload.summary.fromCache).toBe(false);
+  });
+
+  it('extracts standalone 24-hex tokens cleanly and rejects 32-hex GUID substrings', () => {
+    const line = 'const a = "100000000000000000000002"; const guid = "100000000000000000000002abcdef12";';
+    const tok = extractMongoIdAtColumn(line, 15);
+    expect(tok).toEqual({
+      id: '100000000000000000000002',
+      startCol: 11,
+      endCol: 35,
+    });
+    expect(extractMongoIdAtColumn(line, 56)).toBeNull();
+
+    const md = formatHoverMarkdown(
+      {
+        id: '100000000000000000000002',
+        kind: 'item',
+        name: 'Test Carbines Mk1',
+        shortName: 'Mk1',
+      },
+      { isSnapshot: true, locale: 'en' }
+    );
+    expect(md).toContain('Snapshot (English display names)');
+    expect(md).toContain('Test Carbines Mk1');
+  });
+});
