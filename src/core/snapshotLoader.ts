@@ -99,6 +99,14 @@ export async function inflateGzipWithCap(
   });
 }
 
+export function formatSnapshotLocaleWarning(requestedLocale: string): string | null {
+  const trimmed = requestedLocale.trim();
+  if (trimmed.length === 0 || trimmed.toLowerCase() === 'en') {
+    return null;
+  }
+  return `Snapshot stores English display names only (requested "${trimmed}"). Switch to a live SPT_Data folder to use other locales.`;
+}
+
 export async function loadFromSnapshot(
   source: DataSourceDescriptor,
   requestedLocale: string,
@@ -107,10 +115,9 @@ export async function loadFromSnapshot(
   const started = performance.now();
   const warnings: string[] = [];
 
-  if (requestedLocale.trim().length > 0 && requestedLocale.trim().toLowerCase() !== 'en') {
-    warnings.push(
-      `Snapshot stores English display names only (requested "${requestedLocale}"). Switch to a live SPT_Data folder to use other locales.`
-    );
+  const localeWarning = formatSnapshotLocaleWarning(requestedLocale);
+  if (localeWarning) {
+    warnings.push(localeWarning);
   }
 
   const rawText = await inflateGzipWithCap(source.rootPath, maxInflatedBytes);

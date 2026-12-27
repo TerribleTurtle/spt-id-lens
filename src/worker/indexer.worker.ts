@@ -6,7 +6,11 @@ import {
   writeCachedIndex,
 } from '../core/cache.js';
 import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
-import { loadFromSnapshot, SnapshotLoadError } from '../core/snapshotLoader.js';
+import {
+  formatSnapshotLocaleWarning,
+  loadFromSnapshot,
+  SnapshotLoadError,
+} from '../core/snapshotLoader.js';
 import { loadFromSptData } from '../core/sptLoader.js';
 import type { WorkerRequest, WorkerResponse } from '../core/types.js';
 
@@ -18,15 +22,14 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
 
     if (source.kind === 'snapshot') {
       const fingerprint = computeSnapshotFingerprint(source.rootPath);
+      const localeWarning = formatSnapshotLocaleWarning(requestedLocale);
+
       if (req.cacheDir && !req.bypassCache) {
         const cached = readCachedIndex(req.cacheDir, source.rootPath, 'en', fingerprint);
         if (cached) {
-          const warnings = [...cached.summary.warnings];
-          if (requestedLocale.toLowerCase() !== 'en') {
-            warnings.push(
-              `Snapshot stores English display names only (requested "${requestedLocale}"). Switch to a live SPT_Data folder to use other locales.`
-            );
-          }
+          const warnings = localeWarning
+            ? [...cached.summary.warnings, localeWarning]
+            : [...cached.summary.warnings];
           return {
             type: 'loaded',
             requestId: req.requestId,
@@ -44,14 +47,25 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         }
       }
 
-      const payload = await loadFromSnapshot(source, requestedLocale);
+      // Always parse & cache the clean English base payload; attach any non-en warning per request.
+      const basePayload = await loadFromSnapshot(source, 'en');
       if (req.cacheDir) {
         try {
-          writeCachedIndex(req.cacheDir, source.rootPath, 'en', fingerprint, payload);
+          writeCachedIndex(req.cacheDir, source.rootPath, 'en', fingerprint, basePayload);
         } catch {
           // Best-effort cache write: never fail indexing if storage is read-only.
         }
       }
+
+      const payload = localeWarning
+        ? {
+            ...basePayload,
+            summary: {
+              ...basePayload.summary,
+              warnings: [...basePayload.summary.warnings, localeWarning],
+            },
+          }
+        : basePayload;
 
       return {
         type: 'loaded',

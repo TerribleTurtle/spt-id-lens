@@ -10,9 +10,6 @@ export const SPTIDS_FILENAMES: readonly string[] = [
   '.sptids.jsonc',
 ];
 
-export const SPTIDS_SCHEMA_URI =
-  'https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/schemas/sptids.v1.schema.json';
-
 const DEFAULT_FORMATTING: FormattingOptions = {
   tabSize: 2,
   insertSpaces: true,
@@ -193,7 +190,6 @@ export function upsertSptIdsEntry(
   if (existingText === null || existingText.trim().length === 0) {
     return `${JSON.stringify(
       {
-        $schema: SPTIDS_SCHEMA_URI,
         schemaVersion: 1,
         [id]: cleanLabel,
       },

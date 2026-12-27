@@ -1,19 +1,43 @@
+import { extname } from 'node:path';
 import * as vscode from 'vscode';
 import {
+  analyzeCompletionContext,
   buildCompletionCandidates,
+  isCursorInQuotes,
+  MAX_ARRAY_LOOKBACK_LINES,
   MAX_COMPLETION_ITEMS,
+  shouldOfferCompletions,
 } from '../core/completionEngine.js';
-import { formatHoverMarkdown } from '../core/compactIndex.js';
+import { type CompactIndex, formatHoverMarkdown } from '../core/compactIndex.js';
 import { collectCombinedEntities } from '../core/search.js';
 import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export class SptCompletionProvider implements vscode.CompletionItemProvider {
+  private cachedIndex: CompactIndex | null = null;
+  private cachedCustomEntities: ReadonlyMap<string, CompactEntity> | null = null;
+  private cachedCombinedEntities: CompactEntity[] = [];
+
   public constructor(
     private readonly client: IndexClient,
     private readonly workspaceContext: WorkspaceContext
   ) {}
+
+  private getCombinedEntities(
+    index: CompactIndex | null,
+    customEntities: ReadonlyMap<string, CompactEntity>
+  ): readonly CompactEntity[] {
+    if (
+      this.cachedIndex !== index ||
+      this.cachedCustomEntities !== customEntities
+    ) {
+      this.cachedIndex = index;
+      this.cachedCustomEntities = customEntities;
+      this.cachedCombinedEntities = collectCombinedEntities(index, customEntities);
+    }
+    return this.cachedCombinedEntities;
+  }
 
   public provideCompletionItems(
     document: vscode.TextDocument,
@@ -24,6 +48,9 @@ export class SptCompletionProvider implements vscode.CompletionItemProvider {
     const index = this.client.getIndex();
     const customEntities = this.workspaceContext.getCustomEntities();
     if (!index && customEntities.size === 0) {
+      this.cachedIndex = null;
+      this.cachedCustomEntities = null;
+      this.cachedCombinedEntities = [];
       return null;
     }
 
@@ -31,20 +58,30 @@ export class SptCompletionProvider implements vscode.CompletionItemProvider {
       context.triggerKind === vscode.CompletionTriggerKind.TriggerCharacter &&
       (context.triggerCharacter === '"' || context.triggerCharacter === "'");
 
-    const startLookback = Math.max(0, position.line - 25);
-    const linesBefore: string[] = [];
-    for (let l = startLookback; l < position.line; l++) {
-      linesBefore.push(document.lineAt(l).text);
-    }
     const currentLine = document.lineAt(position.line).text;
+    const linesBefore: string[] = [];
+    if (isCursorInQuotes(currentLine, position.character)) {
+      const startLookback = Math.max(0, position.line - MAX_ARRAY_LOOKBACK_LINES);
+      for (let l = startLookback; l < position.line; l++) {
+        linesBefore.push(document.lineAt(l).text);
+      }
+    }
 
-    const entities = collectCombinedEntities(index, customEntities);
+    const ext = document.uri.scheme === 'file' ? extname(document.uri.fsPath) : '.jsonc';
+    const ctx = analyzeCompletionContext(linesBefore, currentLine, position.character, ext);
+    if (!shouldOfferCompletions(ctx, triggeredByQuote)) {
+      return null;
+    }
+
+    const entities = this.getCombinedEntities(index, customEntities);
     const result = buildCompletionCandidates({
       entities,
       linesBefore,
       currentLine,
       col: position.character,
       triggeredByQuote,
+      ext,
+      context: ctx,
       limit: MAX_COMPLETION_ITEMS,
     });
 

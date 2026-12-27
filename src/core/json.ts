@@ -31,7 +31,7 @@ export function parseJsoncText(text: string, sourceLabel: string): unknown {
     allowTrailingComma: true,
     disallowComments: false,
   });
-  if (errors.length > 0 && parsed === undefined) {
+  if (errors.length > 0) {
     const first = errors[0];
     throw new Error(
       `Failed to parse JSONC in ${sourceLabel} (error code ${first?.error ?? 'unknown'} at offset ${first?.offset ?? 0}).`

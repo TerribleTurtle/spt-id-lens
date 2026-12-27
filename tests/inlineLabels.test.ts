@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeViewportInlineLabels,
   MAX_INLINE_LABELS_PER_VIEWPORT,
+  prepareInlineLabelLines,
 } from '../src/core/inlineLabelsCore.js';
 import type { CompactEntity } from '../src/core/types.js';
 
@@ -80,5 +81,48 @@ describe('Viewport inline labels', () => {
       { line: 2, label: 'Custom Sight' },
     ]);
     expect(elapsed).toBeLessThan(250);
+  });
+
+  it('reuses cached stripped lines across viewport ranges while honoring multi-line block comments', () => {
+    const lines: string[] = [
+      '/* block comment opened before viewport',
+      'const commentedOut = "100000000000000000000002";',
+      '*/',
+      'const visibleA = "100000000000000000000002";',
+    ];
+    for (let i = 0; i < 4000; i++) {
+      lines.push(`const filler${i} = "plain text";`);
+    }
+    lines.push('const visibleB = "cccccccccccc000000000001";');
+    const text = lines.join('\n');
+
+    const strippedLines = prepareInlineLabelLines(text, '.ts');
+    const lastIdx = lines.length - 1;
+
+    const labels = computeViewportInlineLabels({
+      strippedLines,
+      ext: '.ts',
+      visibleRanges: [
+        { startLine: 1, endLine: 3 },
+        { startLine: lastIdx - 1, endLine: lastIdx },
+      ],
+      lookup,
+    });
+    expect(labels.map((l) => ({ line: l.line, label: l.label }))).toEqual([
+      { line: 3, label: 'Mk1' },
+      { line: lastIdx, label: 'Custom Sight' },
+    ]);
+
+    // Scrolling through 50 viewports using cached strippedLines must be near-instant
+    const t0 = performance.now();
+    for (let start = 0; start < 2500; start += 50) {
+      computeViewportInlineLabels({
+        strippedLines,
+        ext: '.ts',
+        visibleRanges: [{ startLine: start, endLine: start + 40 }],
+        lookup,
+      });
+    }
+    expect(performance.now() - t0).toBeLessThan(100);
   });
 });

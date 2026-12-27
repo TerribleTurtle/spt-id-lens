@@ -84,9 +84,9 @@ export function extractJsonSelfIds(text: string, sourceLabel = '<json>'): Set<st
 //  - C# property `{ get; set; } = "..."`
 //  - TS type annotation `?: string = "..."`
 //  - Quoted keys `"_id": "..."`, `'newId': '...'`
-//  - RHS: string literal ("...", @"...", '...', `...`), new [ns.]MongoId("..."), C# new("...")
+//  - RHS: string literal ("...", @"...", @$"...", $@"...", """...""", '...', `...`), new [ns.]MongoId("..."), C# new("...")
 const CODE_SELF_ID_ASSIGN_RE =
-  /(?:^|[^\w$])(?:["'`])?(?:NewId|newId|CustomId|customId|_id)(?:["'`])?(?:\s*\??\s*:\s*[A-Za-z0-9_<>.?[\]|,\s]+)?(?:\s*\{[^{}]*\})?\s*(?:=|:)\s*(?:new(?:\s+(?:global::)?(?:[A-Za-z_]\w*\.)*MongoId)?\s*\(\s*)?(?:@?"([0-9a-fA-F]{24})"|'([0-9a-fA-F]{24})'|`([0-9a-fA-F]{24})`)(?:\s*\))?(?=\s*(?![=!+?]))/gm;
+  /(?:^|[^\w$])(?:["'`])?(?:NewId|newId|CustomId|customId|_id)(?:["'`])?(?:\s*\??\s*:\s*[A-Za-z0-9_<>.?[\]|,\s]+)?(?:\s*\{[^{}]*\})?\s*(?:=|:)\s*(?:new(?:\s+(?:global::)?(?:[A-Za-z_]\w*\.)*MongoId)?\s*\(\s*)?(?:\$*"""([0-9a-fA-F]{24})"""|(?:@\$|\$@|@|\$)?"([0-9a-fA-F]{24})"|'([0-9a-fA-F]{24})'|`([0-9a-fA-F]{24})`)(?:\s*\))?(?=\s*(?![=!+?]))/gm;
 
 /**
  * Extracts self-declared custom 24-hex IDs from C#/TS/JS code
@@ -109,7 +109,7 @@ export function extractCodeSelfIds(text: string, ext: string): Set<string> {
       }
     }
     // Also ensure after closing quote/paren isn't `=`/`!`/`+`/`?` (already guarded by lookahead)
-    const captured = match[1] ?? match[2] ?? match[3];
+    const captured = match[1] ?? match[2] ?? match[3] ?? match[4];
     const norm = normalizeMongoId(captured);
     if (norm) {
       ids.add(norm);

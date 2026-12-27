@@ -33,11 +33,10 @@ Offline VS Code extension providing hover tooltips, inline labels, quiet diagnos
 
 ## Custom IDs (`.sptids.jsonc`)
 
-Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root to label custom mod IDs and suppress unknown-ID warnings:
+Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root to label custom mod IDs and suppress unknown-ID warnings (validated offline automatically via the extension's bundled schema):
 
 ```jsonc
 {
-  "$schema": "https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/schemas/sptids.v1.schema.json",
   "schemaVersion": 1,
   "66f000000000000000000001": "My Custom Sight",
   "66f000000000000000000002": {

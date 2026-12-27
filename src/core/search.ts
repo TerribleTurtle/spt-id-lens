@@ -67,14 +67,15 @@ const FILTER_ALIASES: Readonly<Record<string, readonly EntityKind[]>> = {
   suits: ['suit'],
   customization: ['customization', 'customizationNode'],
   handbook: ['handbookCategory'],
-  custom: ['custom'],
-  sptids: ['custom'],
   slot: ['itemSlot'],
   slots: ['itemSlot'],
 };
 
+const CUSTOM_SOURCE_ALIASES = new Set(['custom', 'sptids']);
+
 interface ParsedQuery {
   kindFilter: Set<EntityKind> | null;
+  includeCustomSource: boolean;
   text: string;
   tokens: string[];
 }
@@ -82,11 +83,16 @@ interface ParsedQuery {
 export function parseSearchQuery(rawQuery: string): ParsedQuery {
   const parts = rawQuery.trim().split(/\s+/).filter((p) => p.length > 0);
   let kindFilter: Set<EntityKind> | null = null;
+  let includeCustomSource = false;
   const textTokens: string[] = [];
 
   for (const part of parts) {
     if (part.startsWith('@') && part.length > 1) {
       const alias = part.slice(1).toLowerCase();
+      if (CUSTOM_SOURCE_ALIASES.has(alias)) {
+        includeCustomSource = true;
+        continue;
+      }
       const matchedKinds = FILTER_ALIASES[alias];
       if (matchedKinds) {
         if (!kindFilter) {
@@ -103,6 +109,7 @@ export function parseSearchQuery(rawQuery: string): ParsedQuery {
 
   return {
     kindFilter,
+    includeCustomSource,
     text: textTokens.join(' '),
     tokens: textTokens,
   };
@@ -141,15 +148,22 @@ export function searchEntities(
   const limit = Math.max(1, options.limit ?? DEFAULT_SEARCH_LIMIT);
   const parsed = parseSearchQuery(rawQuery);
   const isHexLike = parsed.text.length >= 4 && /^[0-9a-f]+$/.test(parsed.text);
+  const hasFilter = parsed.kindFilter !== null || parsed.includeCustomSource;
   const includeStructural =
     options.includeStructural ??
-    (parsed.kindFilter !== null || isHexLike);
+    (hasFilter || isHexLike);
 
   const scored: Array<{ entity: CompactEntity; score: number }> = [];
 
   for (const entity of entities) {
-    if (parsed.kindFilter && !parsed.kindFilter.has(entity.kind)) {
-      continue;
+    if (hasFilter) {
+      const matchesKind = parsed.kindFilter?.has(entity.kind) ?? false;
+      const matchesCustom =
+        parsed.includeCustomSource &&
+        (entity.source === 'sptids' || entity.kind === 'custom');
+      if (!matchesKind && !matchesCustom) {
+        continue;
+      }
     }
     if (!includeStructural && STRUCTURAL_KINDS.has(entity.kind)) {
       continue;

@@ -99,9 +99,21 @@ describe('Comment-safe mod.watch.jsonc & .sptids.jsonc edits', () => {
     expect(map.get('222222222222222222222222')?.name).toBe('Custom Keycard');
     expect(map.get('222222222222222222222222')?.source).toBe('sptids');
 
-    // Fresh file creation
+    // Fresh file creation omits remote $schema (VS Code validates via bundled jsonValidation)
     const fresh = upsertSptIdsEntry(null, '333333333333333333333333', 'Fresh Entity');
+    expect(fresh).not.toContain('"$schema"');
+    const freshObj = parseJsoncText(fresh, '.sptids.jsonc');
+    expect(isRecord(freshObj)).toBe(true);
+    if (isRecord(freshObj)) {
+      expect(freshObj['$schema']).toBeUndefined();
+      expect(freshObj['schemaVersion']).toBe(1);
+    }
     const freshMap = parseSptIdsText(fresh);
     expect(freshMap.get('333333333333333333333333')?.name).toBe('Fresh Entity');
+
+    // Truncated .sptids.jsonc must fail strict JSONC parsing rather than returning partial data
+    expect(() =>
+      parseSptIdsText('{ "333333333333333333333333": "Truncated')
+    ).toThrow(/Failed to parse JSONC/);
   });
 });

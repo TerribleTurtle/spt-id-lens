@@ -9,7 +9,12 @@ import {
   UNKNOWN_ID_DIAGNOSTIC_CODE,
 } from '../src/core/diagnosticsEngine.js';
 import { detectDataSource, readDotEnvValue, resolveSptDataPaths } from '../src/core/paths.js';
-import { isGeneratedSptDataDiffArtifact, shouldSkipPathForDiagnostics } from '../src/core/scanner.js';
+import {
+  isGeneratedSptDataDiffArtifact,
+  scanMongoIdOccurrences,
+  shouldSkipPathForDiagnostics,
+  stripCommentsPreservingPositions,
+} from '../src/core/scanner.js';
 import { extractCodeSelfIds, extractJsonSelfIds } from '../src/core/selfIds.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
 import { parseSptIdsText } from '../src/core/sptidsLoader.js';
@@ -218,6 +223,81 @@ describe('False-positive guards, self-IDs, and precedence', () => {
       watchedIds: new Set(['bbbbbbbbbbbb000000000001']),
     });
     expect(watchedDiags.map((d) => d.id)).toContain('bbbbbbbbbbbb000000000001');
+  });
+
+  it('strips comments accurately across C# raw/verbatim-interpolated strings, JS/TS regexes, CFG/YAML apostrophes, TOML multiline strings, and XML CDATA', () => {
+    // 1. C# @$"...", $@"...", and """...""" raw strings
+    const csCode = [
+      'var a = @$"http://host/100000000000000000000002"; // ffffffffffff000000000001',
+      'var b = $@"/* 100000000000000000000003 */"; /* ffffffffffff000000000002 */',
+      'var c = """',
+      '  // 100000000000000000000004',
+      '"""; // ffffffffffff000000000003',
+      'public MongoId NewId = @$"bbbbbbbbbbbb000000000005";',
+      'public MongoId CustomId = $@"bbbbbbbbbbbb000000000006";',
+      'public string _id = """bbbbbbbbbbbb000000000007""";',
+    ].join('\n');
+    const csIds = scanMongoIdOccurrences(csCode, '.cs').map((o) => o.id);
+    expect(csIds).toContain('100000000000000000000002');
+    expect(csIds).toContain('100000000000000000000003');
+    expect(csIds).toContain('100000000000000000000004');
+    expect(csIds).not.toContain('ffffffffffff000000000001');
+    expect(csIds).not.toContain('ffffffffffff000000000002');
+    expect(csIds).not.toContain('ffffffffffff000000000003');
+    const csSelf = extractCodeSelfIds(csCode, '.cs');
+    expect(csSelf.has('bbbbbbbbbbbb000000000005')).toBe(true);
+    expect(csSelf.has('bbbbbbbbbbbb000000000006')).toBe(true);
+    expect(csSelf.has('bbbbbbbbbbbb000000000007')).toBe(true);
+
+    // 2. JS/TS regex literals vs division
+    const tsCode = [
+      'const re1 = /\\//g; const a = "100000000000000000000002";',
+      'const re2 = /`/g; const b = "100000000000000000000003";',
+      'const re3 = /["\'`/*]/g; // ffffffffffff000000000004',
+      'const ratio = total / count / 2; // ffffffffffff000000000005',
+      'const emoji = "🔫"; // ffffffffffff000000000006',
+    ].join('\n');
+    const tsStripped = stripCommentsPreservingPositions(tsCode, '.ts');
+    expect(tsStripped.length).toBe(tsCode.length);
+    const tsIds = scanMongoIdOccurrences(tsCode, '.ts').map((o) => o.id);
+    expect(tsIds).toEqual(['100000000000000000000002', '100000000000000000000003']);
+
+    // 3. Non-string apostrophes in .cfg / .ini / .yml / .yaml
+    for (const ext of ['.cfg', '.ini', '.yml', '.yaml']) {
+      const text = [
+        "Player's Key # ffffffffffff000000000007",
+        'label = "Keep # 100000000000000000000002" # ffffffffffff000000000008',
+        'emoji = "🔫" # ffffffffffff000000000009',
+      ].join('\n');
+      const stripped = stripCommentsPreservingPositions(text, ext);
+      expect(stripped.length).toBe(text.length);
+      const ids = scanMongoIdOccurrences(text, ext).map((o) => o.id);
+      expect(ids, `failed apostrophe handling for ${ext}`).toEqual(['100000000000000000000002']);
+    }
+
+    // 4. TOML multiline basic and literal strings
+    const tomlText = [
+      'multi_basic = """',
+      '  # 100000000000000000000002',
+      '""" # ffffffffffff00000000000a',
+      "multi_lit = '''",
+      '  # 100000000000000000000003',
+      "''' # ffffffffffff00000000000b",
+    ].join('\n');
+    expect(stripCommentsPreservingPositions(tomlText, '.toml').length).toBe(tomlText.length);
+    expect(scanMongoIdOccurrences(tomlText, '.toml').map((o) => o.id)).toEqual([
+      '100000000000000000000002',
+      '100000000000000000000003',
+    ]);
+
+    // 5. XML CDATA preservation + comment stripping + UTF-16 length invariance
+    const xmlText =
+      '<root>🔫<![CDATA[ <!-- 100000000000000000000002 --> ]]><!-- ffffffffffff00000000000c --></root>';
+    const xmlStripped = stripCommentsPreservingPositions(xmlText, '.xml');
+    expect(xmlStripped.length).toBe(xmlText.length);
+    expect(scanMongoIdOccurrences(xmlText, '.xml').map((o) => o.id)).toEqual([
+      '100000000000000000000002',
+    ]);
   });
 
   it('enforces vanilla -> .sptids -> ignoredIds precedence and skips 5 MB minified line cleanly', () => {

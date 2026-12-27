@@ -1,5 +1,9 @@
 import { formatInlineLabel } from './compactIndex.js';
-import { MAX_SCAN_LINE_LENGTH, scanMongoIdOccurrences } from './scanner.js';
+import {
+  MAX_SCAN_LINE_LENGTH,
+  prepareScanLines,
+  scanPreparedLines,
+} from './scanner.js';
 import type { CompactEntity } from './types.js';
 
 export const MAX_INLINE_LABELS_PER_VIEWPORT = 200;
@@ -17,13 +21,31 @@ export interface InlineLabelDecoration {
   label: string;
 }
 
-export interface ComputeInlineLabelsInput {
-  text: string;
+interface ComputeInlineLabelsBase {
   ext: string;
   visibleRanges: readonly LineRange[];
   lookup: (id: string) => CompactEntity | undefined;
   maxLabels?: number;
   maxLineLength?: number;
+}
+
+export type ComputeInlineLabelsInput =
+  | (ComputeInlineLabelsBase & { text: string; strippedLines?: readonly string[] })
+  | (ComputeInlineLabelsBase & { text?: string; strippedLines: readonly string[] });
+
+/**
+ * Splits and comment-strips a document once so viewport scrolls can slice lines
+ * without re-scanning or re-allocating the full buffer.
+ */
+export function prepareInlineLabelLines(
+  text: string,
+  ext: string,
+  maxLineLength = MAX_SCAN_LINE_LENGTH
+): readonly string[] {
+  return prepareScanLines(text, ext, {
+    maxLineLength,
+    stripComments: true,
+  });
 }
 
 export function computeViewportInlineLabels(
@@ -35,6 +57,21 @@ export function computeViewportInlineLabels(
     return [];
   }
 
+  let strippedLines = input.strippedLines;
+  if (!strippedLines) {
+    let maxEndLine = 0;
+    for (const range of input.visibleRanges) {
+      if (range.endLine > maxEndLine) {
+        maxEndLine = range.endLine;
+      }
+    }
+    strippedLines = prepareScanLines(input.text ?? '', input.ext, {
+      maxLineLength,
+      stripComments: true,
+      maxEndLine,
+    });
+  }
+
   const decorations: InlineLabelDecoration[] = [];
   const seenPositions = new Set<string>();
 
@@ -42,11 +79,10 @@ export function computeViewportInlineLabels(
     if (decorations.length >= maxLabels) {
       break;
     }
-    const occurrences = scanMongoIdOccurrences(input.text, input.ext, {
+    const occurrences = scanPreparedLines(strippedLines, {
       startLine: range.startLine,
       endLine: range.endLine,
       maxLineLength,
-      stripComments: true,
     });
 
     for (const occ of occurrences) {

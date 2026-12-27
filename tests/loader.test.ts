@@ -2,6 +2,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import {
   extractMongoIdAtColumn,
   formatHoverMarkdown,
 } from '../src/core/compactIndex.js';
+import { parseJsoncText } from '../src/core/json.js';
 import {
   detectDataSource,
   discoverSptInstalls,
@@ -206,6 +208,45 @@ describe('Live SPT_Data loader (all 16+ domains, achievements, BOM/JSONC, 1-loca
     const frIndex = new CompactIndex(frPayload);
     expect(frIndex.get('100000000000000000000002')?.name).toBe('Carabine de Test Mk1');
     expect(frIndex.get('100000000000000000000002')?.shortName).toBe('Mk1-FR');
+
+    // Non-tautology guard: explicitly loading corrupt de.json MUST fail JSONC parsing and warn
+    const dePayload = loadFromSptData(source, resolved, 'de');
+    expect(dePayload.summary.warnings.some((w) => w.includes('de.json'))).toBe(true);
+  });
+
+  it('rejects malformed or truncated JSONC in parseJsoncText and refuses to cache truncated items.json', async () => {
+    expect(() => parseJsoncText('{ CORRUPT ON PURPOSE', 'corrupt.json')).toThrow(
+      /Failed to parse JSONC/
+    );
+    expect(() =>
+      parseJsoncText('{"100000000000000000000002": { "_id": "100000000000000000000002"', 'trunc.json')
+    ).toThrow(/Failed to parse JSONC/);
+    expect(() => parseJsoncText('{"ok": true} trailing', 'trailing.json')).toThrow(
+      /Failed to parse JSONC/
+    );
+    expect(parseJsoncText('{\n  // valid comment\n  "ok": true,\n}\n', 'valid.jsonc')).toEqual({
+      ok: true,
+    });
+
+    const dir = makeTempDir('spt-trunc-src-');
+    const cacheDir = makeTempDir('spt-trunc-cache-');
+    cpSync(FIXTURE_SPT50, dir, { recursive: true });
+    const itemsPath = join(dir, 'SPT_Data', 'database', 'templates', 'items.json');
+    writeFileSync(
+      itemsPath,
+      '{"100000000000000000000002": { "_id": "100000000000000000000002", "_type": "Item"',
+      'utf8'
+    );
+
+    const res = await handleWorkerRequest({
+      type: 'load',
+      requestId: 10,
+      sourcePath: dir,
+      locale: 'en',
+      cacheDir,
+    });
+    expect(res.type).toBe('error');
+    expect(readdirSync(cacheDir)).toEqual([]);
   });
 
   it('strips UTF-8 BOM from SPT_Data JSONC files cleanly', () => {
@@ -474,6 +515,75 @@ describe('Snapshot (.json.gz) loader', () => {
         expect(loaded.summary.warnings.some((w) => w.includes('English display names only'))).toBe(true);
       }
     }
+  });
+
+  it('keeps non-en snapshot locale warnings outside the cached en payload without duplicating or leaking', async () => {
+    const dir = makeTempDir('spt-snap-cache-warn-');
+    const cacheDir = makeTempDir('spt-snap-cache-store-');
+    const snapPath = writeGzJson(dir, 'snap.json.gz', makeMinimalV2Snapshot('present'));
+
+    // Cold load requesting French: 1 French warning, clean en cache written
+    const frCold = await handleWorkerRequest({
+      type: 'load',
+      requestId: 101,
+      sourcePath: snapPath,
+      locale: 'fr',
+      cacheDir,
+    });
+    expect(frCold.type).toBe('loaded');
+    if (frCold.type !== 'loaded') {
+      return;
+    }
+    expect(frCold.payload.summary.fromCache).toBe(false);
+    expect(frCold.payload.summary.warnings).toHaveLength(1);
+    expect(frCold.payload.summary.warnings[0]).toContain('requested "fr"');
+
+    // Warm cache hit requesting French again: still exactly 1 French warning (no duplicate)
+    const frWarm = await handleWorkerRequest({
+      type: 'load',
+      requestId: 102,
+      sourcePath: snapPath,
+      locale: 'fr',
+      cacheDir,
+    });
+    expect(frWarm.type).toBe('loaded');
+    if (frWarm.type !== 'loaded') {
+      return;
+    }
+    expect(frWarm.payload.summary.fromCache).toBe(true);
+    expect(frWarm.payload.summary.warnings).toHaveLength(1);
+    expect(frWarm.payload.summary.warnings[0]).toContain('requested "fr"');
+
+    // Warm cache hit requesting German: 1 German warning, zero leaked French warnings
+    const deWarm = await handleWorkerRequest({
+      type: 'load',
+      requestId: 103,
+      sourcePath: snapPath,
+      locale: 'de',
+      cacheDir,
+    });
+    expect(deWarm.type).toBe('loaded');
+    if (deWarm.type !== 'loaded') {
+      return;
+    }
+    expect(deWarm.payload.summary.fromCache).toBe(true);
+    expect(deWarm.payload.summary.warnings).toHaveLength(1);
+    expect(deWarm.payload.summary.warnings[0]).toContain('requested "de"');
+
+    // Warm cache hit requesting English: 0 warnings (no leaked non-en warning)
+    const enWarm = await handleWorkerRequest({
+      type: 'load',
+      requestId: 104,
+      sourcePath: snapPath,
+      locale: 'en',
+      cacheDir,
+    });
+    expect(enWarm.type).toBe('loaded');
+    if (enWarm.type !== 'loaded') {
+      return;
+    }
+    expect(enWarm.payload.summary.fromCache).toBe(true);
+    expect(enWarm.payload.summary.warnings).toEqual([]);
   });
 });
 

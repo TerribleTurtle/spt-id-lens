@@ -264,63 +264,72 @@ export function stripCommentsPreservingPositions(text: string, ext: string): str
   if (lowerExt === '.cfg' || lowerExt === '.ini') {
     return stripLinePrefixComments(text, true);
   }
-  if (lowerExt === '.toml' || lowerExt === '.yml' || lowerExt === '.yaml') {
+  if (lowerExt === '.toml') {
+    return stripTomlComments(text);
+  }
+  if (lowerExt === '.yml' || lowerExt === '.yaml') {
     return stripLinePrefixComments(text, false);
   }
-  // Default: C-style (// and /* */) for .cs, .ts, .js, .json, .jsonc, etc.
-  return stripCStyleComments(text, lowerExt === '.cs');
+  const mode =
+    lowerExt === '.cs'
+      ? 'csharp'
+      : lowerExt === '.json' || lowerExt === '.jsonc'
+        ? 'json'
+        : 'jsts';
+  return stripCStyleComments(text, mode);
 }
 
 function stripXmlComments(text: string): string {
-  const out = Array.from(text);
+  const len = text.length;
+  const out = text.split('');
   let i = 0;
-  while (i < text.length) {
+  while (i < len) {
+    if (text.startsWith('<![CDATA[', i)) {
+      const end = text.indexOf(']]>', i + 9);
+      i = end === -1 ? len : end + 3;
+      continue;
+    }
     if (text.startsWith('<!--', i)) {
       const end = text.indexOf('-->', i + 4);
-      const stop = end === -1 ? text.length : end + 3;
+      const stop = end === -1 ? len : end + 3;
       for (let j = i; j < stop; j++) {
         if (out[j] !== '\n' && out[j] !== '\r') {
           out[j] = ' ';
         }
       }
       i = stop;
-    } else {
-      i++;
+      continue;
     }
+    i++;
   }
   return out.join('');
 }
 
 function stripLinePrefixComments(text: string, allowSemicolon: boolean): string {
-  const out = Array.from(text);
+  const len = text.length;
+  const out = text.split('');
   let i = 0;
-  let inDouble = false;
-  let inSingle = false;
 
-  while (i < text.length) {
+  while (i < len) {
     const ch = text[i];
-    if (ch === '\n' || ch === '\r') {
-      inDouble = false;
-      inSingle = false;
+    // Single-line double-quoted string "..." (never treat apostrophe ' as a string opener in .cfg/.ini/.yml/.yaml)
+    if (ch === '"') {
       i++;
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') {
+        if (text[i] === '\\' && i + 1 < len && text[i + 1] !== '\n' && text[i + 1] !== '\r') {
+          i += 2;
+          continue;
+        }
+        if (text[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
       continue;
     }
-    if (ch === '\\' && (inDouble || inSingle) && i + 1 < text.length) {
-      i += 2;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      i++;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      i++;
-      continue;
-    }
-    if (!inDouble && !inSingle && (ch === '#' || (allowSemicolon && ch === ';'))) {
-      while (i < text.length && text[i] !== '\n' && text[i] !== '\r') {
+    if (ch === '#' || (allowSemicolon && ch === ';')) {
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') {
         out[i] = ' ';
         i++;
       }
@@ -331,26 +340,175 @@ function stripLinePrefixComments(text: string, allowSemicolon: boolean): string 
   return out.join('');
 }
 
-function stripCStyleComments(text: string, isCSharp: boolean): string {
+function stripTomlComments(text: string): string {
   const len = text.length;
-  const out: string[] = new Array<string>(len);
+  const out = text.split('');
   let i = 0;
+
+  while (i < len) {
+    const ch = text[i];
+
+    // 1. Multi-line basic string """ ... """
+    if (ch === '"' && i + 2 < len && text[i + 1] === '"' && text[i + 2] === '"') {
+      i += 3;
+      while (i < len) {
+        if (text[i] === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (text[i] === '"' && i + 2 < len && text[i + 1] === '"' && text[i + 2] === '"') {
+          i += 3;
+          while (i < len && text[i] === '"') {
+            i++;
+          }
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // 2. Multi-line literal string ''' ... '''
+    if (ch === "'" && i + 2 < len && text[i + 1] === "'" && text[i + 2] === "'") {
+      i += 3;
+      while (i < len) {
+        if (text[i] === "'" && i + 2 < len && text[i + 1] === "'" && text[i + 2] === "'") {
+          i += 3;
+          while (i < len && text[i] === "'") {
+            i++;
+          }
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // 3. Single-line basic string "..."
+    if (ch === '"') {
+      i++;
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') {
+        if (text[i] === '\\' && i + 1 < len && text[i + 1] !== '\n' && text[i + 1] !== '\r') {
+          i += 2;
+          continue;
+        }
+        if (text[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // 4. Single-line literal string '...' (no backslash escaping in TOML)
+    if (ch === "'") {
+      i++;
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') {
+        if (text[i] === "'") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '#') {
+      while (i < len && text[i] !== '\n' && text[i] !== '\r') {
+        out[i] = ' ';
+        i++;
+      }
+      continue;
+    }
+
+    i++;
+  }
+
+  return out.join('');
+}
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'delete',
+  'void',
+  'typeof',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'yield',
+  'await',
+  'else',
+  'do',
+]);
+
+function isIdentStart(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 36
+  );
+}
+
+function isIdentPart(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return isIdentStart(ch) || (code >= 48 && code <= 57);
+}
+
+function stripCStyleComments(text: string, mode: 'csharp' | 'json' | 'jsts'): string {
+  const len = text.length;
+  const out = text.split('');
+  const isCSharp = mode === 'csharp';
+  const isJson = mode === 'json';
+  const isJsTs = mode === 'jsts';
+  let i = 0;
+  let canStartRegex = true;
+  let prevWasDot = false;
 
   while (i < len) {
     const ch = text[i] ?? '';
     const next = i + 1 < len ? (text[i + 1] ?? '') : '';
 
-    // C# verbatim string @"..."
-    if (isCSharp && ch === '@' && next === '"') {
-      out[i] = ch;
-      out[i + 1] = next;
-      i += 2;
+    // 1. C# raw string literal """...""" (3+ quotes, including $"""...""" where $ was scanned before)
+    if (isCSharp && ch === '"' && i + 2 < len && text[i + 1] === '"' && text[i + 2] === '"') {
+      let quoteCount = 3;
+      while (i + quoteCount < len && text[i + quoteCount] === '"') {
+        quoteCount++;
+      }
+      i += quoteCount;
       while (i < len) {
-        const c = text[i] ?? '';
-        out[i] = c;
-        if (c === '"') {
+        if (text[i] === '"') {
+          let closeCount = 1;
+          while (i + closeCount < len && text[i + closeCount] === '"') {
+            closeCount++;
+          }
+          i += closeCount;
+          if (closeCount >= quoteCount) {
+            break;
+          }
+          continue;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // 2. C# verbatim / verbatim-interpolated string @"...", @$"...", $@"..."
+    if (
+      isCSharp &&
+      ((ch === '@' && next === '"') ||
+        (ch === '@' && next === '$' && i + 2 < len && text[i + 2] === '"') ||
+        (ch === '$' && next === '@' && i + 2 < len && text[i + 2] === '"'))
+    ) {
+      i += next === '"' ? 2 : 3;
+      while (i < len) {
+        if (text[i] === '"') {
           if (i + 1 < len && text[i + 1] === '"') {
-            out[i + 1] = '"';
             i += 2;
             continue;
           }
@@ -362,16 +520,13 @@ function stripCStyleComments(text: string, isCSharp: boolean): string {
       continue;
     }
 
-    // String / char / template literals
-    if (ch === '"' || ch === "'" || (!isCSharp && ch === '`')) {
+    // 3. Normal string / char / template literals
+    if (ch === '"' || (!isJson && ch === "'") || (isJsTs && ch === '`')) {
       const quote = ch;
-      out[i] = ch;
       i++;
       while (i < len) {
         const c = text[i] ?? '';
-        out[i] = c;
         if (c === '\\' && i + 1 < len) {
-          out[i + 1] = text[i + 1] ?? '';
           i += 2;
           continue;
         }
@@ -385,14 +540,13 @@ function stripCStyleComments(text: string, isCSharp: boolean): string {
         }
         i++;
       }
+      canStartRegex = false;
+      prevWasDot = false;
       continue;
     }
 
-    // Line comment //
+    // 4. Line comment //
     if (ch === '/' && next === '/') {
-      out[i] = ' ';
-      out[i + 1] = ' ';
-      i += 2;
       while (i < len && text[i] !== '\n' && text[i] !== '\r') {
         out[i] = ' ';
         i++;
@@ -400,7 +554,7 @@ function stripCStyleComments(text: string, isCSharp: boolean): string {
       continue;
     }
 
-    // Block comment /* ... */
+    // 5. Block comment /* ... */
     if (ch === '/' && next === '*') {
       out[i] = ' ';
       out[i + 1] = ' ';
@@ -413,13 +567,111 @@ function stripCStyleComments(text: string, isCSharp: boolean): string {
           i += 2;
           break;
         }
-        out[i] = c === '\n' || c === '\r' ? c : ' ';
+        if (c !== '\n' && c !== '\r') {
+          out[i] = ' ';
+        }
         i++;
       }
       continue;
     }
 
-    out[i] = ch;
+    // 6. JS/TS regex literal /.../flags
+    if (isJsTs && ch === '/' && canStartRegex) {
+      let j = i + 1;
+      let inCharClass = false;
+      let closedAt = -1;
+      while (j < len) {
+        const c = text[j] ?? '';
+        if (c === '\n' || c === '\r') {
+          break;
+        }
+        if (c === '\\') {
+          if (j + 1 < len && text[j + 1] !== '\n' && text[j + 1] !== '\r') {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        if (c === '[') {
+          inCharClass = true;
+          j++;
+          continue;
+        }
+        if (c === ']' && inCharClass) {
+          inCharClass = false;
+          j++;
+          continue;
+        }
+        if (c === '/' && !inCharClass) {
+          closedAt = j;
+          break;
+        }
+        j++;
+      }
+      if (closedAt !== -1) {
+        i = closedAt + 1;
+        while (i < len && /[a-zA-Z]/.test(text[i] ?? '')) {
+          i++;
+        }
+        canStartRegex = false;
+        prevWasDot = false;
+        continue;
+      }
+      canStartRegex = true;
+      prevWasDot = false;
+      i++;
+      continue;
+    }
+
+    // 7. Track JS/TS token context for regex vs division disambiguation
+    if (isJsTs) {
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        i++;
+        continue;
+      }
+      if (isIdentStart(ch)) {
+        let j = i + 1;
+        while (j < len && isIdentPart(text[j] ?? '')) {
+          j++;
+        }
+        const word = text.slice(i, j);
+        canStartRegex = !prevWasDot && REGEX_PRECEDING_KEYWORDS.has(word);
+        prevWasDot = false;
+        i = j;
+        continue;
+      }
+      if (ch >= '0' && ch <= '9') {
+        let j = i + 1;
+        while (j < len && /[0-9a-zA-Z_.]/.test(text[j] ?? '')) {
+          j++;
+        }
+        canStartRegex = false;
+        prevWasDot = false;
+        i = j;
+        continue;
+      }
+      if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) {
+        canStartRegex = false;
+        prevWasDot = false;
+        i += 2;
+        continue;
+      }
+      if (ch === ')' || ch === ']' || ch === '}') {
+        canStartRegex = false;
+        prevWasDot = false;
+        i++;
+        continue;
+      }
+      if (ch === '.') {
+        canStartRegex = false;
+        prevWasDot = true;
+        i++;
+        continue;
+      }
+      canStartRegex = true;
+      prevWasDot = false;
+    }
+
     i++;
   }
 
@@ -441,32 +693,51 @@ export interface ScanOptions {
   stripComments?: boolean;
 }
 
-export function scanMongoIdOccurrences(
+export interface PrepareScanLinesOptions {
+  maxLineLength?: number;
+  /** Whether to strip comments before scanning (default: true). */
+  stripComments?: boolean;
+  /** Optional 0-based inclusive end line; lines past this index are not stripped. */
+  maxEndLine?: number;
+}
+
+export function prepareScanLines(
   text: string,
   ext: string,
-  options: ScanOptions = {}
-): MongoIdOccurrence[] {
+  options: PrepareScanLinesOptions = {}
+): string[] {
   const maxLineLength = options.maxLineLength ?? MAX_SCAN_LINE_LENGTH;
   const shouldStrip = options.stripComments ?? true;
 
-  // Fast pre-check: split lines first when skipping >2,000-char minified lines
-  // If we strip comments on a giant 5 MB single-line minified file, check line lengths first!
-  const rawLines = text.split(/\r?\n/);
-  const hasOversizedLine = rawLines.some((l) => l.length > maxLineLength);
-  let scanLines: string[];
-
-  if (shouldStrip) {
-    if (hasOversizedLine) {
-      // Blank oversized lines BEFORE comment stripping so a 5 MB minified line is O(1) skipped
-      const sanitized = rawLines.map((l) => (l.length > maxLineLength ? '' : l)).join('\n');
-      scanLines = stripCommentsPreservingPositions(sanitized, ext).split('\n');
-    } else {
-      scanLines = stripCommentsPreservingPositions(text, ext).split(/\r?\n/);
-    }
-  } else {
-    scanLines = rawLines;
+  let rawLines = text.split(/\r?\n/);
+  const maxEndLine = options.maxEndLine;
+  let sliced = false;
+  if (maxEndLine !== undefined && maxEndLine >= 0 && maxEndLine + 1 < rawLines.length) {
+    rawLines = rawLines.slice(0, maxEndLine + 1);
+    sliced = true;
   }
 
+  if (!shouldStrip) {
+    return rawLines;
+  }
+
+  const hasOversizedLine = rawLines.some((l) => l.length > maxLineLength);
+  if (hasOversizedLine) {
+    // Blank oversized lines BEFORE comment stripping so a 5 MB minified line is O(1) skipped
+    const sanitized = rawLines.map((l) => (l.length > maxLineLength ? '' : l)).join('\n');
+    return stripCommentsPreservingPositions(sanitized, ext).split('\n');
+  }
+  if (sliced) {
+    return stripCommentsPreservingPositions(rawLines.join('\n'), ext).split('\n');
+  }
+  return stripCommentsPreservingPositions(text, ext).split(/\r?\n/);
+}
+
+export function scanPreparedLines(
+  scanLines: readonly string[],
+  options: Omit<ScanOptions, 'stripComments'> = {}
+): MongoIdOccurrence[] {
+  const maxLineLength = options.maxLineLength ?? MAX_SCAN_LINE_LENGTH;
   const firstLine = Math.max(0, options.startLine ?? 0);
   const lastLine = Math.min(scanLines.length - 1, options.endLine ?? scanLines.length - 1);
   const maxMatches = options.maxMatches ?? Number.POSITIVE_INFINITY;
@@ -515,4 +786,17 @@ export function scanMongoIdOccurrences(
   }
 
   return results;
+}
+
+export function scanMongoIdOccurrences(
+  text: string,
+  ext: string,
+  options: ScanOptions = {}
+): MongoIdOccurrence[] {
+  const scanLines = prepareScanLines(text, ext, {
+    maxLineLength: options.maxLineLength,
+    stripComments: options.stripComments,
+    maxEndLine: options.endLine,
+  });
+  return scanPreparedLines(scanLines, options);
 }

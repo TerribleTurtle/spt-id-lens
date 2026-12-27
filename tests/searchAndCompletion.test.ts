@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeCompletionContext,
   buildCompletionCandidates,
+  MAX_ARRAY_LOOKBACK_LINES,
   MAX_COMPLETION_ITEMS,
+  shouldOfferCompletions,
 } from '../src/core/completionEngine.js';
 import { generateMongoId } from '../src/core/mongoId.js';
 import { searchEntities } from '../src/core/search.js';
@@ -58,6 +60,47 @@ describe('Search ranking & kind filters', () => {
 
     const byCustom = searchEntities(entities, '@custom');
     expect(byCustom.hits.map((h) => h.id)).toEqual(['cccccccccccc000000000001']);
+  });
+
+  it('matches object-typed .sptids entries and kind=custom entries with @custom and @sptids filters', () => {
+    const mixed: CompactEntity[] = [
+      ...entities,
+      {
+        id: 'cccccccccccc000000000002',
+        kind: 'item',
+        name: 'Typed Custom Carbine',
+        shortName: 'TCC',
+        source: 'sptids',
+      },
+      {
+        id: 'cccccccccccc000000000003',
+        kind: 'quest',
+        name: 'Typed Custom Quest',
+        source: 'sptids',
+      },
+      {
+        id: 'cccccccccccc000000000004',
+        kind: 'custom',
+        name: 'Untyped Custom Entry',
+      },
+    ];
+
+    const customIds = searchEntities(mixed, '@custom').hits.map((h) => h.id).sort();
+    expect(customIds).toEqual([
+      'cccccccccccc000000000001',
+      'cccccccccccc000000000002',
+      'cccccccccccc000000000003',
+      'cccccccccccc000000000004',
+    ]);
+
+    const sptidsIds = searchEntities(mixed, '@sptids').hits.map((h) => h.id).sort();
+    expect(sptidsIds).toEqual(customIds);
+
+    const customCarbine = searchEntities(mixed, '@sptids carbine').hits.map((h) => h.id).sort();
+    expect(customCarbine).toEqual([
+      'cccccccccccc000000000001',
+      'cccccccccccc000000000002',
+    ]);
   });
 });
 
@@ -145,5 +188,60 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
     expect(hexOutside).not.toBeNull();
     expect(hexOutside?.prioritizeResults).toBe(false);
     expect(hexOutside?.items.length).toBeGreaterThan(0);
+  });
+
+  it('supports up to 250-line comment/string-stripped array lookback and early-exit gating', () => {
+    expect(MAX_ARRAY_LOOKBACK_LINES).toBe(250);
+
+    // 1. Deep array (150 lines past opening bracket) + braces inside comments and string values
+    const deepLines: string[] = [
+      '{',
+      '  "ignoredIds": [',
+      '    // { comment brace that must NOT abort array lookback',
+      '    /* { block comment brace and ] bracket */',
+      '    "value with { brace and ] bracket",',
+    ];
+    for (let i = 0; i < 150; i++) {
+      deepLines.push(`    "${i.toString(16).padStart(24, '0')}",`);
+    }
+    const deepCtx = analyzeCompletionContext(deepLines, '    ""', 5, '.jsonc');
+    expect(deepCtx.isSptKeyContext).toBe(true);
+    expect(deepCtx.matchedKey).toBe('ignoredIds');
+
+    // 2. Sibling object inside array still resolves back to enclosing array, while nested object property does not
+    const afterSiblingObj = analyzeCompletionContext(
+      ['{', '  "blacklist": [', '    { "note": "x" },'],
+      '    ""',
+      5,
+      '.jsonc'
+    );
+    expect(afterSiblingObj.isSptKeyContext).toBe(true);
+    expect(afterSiblingObj.matchedKey).toBe('blacklist');
+
+    const insideNestedObj = analyzeCompletionContext(
+      ['{', '  "blacklist": [', '    {'],
+      '      "note": ""',
+      15,
+      '.jsonc'
+    );
+    expect(insideNestedObj.isSptKeyContext).toBe(false);
+
+    // 3. Past 250-line lookback limit stops cleanly
+    const tooDeepLines: string[] = ['{', '  "ignoredIds": ['];
+    for (let i = 0; i < 260; i++) {
+      tooDeepLines.push(`    "${i.toString(16).padStart(24, '0')}",`);
+    }
+    expect(analyzeCompletionContext(tooDeepLines, '    ""', 5, '.jsonc').isSptKeyContext).toBe(
+      false
+    );
+
+    // 4. Early-exit gating helper rejects non-SPT quote triggers and bare identifier typing
+    const bareIdentCtx = analyzeCompletionContext([], 'const foo', 9);
+    expect(shouldOfferCompletions(bareIdentCtx, false)).toBe(false);
+
+    const nonSptQuoteCtx = analyzeCompletionContext([], '  "description": ""', 18);
+    expect(shouldOfferCompletions(nonSptQuoteCtx, true)).toBe(false);
+    expect(shouldOfferCompletions(nonSptQuoteCtx, false)).toBe(true);
+    expect(shouldOfferCompletions(deepCtx, true)).toBe(true);
   });
 });
