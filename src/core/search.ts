@@ -31,11 +31,16 @@ const RECURSIVE_CONTAINER_KINDS = new Set<EntityKind>([
   'handbookCategory',
 ]);
 
-/** Abstract SPT template `_type: "Node"` kinds excluded from leaf descendant results. */
+/** Abstract container kinds excluded from leaf descendant results. */
 const EXCLUDED_NODE_KINDS = new Set<EntityKind>([
   'node',
   'customizationNode',
+  'handbookCategory',
 ]);
+
+export const MAX_SEARCH_QUERY_CHARS = 512;
+const MAX_PARENT_FILTERS = 10;
+const MAX_TEXT_TOKENS = 20;
 
 /** Entity kinds eligible for the Quick Search "Insert all descendants" bulk button. */
 export const BULK_PARENT_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>([
@@ -112,9 +117,19 @@ export interface ParsedQuery {
 }
 
 export function parseSearchQuery(rawQuery: string): ParsedQuery {
-  const parts = rawQuery.trim().split(/\s+/).filter((p) => p.length > 0);
+  const trimmed = rawQuery.trim();
+  let bounded = trimmed;
+  if (trimmed.length > MAX_SEARCH_QUERY_CHARS) {
+    bounded = trimmed.slice(0, MAX_SEARCH_QUERY_CHARS);
+    const lastSpace = bounded.search(/\s+\S*$/);
+    if (lastSpace > 0) {
+      bounded = bounded.slice(0, lastSpace);
+    }
+  }
+  const parts = bounded.split(/\s+/).filter((p) => p.length > 0);
   let kindFilter: Set<EntityKind> | null = null;
   let includeCustomSource = false;
+  const parentFilterSet = new Set<string>();
   const parentFilters: string[] = [];
   let hasEmptyParentFilter = false;
   const textTokens: string[] = [];
@@ -124,7 +139,10 @@ export function parseSearchQuery(rawQuery: string): ParsedQuery {
     if (lower.startsWith(PARENT_FILTER_PREFIX)) {
       const value = lower.slice(PARENT_FILTER_PREFIX.length).trim();
       if (value.length > 0) {
-        parentFilters.push(value);
+        if (!parentFilterSet.has(value) && parentFilters.length < MAX_PARENT_FILTERS) {
+          parentFilterSet.add(value);
+          parentFilters.push(value);
+        }
       } else {
         hasEmptyParentFilter = true;
       }
@@ -136,18 +154,22 @@ export function parseSearchQuery(rawQuery: string): ParsedQuery {
         includeCustomSource = true;
         continue;
       }
-      const matchedKinds = FILTER_ALIASES[alias];
-      if (matchedKinds) {
-        if (!kindFilter) {
-          kindFilter = new Set<EntityKind>();
+      if (Object.prototype.hasOwnProperty.call(FILTER_ALIASES, alias)) {
+        const matchedKinds = FILTER_ALIASES[alias];
+        if (matchedKinds) {
+          if (!kindFilter) {
+            kindFilter = new Set<EntityKind>();
+          }
+          for (const k of matchedKinds) {
+            kindFilter.add(k);
+          }
+          continue;
         }
-        for (const k of matchedKinds) {
-          kindFilter.add(k);
-        }
-        continue;
       }
     }
-    textTokens.push(lower);
+    if (textTokens.length < MAX_TEXT_TOKENS) {
+      textTokens.push(lower);
+    }
   }
 
   return {

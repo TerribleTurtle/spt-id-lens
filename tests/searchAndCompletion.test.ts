@@ -140,6 +140,7 @@ describe('Search ranking & kind filters', () => {
         shortName: 'M4A1',
         parentId: '100000000000000000000001',
         parentName: 'AssaultRifle',
+        handbookCategoryId: '200000000000000000000002',
         source: 'vanilla',
       },
       // Structural / derived entities pointing to an item MUST NOT be pulled in as node descendants
@@ -206,9 +207,20 @@ describe('Search ranking & kind filters', () => {
     const cycleLeaves = findTransitiveDescendants(hierarchy, '300000000000000000000001');
     expect(cycleLeaves.map((e) => e.id)).toEqual(['300000000000000000000003']);
 
-    // Handbook category descendants
+    // Handbook category descendants: returns leaf items under sub-categories, excluding container handbookCategory IDs
     const hbDesc = findTransitiveDescendants(hierarchy, '200000000000000000000001');
-    expect(hbDesc.map((e) => e.id)).toEqual(['200000000000000000000002']);
+    expect(hbDesc.map((e) => e.id)).toEqual(['100000000000000000000003']);
+
+    // Prototype-chain aliases (@constructor, @__proto__) must not throw
+    expect(() => searchEntities(hierarchy, '@constructor')).not.toThrow();
+    expect(() => searchEntities(hierarchy, '@__proto__')).not.toThrow();
+
+    // Repeated @parent: filters are deduplicated and capped
+    const repeatedParents = '@parent:Weapon '.repeat(50);
+    expect(searchEntities(hierarchy, repeatedParents).hits.map((h) => h.id)).toEqual([
+      '100000000000000000000002',
+      '100000000000000000000003',
+    ]);
 
     // @parent:<name> and @parent:<id> queries
     const byParentName = searchEntities(hierarchy, '@parent:Weapon');

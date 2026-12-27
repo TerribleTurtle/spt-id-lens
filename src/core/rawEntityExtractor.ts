@@ -943,6 +943,8 @@ export function extractRawEntityFromSptData(
       }
       return notFoundResult('spt-data', `Config ID "${id}" was not found under configs/.`);
     }
+    default:
+      return notFoundResult('spt-data', `Unsupported entity kind "${String(kind)}".`);
   }
 }
 
@@ -1312,6 +1314,8 @@ export async function extractRawEntityFromSnapshot(
       }
       return notFoundResult('snapshot', `Config ID "${id}" was not found in snapshot configs.`);
     }
+    default:
+      return notFoundResult('snapshot', `Unsupported entity kind "${String(kind)}".`);
   }
 }
 

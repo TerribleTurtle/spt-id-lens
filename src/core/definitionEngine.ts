@@ -23,6 +23,7 @@ export interface ResolveDefinitionInput {
   currentFilePath?: string;
   currentLine?: number;
   currentCol?: number;
+  currentUriString?: string;
 }
 
 function normalizePathForCompare(filePath: string): string {
@@ -109,6 +110,15 @@ export function resolveDefinitionTargets(input: ResolveDefinitionInput): Definit
         location: loc,
         source: 'selfId',
       });
+    }
+  }
+
+  if (input.currentUriString) {
+    const withoutSelfVirtual = targets.filter(
+      (target) => target.kind !== 'virtual' || target.uriString !== input.currentUriString
+    );
+    if (withoutSelfVirtual.length !== targets.length) {
+      return withoutSelfVirtual;
     }
   }
 

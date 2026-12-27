@@ -19,7 +19,7 @@ import {
 } from '../core/json.js';
 import { generateMongoId } from '../core/mongoId.js';
 import { discoverSptInstalls } from '../core/paths.js';
-import { formatRawEntityDocument } from '../core/rawEntityExtractor.js';
+import { formatRawEntityDocument, isValidEntityKind } from '../core/rawEntityExtractor.js';
 import {
   isPathContainedInRoot,
   isUncOrDevicePath,
@@ -27,12 +27,12 @@ import {
 import {
   collectCombinedEntities,
   formatBulkDescendantsSnippet,
+  MAX_SEARCH_QUERY_CHARS,
   searchEntities,
 } from '../core/search.js';
 import { isSafeLocaleCode } from '../core/sptLoader.js';
 import { loadWorkspaceSptIds } from '../core/sptidsLoader.js';
 import {
-  ENTITY_KIND_LABELS,
   type CompactEntity,
   type EntityKind,
 } from '../core/types.js';
@@ -83,10 +83,6 @@ function errorText(message: string): McpToolCallResult {
     content: [{ type: 'text', text: message }],
     isError: true,
   };
-}
-
-function isEntityKind(value: string): value is EntityKind {
-  return value in ENTITY_KIND_LABELS;
 }
 
 export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
@@ -235,6 +231,9 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
         const list = getArray(args, 'ids');
         if (list) {
           for (const el of list) {
+            if (rawIds.length >= MAX_LOOKUP_IDS) {
+              break;
+            }
             if (typeof el === 'string' && el.trim().length > 0) {
               rawIds.push(el.trim());
             }
@@ -279,6 +278,9 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
       },
       handler: async (args: JsonRecord) => {
         const query = getNonEmptyString(args, 'query') ?? '';
+        if (query.length > MAX_SEARCH_QUERY_CHARS) {
+          return errorText(`Search query exceeds maximum length (${MAX_SEARCH_QUERY_CHARS} chars).`);
+        }
         const rawLimit = getNumber(args, 'limit') ?? 25;
         const limit = Math.max(1, Math.min(Math.trunc(rawLimit), MAX_SEARCH_LIMIT));
         const includeStructural = getBoolean(args, 'includeStructural') ?? false;
@@ -319,7 +321,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
         const entity = index.get(id);
         const rawKind = getNonEmptyString(args, 'kind');
         const kind: EntityKind | undefined =
-          rawKind && isEntityKind(rawKind) ? rawKind : entity?.kind;
+          rawKind && isValidEntityKind(rawKind) ? rawKind : entity?.kind;
         if (!kind || kind === 'custom') {
           return errorText(`Entity "${id}" was not found in the vanilla SPT catalog.`);
         }

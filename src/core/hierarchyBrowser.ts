@@ -391,9 +391,7 @@ export class HierarchyBrowserModel {
   }
 
   public getDescendants(entityId: string): CompactEntity[] {
-    return findTransitiveDescendants(this.allEntities, entityId, this.parentChildrenMap).filter(
-      (e) => !BULK_PARENT_KINDS.has(e.kind)
-    );
+    return findTransitiveDescendants(this.allEntities, entityId, this.parentChildrenMap);
   }
 
   public getEntity(entityId: string): CompactEntity | undefined {

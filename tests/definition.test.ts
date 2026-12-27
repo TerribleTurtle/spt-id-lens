@@ -263,5 +263,24 @@ describe('Phase 1: Declaration location tracking & Go-to-Definition engine', () 
 
     // 6. Unknown ID -> empty targets
     expect(resolveDefinitionTargets({ id: 'ffffffffffffffffffffffff' })).toEqual([]);
+
+    // 7. Inside spt-id-lens:// virtual doc -> filters out self-referential virtual URI
+    const selfVirtualUri = `spt-id-lens://entity/item/${vanillaItem.id}.jsonc`;
+    expect(
+      resolveDefinitionTargets({
+        id: vanillaItem.id,
+        vanillaEntity: vanillaItem,
+        currentUriString: selfVirtualUri,
+      })
+    ).toEqual([]);
+
+    expect(
+      resolveDefinitionTargets({
+        id: vanillaItem.id,
+        vanillaEntity: vanillaItem,
+        customEntityLocation: sptidsLoc,
+        currentUriString: selfVirtualUri,
+      })
+    ).toEqual([{ kind: 'file', location: sptidsLoc, source: 'sptids' }]);
   });
 });

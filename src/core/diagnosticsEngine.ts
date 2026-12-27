@@ -379,7 +379,7 @@ export function scanWorkspaceFoldersForDiagnostics(
       // Probe 1 file to determine if additional unvisited files exist in remaining folders
       const probe = discoverScannableWorkspaceFiles(folder, {
         includeTests: options.includeTests,
-        maxFiles: 1,
+        maxFiles: seenPaths.size + 1,
       });
       if (probe.some((p) => !seenPaths.has(normalizeOverrideKey(p)))) {
         truncatedByFileCap = true;
@@ -390,7 +390,7 @@ export function scanWorkspaceFoldersForDiagnostics(
 
     const files = discoverScannableWorkspaceFiles(folder, {
       includeTests: options.includeTests,
-      maxFiles: remaining !== undefined ? remaining + 1 : undefined,
+      maxFiles: remaining !== undefined ? remaining + seenPaths.size + 1 : undefined,
     });
     for (const filePath of files) {
       const key = normalizeOverrideKey(filePath);

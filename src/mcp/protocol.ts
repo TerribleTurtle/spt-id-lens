@@ -164,18 +164,26 @@ export class McpServerCore {
 
     const rawId = parsed['id'];
     const hasId = 'id' in parsed && rawId !== undefined;
-    const id: JsonRpcId =
-      typeof rawId === 'string' || typeof rawId === 'number' || rawId === null ? rawId : null;
+    let id: JsonRpcId = null;
+    if (hasId) {
+      if (typeof rawId === 'string' || typeof rawId === 'number' || rawId === null) {
+        id = rawId;
+      } else {
+        return {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32600, message: 'Invalid Request: "id" must be a string, number, or null.' },
+        };
+      }
+    }
     const method = typeof parsed['method'] === 'string' ? parsed['method'] : '';
 
     if (method.length === 0) {
-      return hasId
-        ? {
-            jsonrpc: '2.0',
-            id,
-            error: { code: -32600, message: 'Invalid Request: missing method.' },
-          }
-        : null;
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32600, message: 'Invalid Request: missing method.' },
+      };
     }
 
     // Notifications (no id) must never emit a response
@@ -185,15 +193,16 @@ export class McpServerCore {
 
     if (method === 'initialize') {
       const params = isRecord(parsed['params']) ? parsed['params'] : {};
-      const clientVersion =
-        typeof params['protocolVersion'] === 'string' && params['protocolVersion'].trim().length > 0
-          ? params['protocolVersion'].trim()
-          : MCP_PROTOCOL_VERSION;
+      const requestedVersion =
+        typeof params['protocolVersion'] === 'string' ? params['protocolVersion'].trim() : '';
+      const negotiatedVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+        ? requestedVersion
+        : MCP_PROTOCOL_VERSION;
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: clientVersion,
+          protocolVersion: negotiatedVersion,
           capabilities: { tools: {} },
           serverInfo: {
             name: this.options.name,
@@ -218,6 +227,13 @@ export class McpServerCore {
     if (method === 'tools/call') {
       const params = isRecord(parsed['params']) ? parsed['params'] : null;
       const toolName = params && typeof params['name'] === 'string' ? params['name'] : '';
+      if (params && 'arguments' in params && params['arguments'] !== undefined && !isRecord(params['arguments'])) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'Invalid params: "arguments" must be an object.' },
+        };
+      }
       const rawArgs = params && isRecord(params['arguments']) ? params['arguments'] : {};
       const tool = this.toolMap.get(toolName);
       if (!tool) {
@@ -251,34 +267,64 @@ export class McpServerCore {
   }
 }
 
+const SUPPORTED_PROTOCOL_VERSIONS: ReadonlySet<string> = new Set([
+  '2024-11-05',
+  '2025-03-26',
+  '2025-06-18',
+]);
+const MAX_PENDING_STDIO_REQUESTS = 16;
+
 export function attachNdjsonStdio(
   server: McpServerCore,
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout
 ): void {
   let queue: Promise<void> = Promise.resolve();
+  let pendingCount = 0;
+  let paused = false;
 
-  const writeResponse = (resp: JsonRpcResponse): void => {
-    output.write(`${JSON.stringify(resp)}\n`);
+  const writeResponse = async (resp: JsonRpcResponse): Promise<void> => {
+    const ok = output.write(`${JSON.stringify(resp)}\n`);
+    if (!ok) {
+      await new Promise<void>((resolve) => {
+        output.once('drain', resolve);
+      });
+    }
+  };
+
+  const enqueue = (task: () => Promise<void>): void => {
+    pendingCount++;
+    if (pendingCount >= MAX_PENDING_STDIO_REQUESTS && !paused) {
+      paused = true;
+      input.pause();
+    }
+    queue = queue
+      .then(task)
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[spt-id-lens-mcp] Unhandled error: ${msg}\n`);
+      })
+      .finally(() => {
+        pendingCount = Math.max(0, pendingCount - 1);
+        if (paused && pendingCount < MAX_PENDING_STDIO_REQUESTS) {
+          paused = false;
+          input.resume();
+        }
+      });
   };
 
   const decoder = new NdjsonLineDecoder(
     (line) => {
-      queue = queue
-        .then(async () => {
-          const resp = await server.handleLine(line);
-          if (resp) {
-            writeResponse(resp);
-          }
-        })
-        .catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          process.stderr.write(`[spt-id-lens-mcp] Unhandled error: ${msg}\n`);
-        });
+      enqueue(async () => {
+        const resp = await server.handleLine(line);
+        if (resp) {
+          await writeResponse(resp);
+        }
+      });
     },
     (byteCount) => {
-      queue = queue.then(() => {
-        writeResponse({
+      enqueue(async () => {
+        await writeResponse({
           jsonrpc: '2.0',
           id: null,
           error: {

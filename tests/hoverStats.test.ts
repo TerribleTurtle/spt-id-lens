@@ -639,5 +639,9 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     const md = formatHoverMarkdown(liveIdx.get(ammoId)!);
     expect(md).toContain('**Ballistics:**');
     expect(md).toContain('Dmg 42');
+
+    // String-encoded productionTime parses cleanly for live/snapshot parity
+    const strRecipeMeta = buildHideoutRecipeHoverMeta({ productionTime: '3600' });
+    expect(strRecipeMeta['Craft Time']).toBe('1h');
   });
 });

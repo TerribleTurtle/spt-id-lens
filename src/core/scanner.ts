@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { getArray, getNumber, getRecord, isRecord, parseJsoncText } from './json.js';
 
@@ -75,12 +75,12 @@ function normalizeComparePath(p: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-const UNC_OR_DEVICE_PATH_RE = /^(?:\\\\|\/\/)/;
+const UNC_OR_DEVICE_PATH_RE = /^[\\/]{2}/;
 
 /**
- * Returns true for Windows UNC network paths (`\\server\share`, `//server/share`, `\\?\UNC\...`)
- * and Windows device paths (`\\.\...`, `\\?\...`). Call strictly BEFORE any `fs.*` call to
- * prevent outbound SMB/NTLM handshakes.
+ * Returns true for Windows UNC network paths (`\\server\share`, `//server/share`, `\/server\share`,
+ * `\\?\UNC\...`) and Windows device paths (`\\.\...`, `\\?\...`). Call strictly BEFORE any `fs.*`
+ * call to prevent outbound SMB/NTLM handshakes.
  */
 export function isUncOrDevicePath(filePath: string): boolean {
   const trimmed = filePath.trim();
@@ -94,9 +94,14 @@ export function isPathContainedInRoot(targetPath: string, rootDir: string): bool
   if (isUncOrDevicePath(targetPath) || isUncOrDevicePath(rootDir)) {
     return false;
   }
+  const resolvedRoot = resolve(rootDir);
+  const resolvedTarget = resolve(targetPath);
+  if (isUncOrDevicePath(resolvedRoot) || isUncOrDevicePath(resolvedTarget)) {
+    return false;
+  }
   try {
-    const realRoot = realpathSync(resolve(rootDir));
-    const realTarget = realpathSync(resolve(targetPath));
+    const realRoot = realpathSync(resolvedRoot);
+    const realTarget = realpathSync(resolvedTarget);
     const rel = relative(realRoot, realTarget);
     if (rel === '') {
       return true;
@@ -115,8 +120,11 @@ export function isSafeExternalFile(filePath: string): boolean {
   if (isUncOrDevicePath(filePath)) {
     return false;
   }
+  const resolved = resolve(filePath);
+  if (isUncOrDevicePath(resolved)) {
+    return false;
+  }
   try {
-    const resolved = resolve(filePath);
     const st = lstatSync(resolved);
     if (st.isSymbolicLink() || !st.isFile()) {
       return false;
@@ -135,8 +143,11 @@ export function isSafeExternalDirectory(dirPath: string): boolean {
   if (isUncOrDevicePath(dirPath)) {
     return false;
   }
+  const resolved = resolve(dirPath);
+  if (isUncOrDevicePath(resolved)) {
+    return false;
+  }
   try {
-    const resolved = resolve(dirPath);
     const st = lstatSync(resolved);
     if (st.isSymbolicLink() || !st.isDirectory()) {
       return false;
@@ -154,12 +165,16 @@ export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: str
   if (isUncOrDevicePath(filePath) || isUncOrDevicePath(rootDir)) {
     return false;
   }
+  const resolvedFile = resolve(filePath);
+  if (isUncOrDevicePath(resolvedFile)) {
+    return false;
+  }
   try {
-    const st = lstatSync(filePath);
+    const st = lstatSync(resolvedFile);
     if (st.isSymbolicLink() || !st.isFile()) {
       return false;
     }
-    return isPathContainedInRoot(filePath, rootDir);
+    return isPathContainedInRoot(resolvedFile, rootDir);
   } catch {
     return false;
   }
@@ -171,6 +186,10 @@ export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: str
  */
 export function readUtf8FileCapped(filePath: string, maxBytes: number): string | null {
   if (isUncOrDevicePath(filePath)) {
+    return null;
+  }
+  const resolved = resolve(filePath);
+  if (isUncOrDevicePath(resolved)) {
     return null;
   }
   try {

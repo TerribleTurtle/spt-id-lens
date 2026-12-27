@@ -15,6 +15,7 @@ import {
 } from '../src/core/indexFacade.js';
 import {
   MAX_MCP_LINE_BYTES,
+  MCP_PROTOCOL_VERSION,
   McpServerCore,
   NdjsonLineDecoder,
 } from '../src/mcp/protocol.js';
@@ -356,5 +357,81 @@ describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () 
     const fullScan = scanWorkspaceFoldersForDiagnostics([capWs], index, { maxFiles: 10 });
     expect(fullScan.filesScanned).toBe(6);
     expect(fullScan.truncatedByFileCap).toBe(false);
+  });
+
+  it('guards MCP against prototype-chain bypasses, oversized queries, and invalid JSON-RPC shapes', async () => {
+    const runtime = createSptMcpTools({ dataSource: fixtureSpt50 });
+    const server = new McpServerCore({ name: 'test-mcp', version: '0.1.0', tools: runtime.tools });
+
+    // Invalid id type -> -32600
+    const badId = await server.handleLine(
+      JSON.stringify({ jsonrpc: '2.0', id: true, method: 'ping' })
+    );
+    expect(badId?.error?.code).toBe(-32600);
+
+    // Missing method without id -> -32600
+    const missingMethod = await server.handleLine(JSON.stringify({ jsonrpc: '2.0' }));
+    expect(missingMethod?.error?.code).toBe(-32600);
+
+    // Unknown protocolVersion negotiates back to MCP_PROTOCOL_VERSION
+    const initResp = await server.handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '9999-99-99' },
+      })
+    );
+    expect((initResp?.result as { protocolVersion: string }).protocolVersion).toBe(
+      MCP_PROTOCOL_VERSION
+    );
+
+    // Non-object params.arguments -> -32602
+    const badArgs = await server.handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'spt_search_entities', arguments: 'not-an-object' },
+      })
+    );
+    expect(badArgs?.error?.code).toBe(-32602);
+
+    // Prototype-chain kind in spt_get_raw_entity must not crash with TypeError
+    const protoKind = await server.handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'spt_get_raw_entity',
+          arguments: { id: 'ffffffffffffffffffffffff', kind: 'constructor' },
+        },
+      })
+    );
+    const protoKindResult = protoKind?.result as { isError?: boolean; content: Array<{ text: string }> };
+    expect(protoKindResult.isError).toBe(true);
+    expect(protoKindResult.content[0]?.text).not.toMatch(/TypeError|Cannot read/i);
+
+    // Prototype-chain @constructor and oversized query in spt_search_entities
+    const protoSearch = await server.handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'spt_search_entities', arguments: { query: '@constructor' } },
+      })
+    );
+    expect((protoSearch?.result as { isError?: boolean }).isError).toBeUndefined();
+
+    const longQuery = await server.handleLine(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'spt_search_entities', arguments: { query: 'a'.repeat(600) } },
+      })
+    );
+    expect((longQuery?.result as { isError?: boolean }).isError).toBe(true);
   });
 });

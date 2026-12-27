@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, realpathSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   applyEdits,
@@ -44,6 +44,9 @@ import {
 
 const MAX_MOD_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_MOD_FILES_PER_SCAN = 1500;
+const MAX_INSTALLED_MOD_DIRS = 100;
+const MAX_INSTALLED_MOD_FILES_PER_MOD = 500;
+const MAX_TOTAL_INSTALLED_MOD_FILES = 3000;
 const MAX_MOD_WALK_DEPTH = 12;
 
 const DEFAULT_FORMATTING: FormattingOptions = {
@@ -73,11 +76,35 @@ function isJsonOrJsonc(filePath: string): boolean {
   return lower === '.json' || lower === '.jsonc';
 }
 
+function isRelevantModFile(filePath: string): boolean {
+  return (
+    isJsonOrJsonc(filePath) ||
+    extname(filePath).toLowerCase() === '.cs' ||
+    isSptIdsFilename(filePath)
+  );
+}
+
+function isRealPathInside(targetPath: string, realRoot: string): boolean {
+  try {
+    const realTarget = realpathSync(targetPath);
+    const rel = relative(realRoot, realTarget);
+    if (rel === '') {
+      return true;
+    }
+    return rel !== '..' && !rel.startsWith('..\\') && !rel.startsWith('../') && !isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
 function walkContainedFiles(
   rootDir: string,
   maxFiles = MAX_MOD_FILES_PER_SCAN
 ): string[] {
-  if (!isSafeExternalDirectory(rootDir)) {
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(resolve(rootDir));
+  } catch {
     return [];
   }
   const files: string[] = [];
@@ -95,6 +122,7 @@ function walkContainedFiles(
       continue;
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
+    const subdirs: Array<{ dir: string; depth: number }> = [];
     for (const entry of entries) {
       if (files.length >= maxFiles) {
         break;
@@ -113,12 +141,20 @@ function walkContainedFiles(
         ) {
           continue;
         }
-        if (isPathContainedInRoot(fullPath, rootDir)) {
-          stack.push({ dir: fullPath, depth: current.depth + 1 });
+        if (isRealPathInside(fullPath, realRoot)) {
+          subdirs.push({ dir: fullPath, depth: current.depth + 1 });
         }
-      } else if (entry.isFile() && isPathContainedInRoot(fullPath, rootDir)) {
+      } else if (
+        entry.isFile() &&
+        isRelevantModFile(fullPath) &&
+        isRealPathInside(fullPath, realRoot)
+      ) {
         files.push(fullPath);
       }
+    }
+    // Push in reverse so LIFO stack pops in deterministic A-to-Z order (`db/` before `res/`/`src/`).
+    for (let i = subdirs.length - 1; i >= 0; i--) {
+      stack.push(subdirs[i]!);
     }
   }
 
@@ -247,22 +283,46 @@ const CS_STR_FIELD_RE = (field: string): RegExp =>
 
 function findMatchingBraceEnd(text: string, openBraceIdx: number, maxSpan = 8000): number {
   let depth = 0;
-  let inString = false;
+  let mode: 'code' | 'string' | 'verbatim' | 'char' = 'code';
   const limit = Math.min(text.length, openBraceIdx + maxSpan);
   for (let i = openBraceIdx; i < limit; i++) {
     const ch = text.charAt(i);
-    if (inString) {
+    if (mode === 'string') {
       if (ch === '\\') {
         i++;
         continue;
       }
       if (ch === '"') {
-        inString = false;
+        mode = 'code';
+      }
+      continue;
+    }
+    if (mode === 'verbatim') {
+      if (ch === '"') {
+        if (i + 1 < limit && text.charAt(i + 1) === '"') {
+          i++;
+          continue;
+        }
+        mode = 'code';
+      }
+      continue;
+    }
+    if (mode === 'char') {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '\'') {
+        mode = 'code';
       }
       continue;
     }
     if (ch === '"') {
-      inString = true;
+      const prev = i > openBraceIdx ? text.charAt(i - 1) : '';
+      const prev2 = i > openBraceIdx + 1 ? text.charAt(i - 2) : '';
+      mode = prev === '@' || (prev === '$' && prev2 === '@') ? 'verbatim' : 'string';
+    } else if (ch === '\'') {
+      mode = 'char';
     } else if (ch === '{') {
       depth++;
     } else if (ch === '}') {
@@ -934,12 +994,23 @@ export function indexExternalIdSources(
       } catch {
         modEntries = [];
       }
-      for (const entry of modEntries) {
+      let totalModFiles = 0;
+      const cappedModEntries = modEntries.slice(0, MAX_INSTALLED_MOD_DIRS);
+      for (const entry of cappedModEntries) {
+        if (totalModFiles >= MAX_TOTAL_INSTALLED_MOD_FILES) {
+          break;
+        }
         const modPath = join(input.installedModsDir, entry.name);
         if (!isPathContainedInRoot(modPath, input.installedModsDir)) {
           continue;
         }
-        mergeModData(indexModDirectory(modPath, { maxFiles: 500 }));
+        const remaining = Math.min(
+          MAX_INSTALLED_MOD_FILES_PER_MOD,
+          MAX_TOTAL_INSTALLED_MOD_FILES - totalModFiles
+        );
+        const modData = indexModDirectory(modPath, { maxFiles: remaining });
+        totalModFiles += modData.filesLoaded.length;
+        mergeModData(modData);
       }
     }
   }

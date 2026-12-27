@@ -1,7 +1,9 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { isSafeExternalDirectory, isUncOrDevicePath } from './scanner.js';
+import { isSafeExternalDirectory, isUncOrDevicePath, readUtf8FileCapped } from './scanner.js';
 import type { DataSourceDescriptor } from './types.js';
+
+const MAX_DOTENV_BYTES = 64 * 1024;
 
 export interface ResolvedSptDataPaths {
   /** Directory containing `database/` and optional `configs/`. */
@@ -45,7 +47,7 @@ export function resolveSptDataPaths(inputPath: string): ResolvedSptDataPaths | n
     return null;
   }
   const fullRoot = resolve(trimmed);
-  if (!isDirectory(fullRoot)) {
+  if (isUncOrDevicePath(fullRoot) || !isDirectory(fullRoot)) {
     return null;
   }
 
@@ -103,6 +105,9 @@ export function detectDataSource(inputPath: string): DataSourceDescriptor {
     throw new Error(`UNC and Windows device paths are blocked for SPT data sources: ${trimmed}`);
   }
   const fullPath = resolve(trimmed);
+  if (isUncOrDevicePath(fullPath)) {
+    throw new Error(`UNC and Windows device paths are blocked for SPT data sources: ${trimmed}`);
+  }
   if (!existsSync(fullPath)) {
     throw new Error(`SPT data source does not exist: ${fullPath}`);
   }
@@ -153,35 +158,31 @@ export function listAvailableLocales(databaseDir: string): string[] {
 }
 
 export function readDotEnvValue(dotEnvPath: string, key: string): string | null {
-  if (!isFile(dotEnvPath)) {
+  const raw = readUtf8FileCapped(dotEnvPath, MAX_DOTENV_BYTES);
+  if (raw === null) {
     return null;
   }
-  try {
-    const raw = readFileSync(dotEnvPath, 'utf8');
-    for (const rawLine of raw.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (line.length === 0 || line.startsWith('#')) {
-        continue;
-      }
-      const eq = line.indexOf('=');
-      if (eq <= 0) {
-        continue;
-      }
-      const k = line.slice(0, eq).trim();
-      if (k !== key) {
-        continue;
-      }
-      let value = line.slice(eq + 1).trim();
-      if (
-        (value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))
-      ) {
-        value = value.slice(1, -1);
-      }
-      return value.length > 0 ? value : null;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.length === 0 || line.startsWith('#')) {
+      continue;
     }
-  } catch {
-    return null;
+    const eq = line.indexOf('=');
+    if (eq <= 0) {
+      continue;
+    }
+    const k = line.slice(0, eq).trim();
+    if (k !== key) {
+      continue;
+    }
+    let value = line.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    return value.length > 0 ? value : null;
   }
   return null;
 }
@@ -251,16 +252,18 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
     }
   }
 
-  // 3. Parent walk from workspace folders (up to 6 levels)
-  for (const folder of folders) {
-    let current = resolve(folder);
-    for (let depth = 0; depth < 6; depth++) {
-      tryAdd(current);
-      const parent = dirname(current);
-      if (parent === current) {
-        break;
+  // 3. Parent walk from workspace folders (up to 6 levels; skipped in untrusted workspaces)
+  if (options.allowWorkspaceDotEnv !== false) {
+    for (const folder of folders) {
+      let current = resolve(folder);
+      for (let depth = 0; depth < 6; depth++) {
+        tryAdd(current);
+        const parent = dirname(current);
+        if (parent === current) {
+          break;
+        }
+        current = parent;
       }
-      current = parent;
     }
   }
 
@@ -302,8 +305,8 @@ export function resolveInstalledModsDir(sourcePath: string): string | null {
     return null;
   }
   const fullPath = resolve(trimmed);
-  if (isFile(fullPath)) {
-    // Snapshots have no local user/mods directory
+  if (isUncOrDevicePath(fullPath) || isFile(fullPath)) {
+    // Snapshots and UNC/device paths have no local user/mods directory
     return null;
   }
 

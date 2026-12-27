@@ -54,6 +54,9 @@ const MODE_LABELS: Readonly<Record<BrowserMode, string>> = {
 };
 
 function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
+  if (doc.languageId === 'jsonc') {
+    return false;
+  }
   const lowerPath = doc.uri.fsPath.toLowerCase();
   return doc.languageId === 'json' || lowerPath.endsWith('.json');
 }

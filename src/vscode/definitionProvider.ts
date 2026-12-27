@@ -32,6 +32,7 @@ export class SptDefinitionProvider implements vscode.DefinitionProvider {
       currentFilePath: document.uri.scheme === 'file' ? document.uri.fsPath : undefined,
       currentLine: document.uri.scheme === 'file' ? position.line : undefined,
       currentCol: document.uri.scheme === 'file' ? position.character : undefined,
+      currentUriString: document.uri.toString(),
     });
 
     if (targets.length === 0) {

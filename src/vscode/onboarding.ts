@@ -34,11 +34,21 @@ export function getActiveConfigResource(): vscode.Uri | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri;
 }
 
+const RESTRICTED_WORKSPACE_SETTINGS: ReadonlySet<string> = new Set([
+  'dataSource',
+  'extraIdFiles',
+  'indexInstalledMods',
+]);
+
 export function resolveSettingUpdateTarget(
   cfg: vscode.WorkspaceConfiguration,
   key: string,
   options: { defaultToWorkspace?: boolean; resource?: vscode.Uri } = {}
 ): vscode.ConfigurationTarget {
+  // Restricted settings are ignored at Workspace/WorkspaceFolder scope in Restricted Mode.
+  if (!vscode.workspace.isTrusted && RESTRICTED_WORKSPACE_SETTINGS.has(key)) {
+    return vscode.ConfigurationTarget.Global;
+  }
   const hasWorkspace = (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
   const inspected = cfg.inspect(key);
 
@@ -149,7 +159,7 @@ export async function initializeDataSource(
   }
 
   const discovered = discoverSptInstalls({
-    workspaceFolders: getWorkspaceFolderPaths(),
+    workspaceFolders: vscode.workspace.isTrusted ? getWorkspaceFolderPaths() : [],
     allowWorkspaceDotEnv: vscode.workspace.isTrusted,
   });
 
@@ -242,7 +252,7 @@ export async function runSelectDataSource(
     const discovered =
       preDiscovered ??
       discoverSptInstalls({
-        workspaceFolders: getWorkspaceFolderPaths(),
+        workspaceFolders: vscode.workspace.isTrusted ? getWorkspaceFolderPaths() : [],
         allowWorkspaceDotEnv: vscode.workspace.isTrusted,
       });
 

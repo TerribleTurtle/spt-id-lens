@@ -141,9 +141,11 @@ export async function runOpenRawJson(
 
   const entity = index.get(normalizedId);
   const resolvedKind =
-    isValidEntityKind(explicitKind) && explicitKind !== 'custom'
-      ? explicitKind
-      : entity?.kind;
+    !entity && workspaceContext.getCustomEntity(normalizedId)
+      ? undefined
+      : isValidEntityKind(explicitKind) && explicitKind !== 'custom'
+        ? explicitKind
+        : entity?.kind;
 
   if (!resolvedKind || resolvedKind === 'custom') {
     if (workspaceContext.getCustomEntity(normalizedId)) {

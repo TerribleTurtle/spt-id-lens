@@ -10,7 +10,7 @@ import {
   indexExternalIdSources,
   indexModDirectory,
 } from '../src/core/modIndexer.js';
-import { resolveInstalledModsDir } from '../src/core/paths.js';
+import { detectDataSource, discoverSptInstalls, resolveInstalledModsDir } from '../src/core/paths.js';
 import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/scanner.js';
 import type { CompactEntity } from '../src/core/types.js';
 
@@ -396,5 +396,79 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
       installedModsDir: modsDir,
     });
     expect(combined.entities.get(extId)?.name).toBe('From ExtraIdFiles');
+  });
+
+  it('blocks mixed-slash UNC/device paths, skips untrusted workspace auto-discovery, ignores non-code assets in maxFiles, and parses C# verbatim/char literals', () => {
+    // 1. Mixed-slash UNC / Windows device paths must be rejected before any fs call
+    for (const badPath of [
+      '\\/attacker\\share\\SPT',
+      '/\\attacker\\share\\SPT',
+      '\\/?\\UNC\\attacker\\share',
+      '/\\.\\pipe\\spt',
+    ]) {
+      expect(isUncOrDevicePath(badPath)).toBe(true);
+      expect(() => detectDataSource(badPath)).toThrow(/UNC/i);
+      expect(readUtf8FileCapped(badPath, 1024)).toBeNull();
+    }
+
+    // 2. Untrusted workspace (allowWorkspaceDotEnv: false) must not auto-discover SPT_Data in workspace
+    const untrustedWs = makeTempDir('spt-id-lens-untrusted-');
+    mkdirSync(join(untrustedWs, 'SPT_Data', 'database', 'templates'), { recursive: true });
+    writeFileSync(join(untrustedWs, 'SPT_Data', 'database', 'globals.json'), '{}');
+    expect(
+      discoverSptInstalls({
+        workspaceFolders: [untrustedWs],
+        allowWorkspaceDotEnv: false,
+        skipDriveProbe: true,
+        env: {},
+      })
+    ).toEqual([]);
+    expect(
+      discoverSptInstalls({
+        workspaceFolders: [untrustedWs],
+        allowWorkspaceDotEnv: true,
+        skipDriveProbe: true,
+        env: {},
+      })
+    ).toHaveLength(1);
+
+    // 3. Asset files (.png) in zzz_textures/ must not exhaust maxFiles before db/ is indexed
+    const modDir = makeTempDir('spt-id-lens-assets-');
+    mkdirSync(join(modDir, 'zzz_textures'), { recursive: true });
+    for (let i = 0; i < 40; i++) {
+      writeFileSync(join(modDir, 'zzz_textures', `tex_${i}.png`), 'PNG');
+    }
+    const dbItemId = '694000000000000000000001';
+    mkdirSync(join(modDir, 'db', 'CustomItems'), { recursive: true });
+    writeFileSync(
+      join(modDir, 'db', 'CustomItems', 'items.json'),
+      JSON.stringify({
+        [dbItemId]: {
+          itemTplToClone: '5447a9cd4bdc2dbd208b4567',
+          locales: { en: { name: 'DB Item Past Assets' } },
+        },
+      })
+    );
+    const indexedAssetsMod = indexModDirectory(modDir, { maxFiles: 10 });
+    expect(indexedAssetsMod.entities.get(dbItemId)?.name).toBe('DB Item Past Assets');
+
+    // 4. C# NewItemFromCloneDetails with verbatim string ending in backslash and char literals
+    const csModDir = makeTempDir('spt-id-lens-cs-');
+    const csItemId = '694000000000000000000002';
+    writeFileSync(
+      join(csModDir, 'Mod.cs'),
+      [
+        'var item = new NewItemFromCloneDetails {',
+        '  Note = @"path\\to\\dir\\",',
+        "  Quote = '\"',",
+        "  Brace = '}',",
+        `  NewId = "${csItemId}",`,
+        '  ItemTplToClone = "5447a9cd4bdc2dbd208b4567",',
+        '  Locales = new() { ["en"] = new() { Name = "Verbatim Safe Item" } }',
+        '};',
+      ].join('\n')
+    );
+    const csIndexed = indexModDirectory(csModDir);
+    expect(csIndexed.entities.get(csItemId)?.name).toBe('Verbatim Safe Item');
   });
 });

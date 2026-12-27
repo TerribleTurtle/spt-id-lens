@@ -81,7 +81,7 @@ export async function runExportSptIdsFromMod(
   if (!modDir) {
     return null;
   }
-  if (isUncOrDevicePath(modDir) || !isSafeExternalDirectory(modDir)) {
+  if (!isSafeExternalDirectory(modDir)) {
     void vscode.window.showErrorMessage(
       `SPT ID Lens: Cannot scan "${modDir}" (UNC paths, symlinks, and inaccessible folders are blocked).`
     );

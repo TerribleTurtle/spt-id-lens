@@ -351,7 +351,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       const settings = readSettings();
       if (settings.dataSource) {
         void loadAndReport(client, settings.dataSource, settings.locale, output);
-      } else if (client.getStatus().state === 'unconfigured') {
+      } else if (settings.autoDetect) {
         void initializeDataSource(context, client, output);
       }
     }),

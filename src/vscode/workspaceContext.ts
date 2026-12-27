@@ -89,7 +89,11 @@ export class WorkspaceContext implements vscode.Disposable {
         void this.refresh({ forceExternalMods: true });
       }),
       this.client.onDidChangeStatus((status) => {
-        if (status.state === 'ready' || status.state === 'unconfigured') {
+        if (
+          status.state === 'ready' ||
+          status.state === 'unconfigured' ||
+          status.state === 'error'
+        ) {
           void this.refreshExternalMods();
         }
       }),
@@ -136,7 +140,6 @@ export class WorkspaceContext implements vscode.Disposable {
     }
 
     const wsFolders = vscode.workspace.workspaceFolders ?? [];
-    const folders = wsFolders.map((f) => f.uri.fsPath);
     const prevSptKeys = new Set(this.sptFolders.keys());
     const wasSptWorkspace = this.signal.isSptWorkspace;
 
@@ -221,16 +224,21 @@ export class WorkspaceContext implements vscode.Disposable {
       this.workspaceSelfIds = new Set();
       this.workspaceSelfIdLocations = new Map();
       await this.refreshExternalMods({ force: options.forceExternalMods });
-      this.changeEmitter.fire();
+      if (!this.disposed) {
+        this.changeEmitter.fire();
+      }
       return;
     }
 
     this.changeEmitter.fire();
 
     await this.refreshExternalMods({ force: options.forceExternalMods });
+    if (this.disposed) {
+      return;
+    }
 
     if (options.forceSelfIds || !wasSptWorkspace || !this.selfIdsLoaded || sptFoldersChanged) {
-      await this.refreshSelfIds(sptFolderList);
+      await this.refreshSelfIds();
     }
   }
 

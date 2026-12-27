@@ -659,7 +659,7 @@ export function buildHideoutAreaHoverMeta(rawArea: JsonRecord): HoverMeta {
  */
 export function buildHideoutRecipeHoverMeta(rawRecipe: JsonRecord): HoverMeta {
   const meta: HoverMeta = {};
-  const prodTime = getNumber(rawRecipe, 'productionTime');
+  const prodTime = parseFiniteNumber(rawRecipe['productionTime']);
   if (prodTime !== undefined && prodTime > 0) {
     setCapped(meta, 'Craft Time', formatDurationSeconds(prodTime));
   }

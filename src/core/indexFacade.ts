@@ -80,7 +80,7 @@ export class SnapshotObjectCache {
     const gen = this.generation;
     const promise = parseSnapshotObject(snapshotPath)
       .then((parsed) => {
-        if (gen === this.generation && (!this.inFlight || this.inFlight.promise === promise)) {
+        if (gen === this.generation && this.inFlight?.promise === promise) {
           this.clearCached();
           const timer = setTimeout(() => this.clearCached(), this.ttlMs);
           timer.unref?.();
