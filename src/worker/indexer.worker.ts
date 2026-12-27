@@ -7,7 +7,8 @@ import {
   writeCachedIndex,
 } from '../core/cache.js';
 import {
-  collectWorkspaceSelfIds,
+  appendUniqueEntityLocation,
+  collectWorkspaceSelfIdData,
   scanWorkspaceFoldersForDiagnostics,
 } from '../core/diagnosticsEngine.js';
 import { normalizeMongoId, type JsonRecord } from '../core/json.js';
@@ -20,6 +21,7 @@ import {
 } from '../core/snapshotLoader.js';
 import { loadFromSptData } from '../core/sptLoader.js';
 import type {
+  EntityLocation,
   SerializedIndexPayload,
   WorkerRequest,
   WorkerResponse,
@@ -111,15 +113,28 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
   if (req.type === 'collectSelfIds') {
     try {
       const selfIds = new Set<string>();
+      const selfIdLocations: Record<string, EntityLocation[]> = {};
       for (const folder of req.workspaceFolders) {
-        for (const id of collectWorkspaceSelfIds(folder, { includeTests: req.includeTests })) {
+        const data = collectWorkspaceSelfIdData(folder, { includeTests: req.includeTests });
+        for (const id of data.selfIds) {
           selfIds.add(id);
+        }
+        for (const [id, locs] of data.locations.entries()) {
+          let target = selfIdLocations[id];
+          if (!target) {
+            target = [];
+            selfIdLocations[id] = target;
+          }
+          for (const loc of locs) {
+            appendUniqueEntityLocation(target, loc);
+          }
         }
       }
       return {
         type: 'selfIds',
         requestId: req.requestId,
         selfIds: Array.from(selfIds),
+        selfIdLocations,
         elapsedMs: Math.round(performance.now() - started),
       };
     } catch (err) {

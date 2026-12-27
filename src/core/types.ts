@@ -35,6 +35,13 @@ export interface DataSourceDescriptor {
   snapshotSchemaVersion?: number;
 }
 
+export interface EntityLocation {
+  filePath: string;
+  line: number;
+  startCol: number;
+  endCol: number;
+}
+
 export interface CompactEntity {
   id: string;
   kind: EntityKind;
@@ -139,6 +146,7 @@ export interface WorkerSelfIdsResponse {
   type: 'selfIds';
   requestId: number;
   selfIds: string[];
+  selfIdLocations: Record<string, EntityLocation[]>;
   elapsedMs: number;
 }
 

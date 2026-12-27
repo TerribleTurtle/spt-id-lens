@@ -20,6 +20,10 @@ import {
   scanPreparedLines,
   stripCommentsPreservingPositions,
 } from '../src/core/scanner.js';
+import {
+  extractCodeSelfIdLocations,
+  extractJsonSelfIdLocations,
+} from '../src/core/selfIds.js';
 import { upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
 import type { CompactEntity } from '../src/core/types.js';
 import {
@@ -248,6 +252,58 @@ describe('Layer 1: Property-based parser, scanner, and completion invariants', (
         }
       ),
       { numRuns: 100 }
+    );
+  });
+
+  it('extracts valid UTF-16 line/col ranges in extractCodeSelfIdLocations and extractJsonSelfIdLocations', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('.cs', '.ts', '.js'),
+        fc.array(
+          fc.oneof(
+            adversarialChunkArb,
+            mongoIdArb.map((id) => `NewId = "${id}";`),
+            mongoIdArb.map((id) => `customId: '${id}',`)
+          ),
+          { minLength: 1, maxLength: 16 }
+        ).map((parts) => parts.join('')),
+        (ext, input) => {
+          const lines = input.split('\n');
+          const locs = extractCodeSelfIdLocations(input, ext);
+          for (const loc of locs) {
+            const lineText = lines[loc.line] ?? '';
+            expect(loc.endCol - loc.startCol).toBe(24);
+            expect(lineText.slice(loc.startCol, loc.endCol).toLowerCase()).toBe(loc.id);
+          }
+        }
+      ),
+      { numRuns: 100 }
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(mongoIdArb, { minLength: 1, maxLength: 5 }),
+        (ids) => {
+          const obj: Record<string, unknown> = {};
+          ids.forEach((id, i) => {
+            if (i % 2 === 0) {
+              obj[`entry${i}`] = { _id: id };
+            } else {
+              obj[id] = { itemTplToClone: '5447a9cd4bdc2dbd208b4567' };
+            }
+          });
+          const text = JSON.stringify(obj, null, 2);
+          const lines = text.split('\n');
+          const locs = extractJsonSelfIdLocations(text);
+          expect(locs.length).toBeGreaterThanOrEqual(1);
+          for (const loc of locs) {
+            const lineText = lines[loc.line] ?? '';
+            expect(loc.endCol - loc.startCol).toBe(24);
+            expect(lineText.slice(loc.startCol, loc.endCol).toLowerCase()).toBe(loc.id);
+          }
+        }
+      ),
+      { numRuns: 60 }
     );
   });
 });

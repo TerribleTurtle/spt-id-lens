@@ -7,14 +7,27 @@ import {
   type FormattingOptions,
   type ParseError,
 } from 'jsonc-parser';
-import { getNonEmptyString, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
+import {
+  buildLineStarts,
+  getNonEmptyString,
+  isRecord,
+  normalizeMongoId,
+  offsetToLineCol,
+  parseJsoncText,
+  stripBom,
+} from './json.js';
 import {
   isRegularNonSymlinkFileInsideRoot,
   isSkippedRelativeDir,
   readUtf8FileCapped,
   resolveNearestWorkspaceConfigFile,
 } from './scanner.js';
-import { ENTITY_KIND_LABELS, type CompactEntity, type EntityKind } from './types.js';
+import {
+  ENTITY_KIND_LABELS,
+  type CompactEntity,
+  type EntityKind,
+  type EntityLocation,
+} from './types.js';
 
 const MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -37,42 +50,19 @@ export function isSptIdsFilename(filePath: string): boolean {
   return SPTIDS_FILENAMES.includes(fileName);
 }
 
-function buildLineStarts(text: string): number[] {
-  const starts: number[] = [0];
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) {
-      starts.push(i + 1);
-    }
-  }
-  return starts;
-}
-
-function offsetToLineCol(lineStarts: readonly number[], offset: number): { line: number; col: number } {
-  let lo = 0;
-  let hi = lineStarts.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if ((lineStarts[mid] ?? 0) <= offset) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return { line: lo, col: offset - (lineStarts[lo] ?? 0) };
-}
-
 /**
  * Extracts exact 0-based line/column positions for all root 24-hex MongoId entry keys
  * in a `.sptids*` JSON/JSONC document (ignoring comments, `$schema`, `schemaVersion`, and values).
  */
 export function extractSptIdsKeyLocations(text: string): SptIdsKeyLocation[] {
+  const clean = stripBom(text);
   const errors: ParseError[] = [];
-  const root = parseTree(text, errors, { allowTrailingComma: true });
+  const root = parseTree(clean, errors, { allowTrailingComma: true });
   if (!root || root.type !== 'object' || !root.children) {
     return [];
   }
 
-  const lineStarts = buildLineStarts(text);
+  const lineStarts = buildLineStarts(clean);
   const locations: SptIdsKeyLocation[] = [];
 
   for (const prop of root.children) {
@@ -91,7 +81,7 @@ export function extractSptIdsKeyLocations(text: string): SptIdsKeyLocation[] {
       continue;
     }
 
-    const tokenText = text.slice(keyNode.offset, keyNode.offset + keyNode.length);
+    const tokenText = clean.slice(keyNode.offset, keyNode.offset + keyNode.length);
     const hasQuotes = tokenText.length >= 2 && tokenText.startsWith('"') && tokenText.endsWith('"');
     const startOffset = hasQuotes ? keyNode.offset + 1 : keyNode.offset;
     const endOffset = hasQuotes ? keyNode.offset + keyNode.length - 1 : keyNode.offset + keyNode.length;
@@ -223,10 +213,12 @@ export function loadWorkspaceSptIds(
   openFileOverrides?: ReadonlyMap<string, string>
 ): {
   entities: Map<string, CompactEntity>;
+  locations: Map<string, EntityLocation>;
   filesLoaded: string[];
   warnings: string[];
 } {
   const entities = new Map<string, CompactEntity>();
+  const locations = new Map<string, EntityLocation>();
   const filesLoaded: string[] = [];
   const warnings: string[] = [];
 
@@ -247,6 +239,16 @@ export function loadWorkspaceSptIds(
         for (const [id, entity] of parsed) {
           entities.set(id, entity);
         }
+        for (const loc of extractSptIdsKeyLocations(text)) {
+          if (parsed.has(loc.id)) {
+            locations.set(loc.id, {
+              filePath: fullPath,
+              line: loc.line,
+              startCol: loc.startCol,
+              endCol: loc.endCol,
+            });
+          }
+        }
         filesLoaded.push(fullPath);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -255,7 +257,7 @@ export function loadWorkspaceSptIds(
     }
   }
 
-  return { entities, filesLoaded, warnings };
+  return { entities, locations, filesLoaded, warnings };
 }
 
 export function findPreferredSptIdsFile(workspaceFolder: string): string {

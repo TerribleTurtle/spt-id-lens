@@ -873,6 +873,76 @@ async function runSptWorkspaceMatrix(
   const rawParentDoc = await vscode.workspace.openTextDocument(rawParentUri!);
   assert.ok(rawParentDoc.getText().includes('"Node_Category_Root"'));
 
+  // 6c. Go-to-Definition & Inline Peek (vanilla -> spt-id-lens://, recursive virtual -> virtual, .sptids -> file://, self-ID -> file://)
+  const extractDefUri = (
+    item: vscode.Location | vscode.LocationLink
+  ): { uri: vscode.Uri; range: vscode.Range; origin?: vscode.Range } =>
+    'targetUri' in item
+      ? {
+          uri: item.targetUri,
+          range: item.targetSelectionRange ?? item.targetRange,
+          origin: item.originSelectionRange,
+        }
+      : { uri: item.uri, range: item.range };
+
+  // Vanilla ID in workspace file -> virtual spt-id-lens:// URI with exact origin range
+  const vanillaDefs = await vscode.commands.executeCommand<
+    Array<vscode.Location | vscode.LocationLink>
+  >('vscode.executeDefinitionProvider', sampleDoc.uri, new vscode.Position(1, 16));
+  assert.ok(vanillaDefs && vanillaDefs.length >= 1, 'Expected DefinitionProvider target for vanilla item');
+  const vanillaDef0 = extractDefUri(vanillaDefs[0]!);
+  assert.equal(
+    vanillaDef0.uri.toString(),
+    'spt-id-lens://entity/item/100000000000000000000002.jsonc'
+  );
+  assert.ok(vanillaDef0.origin, 'Expected LocationLink originSelectionRange on vanilla definition');
+  assert.equal(sampleDoc.getText(vanillaDef0.origin), '100000000000000000000002');
+
+  // Recursive Go-to-Definition inside virtual spt-id-lens:// tab -> parent node virtual URI
+  const virtualDefs = await vscode.commands.executeCommand<
+    Array<vscode.Location | vscode.LocationLink>
+  >('vscode.executeDefinitionProvider', rawItemDoc.uri, new vscode.Position(parentLineIdx, parentCol));
+  assert.ok(virtualDefs && virtualDefs.length >= 1, 'Expected recursive definition inside virtual tab');
+  assert.equal(
+    extractDefUri(virtualDefs[0]!).uri.toString(),
+    'spt-id-lens://entity/node/100000000000000000000001.jsonc'
+  );
+
+  // Custom .sptids ID -> exact Server/.sptids.jsonc key line & column
+  const customDefs = await vscode.commands.executeCommand<
+    Array<vscode.Location | vscode.LocationLink>
+  >('vscode.executeDefinitionProvider', customHoverDoc.uri, new vscode.Position(0, 16));
+  assert.ok(customDefs && customDefs.length >= 1, 'Expected definition target for .sptids custom ID');
+  const customDef0 = extractDefUri(customDefs[0]!);
+  assert.equal(customDef0.uri.scheme, 'file');
+  assert.equal(customDef0.uri.fsPath.toLowerCase(), nestedSptIdsPath.toLowerCase());
+  const nestedDocForDef = await vscode.workspace.openTextDocument(customDef0.uri);
+  assert.equal(
+    nestedDocForDef.getText(customDef0.range).toLowerCase(),
+    'cccccccccccc000000000001'
+  );
+
+  // Workspace C# self-ID reference in src/consumer.ts -> exact declaration in src/provider.cs
+  const consumerLines = consumerDoc.getText().split(/\r?\n/);
+  const selfRefLine = consumerLines.findIndex((l) => l.includes('bbbb00000000000000000001'));
+  assert.ok(selfRefLine >= 0, 'consumer.ts must contain self-ID reference');
+  const selfRefCol = consumerLines[selfRefLine]!.indexOf('bbbb00000000000000000001') + 4;
+  const selfDefs = await vscode.commands.executeCommand<
+    Array<vscode.Location | vscode.LocationLink>
+  >('vscode.executeDefinitionProvider', consumerDoc.uri, new vscode.Position(selfRefLine, selfRefCol));
+  assert.ok(selfDefs && selfDefs.length >= 1, 'Expected definition target for C# self-ID');
+  const selfDef0 = extractDefUri(selfDefs[0]!);
+  assert.equal(selfDef0.uri.scheme, 'file');
+  assert.equal(
+    selfDef0.uri.fsPath.toLowerCase(),
+    join(wsRoot, 'src', 'provider.cs').toLowerCase()
+  );
+  const providerDocForDef = await vscode.workspace.openTextDocument(selfDef0.uri);
+  assert.equal(
+    providerDocForDef.getText(selfDef0.range).toLowerCase(),
+    'bbbb00000000000000000001'
+  );
+
   // Re-focus rawItemDoc so we can verify live refresh when switching to snapshot mode below
   await vscode.window.showTextDocument(rawItemDoc);
 

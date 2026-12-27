@@ -11,6 +11,7 @@ import {
 import type { CompactEntity, EntityKind, IndexSummary } from './core/types.js';
 import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
 import { SptCompletionProvider } from './vscode/completionProvider.js';
+import { SptDefinitionProvider } from './vscode/definitionProvider.js';
 import {
   SptDiagnosticsProvider,
   type WorkspaceScanSummary,
@@ -188,6 +189,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   };
 
   const hoverProvider = new SptHoverProvider(lookup);
+  const definitionProvider = new SptDefinitionProvider(client, workspaceContext);
   const codeActionProvider = new SptCodeActionProvider(client, workspaceContext);
   const completionProvider = new SptCompletionProvider(client, workspaceContext);
   const rawEntityProvider = new RawEntityContentProvider(client);
@@ -215,6 +217,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ),
     vscode.window.registerTreeDataProvider('sptIdLens.status', statusView),
     vscode.languages.registerHoverProvider(docSelector, hoverProvider),
+    vscode.languages.registerDefinitionProvider(docSelector, definitionProvider),
     vscode.languages.registerCodeActionsProvider(docSelector, codeActionProvider, {
       providedCodeActionKinds: SptCodeActionProvider.providedCodeActionKinds,
     }),

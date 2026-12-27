@@ -1,6 +1,8 @@
 import { extname } from 'node:path';
-import { isRecord, normalizeMongoId, parseJsoncText } from './json.js';
+import { parseTree, type Node as JsoncNode, type ParseError } from 'jsonc-parser';
+import { buildLineStarts, normalizeMongoId, offsetToLineCol, stripBom } from './json.js';
 import { MAX_SCAN_LINE_LENGTH, stripCommentsPreservingPositions } from './scanner.js';
+import type { EntityLocation } from './types.js';
 
 const JSON_IDENTITY_KEYS = new Set([
   '_id',
@@ -24,57 +26,140 @@ const CUSTOM_TEMPLATE_MARKERS = new Set([
 
 const CODE_EXTENSIONS = new Set(['.cs', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
 
+export interface SelfIdOccurrence {
+  id: string;
+  line: number;
+  startCol: number;
+  endCol: number;
+}
+
+function extractStringNodeLocation(
+  text: string,
+  lineStarts: readonly number[],
+  node: JsoncNode,
+  id: string
+): SelfIdOccurrence | null {
+  const tokenText = text.slice(node.offset, node.offset + node.length);
+  const hasQuotes =
+    tokenText.length >= 2 && tokenText.startsWith('"') && tokenText.endsWith('"');
+  const startOffset = hasQuotes ? node.offset + 1 : node.offset;
+  const endOffset = hasQuotes
+    ? node.offset + node.length - 1
+    : node.offset + node.length;
+  const start = offsetToLineCol(lineStarts, startOffset);
+  const end = offsetToLineCol(lineStarts, endOffset);
+  if (start.line !== end.line) {
+    return null;
+  }
+  return {
+    id,
+    line: start.line,
+    startCol: start.col,
+    endCol: end.col,
+  };
+}
+
 /**
- * Extracts self-declared custom 24-hex IDs from a JSON/JSONC file
- * (matching ModDirectoryScanner.JsonInspection.cs).
+ * Extracts exact 0-based line/column locations for self-declared custom 24-hex IDs
+ * from a valid JSON/JSONC file (matching ModDirectoryScanner.JsonInspection.cs).
  */
-export function extractJsonSelfIds(text: string, sourceLabel = '<json>'): Set<string> {
-  const ids = new Set<string>();
-  let root: unknown;
-  try {
-    root = parseJsoncText(text, sourceLabel);
-  } catch {
-    return ids;
+export function extractJsonSelfIdLocations(text: string): SelfIdOccurrence[] {
+  const clean = stripBom(text);
+  const errors: ParseError[] = [];
+  const root = parseTree(clean, errors, {
+    allowTrailingComma: true,
+    disallowComments: false,
+  });
+  if (!root || errors.length > 0) {
+    return [];
   }
 
-  const stack: unknown[] = [root];
+  const lineStarts = buildLineStarts(clean);
+  const occurrences: SelfIdOccurrence[] = [];
+  const stack: JsoncNode[] = [root];
+
   while (stack.length > 0) {
     const node = stack.pop();
-    if (Array.isArray(node)) {
-      for (const el of node) {
-        if (el !== null && typeof el === 'object') {
+    if (!node || !node.children) {
+      continue;
+    }
+
+    if (node.type === 'array') {
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        const el = node.children[i];
+        if (el && (el.type === 'object' || el.type === 'array')) {
           stack.push(el);
         }
       }
       continue;
     }
-    if (!isRecord(node)) {
+
+    if (node.type !== 'object') {
       continue;
     }
 
-    for (const [key, val] of Object.entries(node)) {
-      if (typeof val === 'string' && JSON_IDENTITY_KEYS.has(key)) {
-        const norm = normalizeMongoId(val);
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const prop = node.children[i];
+      if (!prop || prop.type !== 'property' || !prop.children || prop.children.length < 2) {
+        continue;
+      }
+      const keyNode = prop.children[0];
+      const valNode = prop.children[1];
+      if (!keyNode || !valNode || keyNode.type !== 'string' || typeof keyNode.value !== 'string') {
+        continue;
+      }
+
+      const key = keyNode.value;
+      if (valNode.type === 'string' && typeof valNode.value === 'string' && JSON_IDENTITY_KEYS.has(key)) {
+        const norm = normalizeMongoId(valNode.value);
         if (norm) {
-          ids.add(norm);
+          const loc = extractStringNodeLocation(clean, lineStarts, valNode, norm);
+          if (loc) {
+            occurrences.push(loc);
+          }
         }
-      } else if (isRecord(val)) {
+      } else if (valNode.type === 'object') {
         const keyId = normalizeMongoId(key);
-        if (keyId) {
-          for (const childKey of Object.keys(val)) {
-            if (CUSTOM_TEMPLATE_MARKERS.has(childKey)) {
-              ids.add(keyId);
+        if (keyId && valNode.children) {
+          for (const childProp of valNode.children) {
+            const childKeyNode =
+              childProp.type === 'property' ? childProp.children?.[0] : undefined;
+            if (
+              childKeyNode &&
+              childKeyNode.type === 'string' &&
+              typeof childKeyNode.value === 'string' &&
+              CUSTOM_TEMPLATE_MARKERS.has(childKeyNode.value)
+            ) {
+              const loc = extractStringNodeLocation(clean, lineStarts, keyNode, keyId);
+              if (loc) {
+                occurrences.push(loc);
+              }
               break;
             }
           }
         }
-        stack.push(val);
-      } else if (Array.isArray(val)) {
-        stack.push(val);
+        stack.push(valNode);
+      } else if (valNode.type === 'array') {
+        stack.push(valNode);
       }
     }
   }
 
+  occurrences.sort((a, b) =>
+    a.line !== b.line ? a.line - b.line : a.startCol - b.startCol
+  );
+  return occurrences;
+}
+
+/**
+ * Extracts self-declared custom 24-hex IDs from a JSON/JSONC file
+ * (matching ModDirectoryScanner.JsonInspection.cs).
+ */
+export function extractJsonSelfIds(text: string, _sourceLabel = '<json>'): Set<string> {
+  const ids = new Set<string>();
+  for (const occ of extractJsonSelfIdLocations(text)) {
+    ids.add(occ.id);
+  }
   return ids;
 }
 
@@ -102,13 +187,14 @@ function blankOversizedLines(text: string): string {
 }
 
 /**
- * Extracts self-declared custom 24-hex IDs from C#/TS/JS code
- * (matching ModDirectoryScanner.CodeSelfIds.cs).
+ * Extracts exact 0-based line/column locations for self-declared custom 24-hex IDs
+ * from C#/TS/JS code (matching ModDirectoryScanner.CodeSelfIds.cs).
  */
-export function extractCodeSelfIds(text: string, ext: string): Set<string> {
-  const ids = new Set<string>();
-  const boundedText = blankOversizedLines(text);
+export function extractCodeSelfIdLocations(text: string, ext: string): SelfIdOccurrence[] {
+  const occurrences: SelfIdOccurrence[] = [];
+  const boundedText = blankOversizedLines(stripBom(text));
   const stripped = stripCommentsPreservingPositions(boundedText, ext);
+  const lineStarts = buildLineStarts(stripped);
 
   CODE_SELF_ID_ASSIGN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -122,9 +208,7 @@ export function extractCodeSelfIds(text: string, ext: string): Set<string> {
         continue;
       }
     }
-    // Reject ternary branches (`cond ? _id : "deadbeef..."`) where `:` precedes the match
-    // on an expression that isn't a key-value literal, and reject trailing operators (`=`, `!`, `+`, `?`)
-    // without non-atomic whitespace lookahead backtracking.
+    // Reject trailing operators (`=`, `!`, `+`, `?`) without non-atomic lookahead backtracking.
     let afterIdx = match.index + fullMatch.length;
     while (afterIdx < stripped.length && /\s/.test(stripped.charAt(afterIdx))) {
       afterIdx++;
@@ -148,12 +232,61 @@ export function extractCodeSelfIds(text: string, ext: string): Set<string> {
 
     const captured = match[1] ?? match[2] ?? match[3] ?? match[4];
     const norm = normalizeMongoId(captured);
-    if (norm) {
-      ids.add(norm);
+    if (!norm || !captured) {
+      continue;
+    }
+
+    const idIdxInMatch = fullMatch.lastIndexOf(captured);
+    if (idIdxInMatch < 0) {
+      continue;
+    }
+    const startOffset = match.index + idIdxInMatch;
+    const endOffset = startOffset + captured.length;
+    const start = offsetToLineCol(lineStarts, startOffset);
+    const end = offsetToLineCol(lineStarts, endOffset);
+    if (start.line === end.line) {
+      occurrences.push({
+        id: norm,
+        line: start.line,
+        startCol: start.col,
+        endCol: end.col,
+      });
     }
   }
 
+  return occurrences;
+}
+
+/**
+ * Extracts self-declared custom 24-hex IDs from C#/TS/JS code
+ * (matching ModDirectoryScanner.CodeSelfIds.cs).
+ */
+export function extractCodeSelfIds(text: string, ext: string): Set<string> {
+  const ids = new Set<string>();
+  for (const occ of extractCodeSelfIdLocations(text, ext)) {
+    ids.add(occ.id);
+  }
   return ids;
+}
+
+export function extractSelfIdLocationsFromFile(
+  filePath: string,
+  text: string
+): Array<EntityLocation & { id: string }> {
+  const lowerExt = extname(filePath).toLowerCase();
+  let occurrences: SelfIdOccurrence[] = [];
+  if (lowerExt === '.json' || lowerExt === '.jsonc') {
+    occurrences = extractJsonSelfIdLocations(text);
+  } else if (CODE_EXTENSIONS.has(lowerExt)) {
+    occurrences = extractCodeSelfIdLocations(text, lowerExt);
+  }
+  return occurrences.map((occ) => ({
+    id: occ.id,
+    filePath,
+    line: occ.line,
+    startCol: occ.startCol,
+    endCol: occ.endCol,
+  }));
 }
 
 export function extractSelfIdsFromFile(filePath: string, text: string): Set<string> {

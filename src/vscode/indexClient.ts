@@ -6,6 +6,7 @@ import type { RawEntityExtractionResult } from '../core/rawEntityExtractor.js';
 import type {
   CollectSelfIdsRequest,
   EntityKind,
+  EntityLocation,
   ExtractRawEntityHint,
   ExtractRawEntityRequest,
   LoadIndexRequest,
@@ -19,6 +20,11 @@ export type IndexStatus =
   | { state: 'loading'; sourcePath: string }
   | { state: 'ready'; index: CompactIndex }
   | { state: 'error'; sourcePath: string; message: string; code?: string };
+
+export interface SelfIdsWorkerResult {
+  selfIds: Set<string>;
+  locations: Map<string, EntityLocation[]>;
+}
 
 export interface WorkspaceScanWorkerResult {
   filesScanned: number;
@@ -41,7 +47,7 @@ type PendingRequest =
   | {
       kind: 'collectSelfIds';
       requestId: number;
-      resolve: (selfIds: Set<string>) => void;
+      resolve: (result: SelfIdsWorkerResult) => void;
       reject: (err: Error) => void;
     }
   | {
@@ -116,12 +122,12 @@ export class IndexClient implements vscode.Disposable {
   public async collectWorkspaceSelfIds(
     workspaceFolders: readonly string[],
     options: { includeTests?: boolean } = {}
-  ): Promise<Set<string>> {
+  ): Promise<SelfIdsWorkerResult> {
     if (this.disposed) {
       throw new Error('IndexClient has been disposed.');
     }
     if (workspaceFolders.length === 0) {
-      return new Set();
+      return { selfIds: new Set(), locations: new Map() };
     }
 
     const requestId = this.nextRequestId++;
@@ -133,7 +139,7 @@ export class IndexClient implements vscode.Disposable {
       includeTests: options.includeTests,
     };
 
-    return new Promise<Set<string>>((resolve, reject) => {
+    return new Promise<SelfIdsWorkerResult>((resolve, reject) => {
       this.pending.set(requestId, { kind: 'collectSelfIds', requestId, resolve, reject });
       worker.postMessage(request);
     });
@@ -282,7 +288,14 @@ export class IndexClient implements vscode.Disposable {
 
     if (msg.type === 'selfIds') {
       if (req?.kind === 'collectSelfIds') {
-        req.resolve(new Set(msg.selfIds));
+        const locations = new Map<string, EntityLocation[]>();
+        for (const [id, locs] of Object.entries(msg.selfIdLocations)) {
+          locations.set(id, locs);
+        }
+        req.resolve({
+          selfIds: new Set(msg.selfIds),
+          locations,
+        });
       }
       return;
     }

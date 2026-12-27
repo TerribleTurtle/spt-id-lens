@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { shouldSkipPathForDiagnostics } from '../core/scanner.js';
 import { isSptIdsFilename, loadWorkspaceSptIds } from '../core/sptidsLoader.js';
-import type { CompactEntity } from '../core/types.js';
+import type { CompactEntity, EntityLocation } from '../core/types.js';
 import { isWatchProfileFilename, loadWorkspaceWatchProfiles } from '../core/watchProfile.js';
 import { detectSptWorkspaceSignal, type WorkspaceSignalResult } from '../core/workspaceSignal.js';
 import type { IndexClient } from './indexClient.js';
@@ -23,10 +23,12 @@ export class WorkspaceContext implements vscode.Disposable {
   private signal: WorkspaceSignalResult = { isSptWorkspace: false, reasons: [] };
   private sptFolders = new Map<string, string>();
   private customEntities = new Map<string, CompactEntity>();
+  private customEntityLocations = new Map<string, EntityLocation>();
   private watchedIds = new Set<string>();
   private watchedParents = new Set<string>();
   private ignoredIds = new Set<string>();
   private workspaceSelfIds = new Set<string>();
+  private workspaceSelfIdLocations = new Map<string, EntityLocation[]>();
   private sptidsFiles: string[] = [];
   private watchProfileFiles: string[] = [];
   private selfIdsLoaded = false;
@@ -167,6 +169,7 @@ export class WorkspaceContext implements vscode.Disposable {
     const sptFolderList = this.getSptWorkspaceFolders();
     const sptids = loadWorkspaceSptIds(sptFolderList, openOverrides);
     this.customEntities = sptids.entities;
+    this.customEntityLocations = sptids.locations;
     this.sptidsFiles = sptids.filesLoaded;
     for (const w of sptids.warnings) {
       this.output.appendLine(`[SPT ID Lens] ${w}`);
@@ -190,6 +193,7 @@ export class WorkspaceContext implements vscode.Disposable {
       this.selfIdsGeneration++;
       this.selfIdsLoaded = false;
       this.workspaceSelfIds = new Set();
+      this.workspaceSelfIdLocations = new Map();
       this.changeEmitter.fire();
       return;
     }
@@ -219,8 +223,9 @@ export class WorkspaceContext implements vscode.Disposable {
 
     if (this.disposed || !this.signal.isSptWorkspace || folders.length === 0) {
       this.selfIdsLoaded = false;
-      if (this.workspaceSelfIds.size > 0) {
+      if (this.workspaceSelfIds.size > 0 || this.workspaceSelfIdLocations.size > 0) {
         this.workspaceSelfIds = new Set();
+        this.workspaceSelfIdLocations = new Map();
         if (!this.disposed) {
           this.changeEmitter.fire();
         }
@@ -229,11 +234,12 @@ export class WorkspaceContext implements vscode.Disposable {
     }
 
     try {
-      const nextSelfIds = await this.client.collectWorkspaceSelfIds(folders);
+      const nextSelfData = await this.client.collectWorkspaceSelfIds(folders);
       if (this.disposed || gen !== this.selfIdsGeneration) {
         return;
       }
-      this.workspaceSelfIds = nextSelfIds;
+      this.workspaceSelfIds = nextSelfData.selfIds;
+      this.workspaceSelfIdLocations = nextSelfData.locations;
       this.selfIdsLoaded = true;
       this.changeEmitter.fire();
     } catch (err) {
@@ -297,6 +303,10 @@ export class WorkspaceContext implements vscode.Disposable {
     return this.customEntities.get(id.toLowerCase());
   }
 
+  public getCustomEntityLocation(id: string): EntityLocation | undefined {
+    return this.customEntityLocations.get(id.toLowerCase());
+  }
+
   public getWatchedIds(): ReadonlySet<string> {
     return this.watchedIds;
   }
@@ -311,6 +321,10 @@ export class WorkspaceContext implements vscode.Disposable {
 
   public getWorkspaceSelfIds(): ReadonlySet<string> {
     return this.workspaceSelfIds;
+  }
+
+  public getSelfIdLocations(id: string): readonly EntityLocation[] {
+    return this.workspaceSelfIdLocations.get(id.toLowerCase()) ?? [];
   }
 
   public getLoadedSptIdsFiles(): readonly string[] {

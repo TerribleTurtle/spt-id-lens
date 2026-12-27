@@ -9,13 +9,20 @@ import {
   scanMongoIdOccurrences,
   shouldSkipPathForDiagnostics,
 } from './scanner.js';
-import { extractSelfIdsFromFile } from './selfIds.js';
+import {
+  extractSelfIdLocationsFromFile,
+  extractSelfIdsFromFile,
+} from './selfIds.js';
 import {
   extractSptIdsKeyLocations,
   isSptIdsFilename,
   loadWorkspaceSptIds,
 } from './sptidsLoader.js';
-import { ENTITY_KIND_LABELS, type CompactEntity } from './types.js';
+import {
+  ENTITY_KIND_LABELS,
+  type CompactEntity,
+  type EntityLocation,
+} from './types.js';
 import { loadWorkspaceWatchProfiles } from './watchProfile.js';
 
 export const UNKNOWN_ID_DIAGNOSTIC_CODE = 'sptIdLens.unknownId';
@@ -184,6 +191,66 @@ const EXTRA_WALK_SKIP_DIRS: ReadonlySet<string> = new Set([
 ]);
 
 export const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_LOCATIONS_PER_SELF_ID = 20;
+
+export interface WorkspaceSelfIdData {
+  selfIds: Set<string>;
+  locations: Map<string, EntityLocation[]>;
+}
+
+export function appendUniqueEntityLocation(
+  target: EntityLocation[],
+  loc: EntityLocation,
+  maxCount = MAX_LOCATIONS_PER_SELF_ID
+): void {
+  if (target.length >= maxCount) {
+    return;
+  }
+  const nextPath = normalizeOverrideKey(loc.filePath);
+  const duplicate = target.some(
+    (existing) =>
+      normalizeOverrideKey(existing.filePath) === nextPath &&
+      existing.line === loc.line &&
+      existing.startCol === loc.startCol
+  );
+  if (!duplicate) {
+    target.push({
+      filePath: loc.filePath,
+      line: loc.line,
+      startCol: loc.startCol,
+      endCol: loc.endCol,
+    });
+  }
+}
+
+/**
+ * Collects ModDeclaredIds and their exact declaration locations across a workspace directory
+ * (skipping build/vendor/test/symlink dirs).
+ */
+export function collectWorkspaceSelfIdData(
+  rootDir: string,
+  options: { includeTests?: boolean } = {}
+): WorkspaceSelfIdData {
+  const selfIds = new Set<string>();
+  const locations = new Map<string, EntityLocation[]>();
+  const files = discoverScannableWorkspaceFiles(rootDir, options);
+  for (const filePath of files) {
+    const text = readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
+    if (text === null || isGeneratedSptDataDiffArtifact(filePath, text)) {
+      continue;
+    }
+    for (const loc of extractSelfIdLocationsFromFile(filePath, text)) {
+      selfIds.add(loc.id);
+      let list = locations.get(loc.id);
+      if (!list) {
+        list = [];
+        locations.set(loc.id, list);
+      }
+      appendUniqueEntityLocation(list, loc);
+    }
+  }
+  return { selfIds, locations };
+}
 
 /**
  * Collects ModDeclaredIds across a workspace directory (skipping build/vendor/test/symlink dirs).
@@ -192,18 +259,7 @@ export function collectWorkspaceSelfIds(
   rootDir: string,
   options: { includeTests?: boolean } = {}
 ): Set<string> {
-  const selfIds = new Set<string>();
-  const files = discoverScannableWorkspaceFiles(rootDir, options);
-  for (const filePath of files) {
-    const text = readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
-    if (text === null || isGeneratedSptDataDiffArtifact(filePath, text)) {
-      continue;
-    }
-    for (const id of extractSelfIdsFromFile(filePath, text)) {
-      selfIds.add(id);
-    }
-  }
-  return selfIds;
+  return collectWorkspaceSelfIdData(rootDir, options).selfIds;
 }
 
 export function discoverScannableWorkspaceFiles(
