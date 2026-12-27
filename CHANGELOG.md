@@ -3,7 +3,7 @@
 ## [0.1.0] - Unreleased
 
 ### Added
-- Non-blocking `worker_threads` indexer supporting live `SPT_Data` (SPT 3.x–5.0 layouts, UTF-8 BOM + JSONC, 1-locale lazy loading, all 16 catalog domains + `achievements.json`) and native `.json.gz` v2 snapshots with gzip magic validation and 256 MB inflation cap.
+- Non-blocking `worker_threads` indexer supporting live `SPT_Data` (SPT 3.x–5.0 layouts, UTF-8 BOM + JSONC, 1-locale lazy loading, all 16 catalog domains + `achievements.json` and `mainQuestNotes.json`) and native `.json.gz` v2 snapshots with gzip magic validation and 256 MB inflation cap.
 - Content-addressed disk cache in `globalStorageUri` keyed by source file mtimes and sizes.
 - Zero-data onboarding with auto-detection, native `viewsWelcome` panel, Status Sidebar, and Status Bar indicator.
 - Rich hover tooltips (with `Snapshot (English display names)` badge in snapshot mode) and debounced viewport-capped inline labels.
@@ -19,6 +19,7 @@
 - Expanded SPT 4/5 autocomplete (`parentId` -> `node`, `handbookParentId`, `cloneId`, `barter_scheme`, and C# `MongoId` casts, `Parse`, collection initializers, SPT table indexers, and `.Contains(...)` triggers) plus Refactor Code Actions for inline `// Name` comments (comment-capable files only, never strict `.json`) and comment-safe `watchedIds` / `watchedParents` additions in `mod.watch.jsonc`.
 - Kind-routed worker raw SPT JSON extraction (`sptIdLens.openRawJson`), read-only `spt-id-lens://entity/<kind>/<id>.jsonc` virtual JSONC tabs (full live `SPT_Data` JSON or pruned snapshot entry with top banner, auto-refreshing on data-source switches, with hover and inline labels enabled inside virtual tabs), and scoped hover action links (`Inspect Raw JSON` | `Copy ID` | `Inspect Parent` via `MarkdownString.isTrusted = { enabledCommands: [...] }`).
 - 6-layer verification & dogfooding harness: `fast-check` parser/scanner property fuzzing, `ajv` draft-07/2020-12 schema validation for `.sptids*` and `mod.watch.jsonc`, V8 coverage (`test:coverage`), skip-if-absent multi-snapshot & `spt-data-diff` differential corpus suite (`test:corpus`), read-only `SptIdLensApi` + optional programmatic command args, isolated Extension Host E2E matrix (`test:host`), black-box installed `.vsix` smoke (`test:vsix`), and `F5` / `install:local` local dogfooding.
+- Locked `v0.1.0` public contract suite verifying all 5 settings (including resource scopes), 9 commands, 17 bounded activation events, `schemas/sptids.v1.schema.json`, changelog version header, and Forge listing copy hygiene.
 
 ### Fixed
 - Index `Achievement` quest rewards in live `SPT_Data` loading (matching `.json.gz` v2 snapshots) and skip `EscapeFromTarkov_Data` in game-root scans so full-install walks stay fast.

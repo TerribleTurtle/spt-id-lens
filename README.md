@@ -1,6 +1,6 @@
 # SPT ID Lens
 
-Offline VS Code extension providing hover tooltips, inline labels, quiet diagnostics, Quick Fixes, quick search/insert, context-gated autocomplete, and MongoId generation for 24-hex SPT IDs.
+Offline VS Code extension providing hover tooltips, raw SPT JSON inspection, inline labels, quiet diagnostics, workspace scans, comment-safe Quick Fixes and Refactor Actions, quick search/insert, context-gated autocomplete, copy-with-names, and MongoId generation for 24-hex SPT IDs.
 
 ## Highlights
 
@@ -14,13 +14,13 @@ Offline VS Code extension providing hover tooltips, inline labels, quiet diagnos
 
 ## Settings
 
-| Setting | Default | Description |
-| :--- | :--- | :--- |
-| `sptIdLens.dataSource` | `""` | Path to an SPT installation folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` snapshot. |
-| `sptIdLens.locale` | `"en"` | Active locale code for live `SPT_Data` display names (snapshots always use English display names). |
-| `sptIdLens.autoDetect` | `true` | Auto-discover a local SPT installation when `sptIdLens.dataSource` is empty. |
-| `sptIdLens.inlineLabels.enabled` | `true` | Render inline entity name labels next to recognized 24-hex IDs in the active viewport. |
-| `sptIdLens.diagnostics.enabled` | `true` | Highlight unrecognized 24-hex IDs in SPT mod workspaces. |
+| Setting | Default | Scope | Description |
+| :--- | :--- | :--- | :--- |
+| `sptIdLens.dataSource` | `""` | Resource | Path to an SPT installation folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` snapshot. |
+| `sptIdLens.locale` | `"en"` | Resource | Active locale code for live `SPT_Data` display names (snapshots always use English display names). |
+| `sptIdLens.autoDetect` | `true` | Window | Auto-discover a local SPT installation when `sptIdLens.dataSource` is empty. |
+| `sptIdLens.inlineLabels.enabled` | `true` | Resource | Render inline entity name labels next to recognized 24-hex IDs in the active viewport. |
+| `sptIdLens.diagnostics.enabled` | `true` | Resource | Highlight unrecognized 24-hex IDs in SPT mod workspaces. |
 
 ## Commands
 
@@ -36,7 +36,7 @@ Offline VS Code extension providing hover tooltips, inline labels, quiet diagnos
 
 ## Custom IDs (`.sptids.jsonc`)
 
-Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root to label custom mod IDs and suppress unknown-ID warnings (validated offline automatically via the extension's bundled schema):
+Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root or a nested mod subfolder (up to depth 2; Quick Fixes route to the nearest nested config) to label custom mod IDs and suppress unknown-ID warnings (validated offline automatically via the extension's bundled schema):
 
 ```jsonc
 {
@@ -62,7 +62,7 @@ When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT 
 3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`)
 
 Supported sources:
-- **Live `SPT_Data` (SPT 3.x–5.0):** Supports all available locales via lazy single-locale loading and indexes all 16 catalog domains plus `achievements.json`.
+- **Live `SPT_Data` (SPT 3.x–5.0):** Supports all available locales via lazy single-locale loading and indexes all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`.
 - **Portable `spt-data-diff` `.json.gz` v2 snapshots:** Works offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
 
 ## Development & Roadmap
@@ -75,6 +75,7 @@ npm run typecheck && npm run build && npm test && npm run package:check
 
 Extended verification and local dogfooding:
 
+- `npm run package:forge` — build and verify the flat-root SP Mod Forge `.zip` archive (`LICENSE`, `README.md`, and `.vsix`)
 - `npm run test:coverage` — V8 coverage report for `src/core/**` and `src/worker/**`
 - `npm run test:corpus` — skip-if-absent local multi-snapshot, live `SPT_Data`, and differential `spt-data-diff` mod corpus parity
 - `npm run test:host` — isolated VS Code Extension Host E2E matrix (with built-in `vscode.json-language-features` enabled)

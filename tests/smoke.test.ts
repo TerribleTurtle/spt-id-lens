@@ -1,34 +1,72 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  buildRawEntityUriString,
+  RAW_ENTITY_AUTHORITY,
+  RAW_ENTITY_SCHEME,
+} from '../src/core/rawEntityExtractor.js';
 import { stripCommentsPreservingPositions } from '../src/core/scanner.js';
 import type { CompactEntity } from '../src/core/types.js';
 
-describe('Wave 0 contract smoke', () => {
-  it('has valid sptids.v1.schema.json and frozen manifest contracts', () => {
+describe('v0.1.0 locked public contract smoke', () => {
+  it('locks final manifest contracts, sptids.v1.schema.json, changelog header, and Forge listing hygiene', () => {
     const root = process.cwd();
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
       name: string;
+      version: string;
       publisher: string;
       activationEvents: string[];
       contributes: {
-        commands: Array<{ command: string }>;
-        configuration: { properties: Record<string, { scope?: string }> };
+        languages: Array<{ id: string; filenames: string[] }>;
+        jsonValidation: Array<{ fileMatch: string[]; url: string }>;
+        commands: Array<{ command: string; title: string }>;
+        configuration: {
+          properties: Record<
+            string,
+            { type: string; default: unknown; scope?: string }
+          >;
+        };
+        viewsContainers: { activitybar: Array<{ id: string }> };
+        views: Record<string, Array<{ id: string }>>;
+        viewsWelcome: Array<{ view: string; when: string }>;
       };
     };
 
     expect(pkg.name).toBe('spt-id-lens');
     expect(pkg.publisher).toBe('terribleturtle');
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+
+    // Negative activation hygiene guards
     expect(pkg.activationEvents).not.toContain('*');
     expect(pkg.activationEvents).not.toContain('onStartupFinished');
     expect(pkg.activationEvents).not.toContain('workspaceContains:**/*.json');
     expect(
       pkg.activationEvents.some((ev) => /workspaceContains:.*BepInEx(?:\/\*\*|\/?$)/i.test(ev))
     ).toBe(false);
-    expect(pkg.activationEvents).toContain('workspaceContains:**/user/mods/**');
-    expect(pkg.activationEvents).toContain('workspaceContains:**/BepInEx/plugins/spt*/**');
-    expect(pkg.activationEvents).toContain('onCommand:sptIdLens.openRawJson');
 
+    // Locked v0.1.0 bounded activation events
+    expect(pkg.activationEvents).toEqual([
+      'workspaceContains:**/mod.watch.jsonc',
+      'workspaceContains:**/.sptids*',
+      'workspaceContains:**/SPT_Data/**',
+      'workspaceContains:**/user/mods/**',
+      'workspaceContains:**/BepInEx/plugins/spt*/**',
+      'workspaceContains:**/*.csproj',
+      'workspaceContains:**/package.json',
+      'onView:sptIdLens.status',
+      'onCommand:sptIdLens.selectDataSource',
+      'onCommand:sptIdLens.selectLocale',
+      'onCommand:sptIdLens.reloadDatabase',
+      'onCommand:sptIdLens.toggleInlineLabels',
+      'onCommand:sptIdLens.quickSearch',
+      'onCommand:sptIdLens.generateMongoId',
+      'onCommand:sptIdLens.copySelectionWithNames',
+      'onCommand:sptIdLens.scanWorkspace',
+      'onCommand:sptIdLens.openRawJson',
+    ]);
+
+    // Locked v0.1.0 commands
     const commandIds = pkg.contributes.commands.map((c) => c.command);
     expect(commandIds).toEqual([
       'sptIdLens.selectDataSource',
@@ -42,29 +80,121 @@ describe('Wave 0 contract smoke', () => {
       'sptIdLens.openRawJson',
     ]);
 
-    expect(Object.keys(pkg.contributes.configuration.properties)).toEqual([
+    // Locked v0.1.0 settings (keys, types, defaults, and resource scopes)
+    const props = pkg.contributes.configuration.properties;
+    expect(Object.keys(props)).toEqual([
       'sptIdLens.dataSource',
       'sptIdLens.locale',
       'sptIdLens.autoDetect',
       'sptIdLens.inlineLabels.enabled',
       'sptIdLens.diagnostics.enabled',
     ]);
+    expect(props['sptIdLens.dataSource']).toMatchObject({
+      type: 'string',
+      default: '',
+      scope: 'resource',
+    });
+    expect(props['sptIdLens.locale']).toMatchObject({
+      type: 'string',
+      default: 'en',
+      scope: 'resource',
+    });
+    expect(props['sptIdLens.autoDetect']).toMatchObject({
+      type: 'boolean',
+      default: true,
+    });
+    expect(props['sptIdLens.autoDetect']?.scope).toBeUndefined();
+    expect(props['sptIdLens.inlineLabels.enabled']).toMatchObject({
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+    });
+    expect(props['sptIdLens.diagnostics.enabled']).toMatchObject({
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+    });
 
-    for (const key of [
-      'sptIdLens.dataSource',
-      'sptIdLens.locale',
-      'sptIdLens.inlineLabels.enabled',
-      'sptIdLens.diagnostics.enabled',
-    ]) {
-      expect(pkg.contributes.configuration.properties[key]?.scope).toBe('resource');
-    }
+    // Locked language, schema validation, and sidebar contributions
+    expect(pkg.contributes.languages).toEqual([
+      {
+        id: 'jsonc',
+        filenames: ['.sptids', '.sptids.json', '.sptids.jsonc'],
+      },
+    ]);
+    expect(pkg.contributes.jsonValidation).toEqual([
+      {
+        fileMatch: ['.sptids', '.sptids.json', '.sptids.jsonc'],
+        url: './schemas/sptids.v1.schema.json',
+      },
+    ]);
+    expect(pkg.contributes.viewsContainers.activitybar.map((v) => v.id)).toEqual(['sptIdLens']);
+    expect(pkg.contributes.views['sptIdLens']?.map((v) => v.id)).toEqual(['sptIdLens.status']);
+    expect(pkg.contributes.viewsWelcome).toEqual([
+      expect.objectContaining({
+        view: 'sptIdLens.status',
+        when: '!sptIdLens.hasDataSource',
+      }),
+    ]);
 
+    // Locked sptids.v1.schema.json contract
     const schemaPath = join(root, 'schemas', 'sptids.v1.schema.json');
     expect(existsSync(schemaPath)).toBe(true);
     const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as {
-      patternProperties?: Record<string, unknown>;
+      $schema?: string;
+      type?: string;
+      additionalProperties?: boolean;
+      properties?: Record<string, { type?: string; const?: unknown }>;
+      patternProperties?: Record<
+        string,
+        {
+          oneOf?: Array<{
+            type?: string;
+            minLength?: number;
+            required?: string[];
+            additionalProperties?: boolean;
+            properties?: Record<string, unknown>;
+          }>;
+        }
+      >;
     };
-    expect(schema.patternProperties?.['^[0-9a-fA-F]{24}$']).toBeDefined();
+    expect(schema.$schema).toBe('http://json-schema.org/draft-07/schema#');
+    expect(schema.type).toBe('object');
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties?.['$schema']?.type).toBe('string');
+    expect(schema.properties?.['schemaVersion']?.const).toBe(1);
+    const idRule = schema.patternProperties?.['^[0-9a-fA-F]{24}$'];
+    expect(idRule?.oneOf).toHaveLength(2);
+    expect(idRule?.oneOf?.[0]).toMatchObject({ type: 'string', minLength: 1 });
+    expect(idRule?.oneOf?.[1]).toMatchObject({
+      type: 'object',
+      required: ['name'],
+      additionalProperties: false,
+    });
+    expect(Object.keys(idRule?.oneOf?.[1]?.properties ?? {})).toEqual([
+      'name',
+      'shortName',
+      'kind',
+      'description',
+    ]);
+
+    // Locked virtual read-only scheme contract
+    expect(RAW_ENTITY_SCHEME).toBe('spt-id-lens');
+    expect(RAW_ENTITY_AUTHORITY).toBe('entity');
+    expect(buildRawEntityUriString('item', '5449016a4bdc2d6f028b456f')).toBe(
+      'spt-id-lens://entity/item/5449016a4bdc2d6f028b456f.jsonc'
+    );
+
+    // Release hygiene: CHANGELOG.md version header & Forge listing forbidden-term check
+    const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
+    expect(changelog).toMatch(new RegExp(`^## \\[${pkg.version.replace(/\./g, '\\.')}\\]`, 'm'));
+
+    const forgeListingPath = join(root, 'docs', 'FORGE_LISTING.md');
+    expect(existsSync(forgeListingPath)).toBe(true);
+    const forgeListing = readFileSync(forgeListingPath, 'utf8');
+    expect(forgeListing, 'docs/FORGE_LISTING.md must not contain Forge-censored terms').not.toMatch(
+      /tarkov|\beft\b/i
+    );
 
     const entity: CompactEntity = {
       id: '5449016a4bdc2d6f028b456f',
