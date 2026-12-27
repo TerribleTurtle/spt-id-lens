@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -55,6 +55,7 @@ try {
   const required = [
     'dist/extension.js',
     'dist/indexer.worker.js',
+    'dist/mcp-server.js',
     'schemas/sptids.v1.schema.json',
     'assets/icon.png',
     'assets/sidebar-icon.svg',
@@ -124,6 +125,96 @@ try {
   console.log(
     `[package:check] Bundled worker OK: ${workerResult.payload.summary.entityCount} entities in ${workerResult.payload.summary.elapsedMs} ms.`
   );
+
+  // 4. Smoke-test bundled dist/mcp-server.js over live NDJSON stdio
+  const mcpServerPath = join(repoRoot, 'dist', 'mcp-server.js');
+  const mcpResponses = await new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [mcpServerPath, '--data-source', fixtureDir], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const outLines = [];
+    let buf = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        rejectPromise(err);
+      } else {
+        resolvePromise(value);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(new Error(`Bundled mcp-server.js timed out. stderr=${stderr}`));
+    }, 10_000);
+
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (line.length > 0) {
+          try {
+            outLines.push(JSON.parse(line));
+          } catch (parseErr) {
+            child.kill();
+            finish(
+              new Error(
+                `Bundled mcp-server.js emitted invalid JSON line: ${line} (${parseErr instanceof Error ? parseErr.message : String(parseErr)})`
+              )
+            );
+            return;
+          }
+        }
+        if (outLines.length >= 2) {
+          child.stdin.end();
+          child.kill();
+          finish(null, outLines);
+          return;
+        }
+      }
+    });
+    child.on('error', (err) => {
+      finish(err);
+    });
+    child.on('exit', (code, signal) => {
+      if (!settled && outLines.length < 2) {
+        finish(
+          new Error(
+            `Bundled mcp-server.js exited early (code=${code}, signal=${signal}). stderr=${stderr}`
+          )
+        );
+      }
+    });
+
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`
+    );
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'spt_lookup_id', arguments: { id: '100000000000000000000002' } },
+      })}\n`
+    );
+  });
+
+  const lookupText = mcpResponses[1]?.result?.content?.[0]?.text ?? '';
+  if (!lookupText.includes('Test Carbines Mk1')) {
+    throw new Error(`Bundled mcp-server.js lookup failed: ${lookupText}`);
+  }
+  console.log('[package:check] Bundled MCP stdio server OK.');
   console.log('[package:check] PASS');
 } catch (err) {
   fail(err instanceof Error ? err.message : String(err));

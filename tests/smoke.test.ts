@@ -16,6 +16,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       name: string;
       version: string;
       publisher: string;
+      bin?: Record<string, string>;
       capabilities?: {
         untrustedWorkspaces?: {
           supported: string | boolean;
@@ -42,6 +43,7 @@ describe('v0.1.0 locked public contract smoke', () => {
     expect(pkg.name).toBe('spt-id-lens');
     expect(pkg.publisher).toBe('terribleturtle');
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(pkg.bin).toEqual({ 'spt-id-lens-mcp': './dist/mcp-server.js' });
 
     // Negative activation hygiene guards
     expect(pkg.activationEvents).not.toContain('*');
@@ -84,6 +86,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       'onCommand:sptIdLens.exportSptIdsFromMod',
       'onCommand:sptIdLens.browseCategories',
       'onCommand:sptIdLens.peekDescendants',
+      'onCommand:sptIdLens.copyMcpConfig',
     ]);
 
     // Locked v0.1.0 commands
@@ -101,6 +104,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       'sptIdLens.exportSptIdsFromMod',
       'sptIdLens.browseCategories',
       'sptIdLens.peekDescendants',
+      'sptIdLens.copyMcpConfig',
       'sptIdLens.browserSwitchMode',
       'sptIdLens.browserFilter',
       'sptIdLens.browserClearFilter',
@@ -249,17 +253,25 @@ describe('v0.1.0 locked public contract smoke', () => {
     expect(entity.id).toHaveLength(24);
   });
 
-  it('enforces hexagonal zero-vscode src/core boundary and forbids MarkdownString.isTrusted = true', () => {
+  it('enforces hexagonal zero-vscode src/core & src/mcp boundaries and forbids MarkdownString.isTrusted = true', () => {
     const root = process.cwd();
-    const coreDir = join(root, 'src', 'core');
-    for (const file of readdirSync(coreDir).filter((f) => f.endsWith('.ts'))) {
-      const content = readFileSync(join(coreDir, file), 'utf8');
-      expect(content, `src/core/${file} must never import vscode`).not.toMatch(
-        /from\s+['"]vscode['"]/
-      );
+    for (const pureDirName of ['core', 'mcp']) {
+      const pureDir = join(root, 'src', pureDirName);
+      for (const file of readdirSync(pureDir).filter((f) => f.endsWith('.ts'))) {
+        const content = readFileSync(join(pureDir, file), 'utf8');
+        expect(content, `src/${pureDirName}/${file} must never import vscode`).not.toMatch(
+          /from\s+['"]vscode['"]/
+        );
+      }
     }
 
-    const srcDirs = [join(root, 'src'), join(root, 'src', 'core'), join(root, 'src', 'vscode'), join(root, 'src', 'worker')];
+    const srcDirs = [
+      join(root, 'src'),
+      join(root, 'src', 'core'),
+      join(root, 'src', 'mcp'),
+      join(root, 'src', 'vscode'),
+      join(root, 'src', 'worker'),
+    ];
     for (const dir of srcDirs) {
       for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
         const content = stripCommentsPreservingPositions(readFileSync(join(dir, file), 'utf8'), '.ts');

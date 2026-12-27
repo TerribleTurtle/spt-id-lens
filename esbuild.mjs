@@ -21,7 +21,7 @@ const sharedOptions = {
 };
 
 /** @type {import('esbuild').BuildOptions} */
-const buildOptions = {
+const extensionBuildOptions = {
   ...sharedOptions,
   entryPoints: {
     extension: 'src/extension.ts',
@@ -30,10 +30,28 @@ const buildOptions = {
   outdir: 'dist',
 };
 
+/** @type {import('esbuild').BuildOptions} */
+const mcpBuildOptions = {
+  ...sharedOptions,
+  entryPoints: {
+    'mcp-server': 'src/mcp/server.ts',
+  },
+  outdir: 'dist',
+  banner: {
+    js: '#!/usr/bin/env node',
+  },
+};
+
 if (isWatch) {
-  const ctx = await esbuild.context(buildOptions);
-  await ctx.watch();
+  const [extCtx, mcpCtx] = await Promise.all([
+    esbuild.context(extensionBuildOptions),
+    esbuild.context(mcpBuildOptions),
+  ]);
+  await Promise.all([extCtx.watch(), mcpCtx.watch()]);
   console.log('Watching for changes...');
 } else {
-  await esbuild.build(buildOptions);
+  await Promise.all([
+    esbuild.build(extensionBuildOptions),
+    esbuild.build(mcpBuildOptions),
+  ]);
 }

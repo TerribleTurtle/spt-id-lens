@@ -32,6 +32,9 @@
     "diagnostics"
   ],
   "main": "./dist/extension.js",
+  "bin": {
+    "spt-id-lens-mcp": "./dist/mcp-server.js"
+  },
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -64,7 +67,8 @@
     "onCommand:sptIdLens.openRawJson",
     "onCommand:sptIdLens.exportSptIdsFromMod",
     "onCommand:sptIdLens.browseCategories",
-    "onCommand:sptIdLens.peekDescendants"
+    "onCommand:sptIdLens.peekDescendants",
+    "onCommand:sptIdLens.copyMcpConfig"
   ],
   "contributes": {
     "languages": [
@@ -185,6 +189,10 @@
       {
         "command": "sptIdLens.peekDescendants",
         "title": "SPT ID Lens: Peek Descendants"
+      },
+      {
+        "command": "sptIdLens.copyMcpConfig",
+        "title": "SPT ID Lens: Copy MCP Server Config"
       },
       {
         "command": "sptIdLens.browserSwitchMode",

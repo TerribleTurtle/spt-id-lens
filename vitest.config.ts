@@ -13,7 +13,7 @@ export default defineConfig({
     testTimeout: 30000,
     coverage: {
       provider: 'v8',
-      include: ['src/core/**/*.ts', 'src/worker/**/*.ts'],
+      include: ['src/core/**/*.ts', 'src/worker/**/*.ts', 'src/mcp/**/*.ts'],
       reporter: ['text', 'json-summary'],
     },
   },

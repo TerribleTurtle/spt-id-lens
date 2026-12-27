@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -148,6 +148,100 @@ try {
   }
   console.log(`[test:vsix] Verified installed extension at: ${sentinel.extensionPath}`);
 
+  // 6. Verify bundled dist/mcp-server.js directly inside the installed .vsix extension directory
+  const installedMcpPath = join(sentinel.extensionPath, 'dist', 'mcp-server.js');
+  if (!existsSync(installedMcpPath)) {
+    throw new Error(`Missing bundled dist/mcp-server.js in installed .vsix at ${installedMcpPath}`);
+  }
+  const vsixMcpResponses = await new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(
+      process.execPath,
+      [installedMcpPath, '--data-source', fixtureSpt50, '--workspace', workspaceDir],
+      { stdio: ['pipe', 'pipe', 'pipe'] }
+    );
+    const outLines = [];
+    let buf = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        rejectPromise(err);
+      } else {
+        resolvePromise(value);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(new Error(`Installed VSIX mcp-server.js timed out. stderr=${stderr}`));
+    }, 10_000);
+
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (line.length > 0) {
+          try {
+            outLines.push(JSON.parse(line));
+          } catch (parseErr) {
+            child.kill();
+            finish(
+              new Error(
+                `Installed VSIX mcp-server.js emitted invalid JSON line: ${line} (${parseErr instanceof Error ? parseErr.message : String(parseErr)})`
+              )
+            );
+            return;
+          }
+        }
+        if (outLines.length >= 2) {
+          child.stdin.end();
+          child.kill();
+          finish(null, outLines);
+          return;
+        }
+      }
+    });
+    child.on('error', (err) => {
+      finish(err);
+    });
+    child.on('exit', (code, signal) => {
+      if (!settled && outLines.length < 2) {
+        finish(
+          new Error(
+            `Installed VSIX mcp-server.js exited early (code=${code}, signal=${signal}). stderr=${stderr}`
+          )
+        );
+      }
+    });
+
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`
+    );
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'spt_lookup_id', arguments: { id: '100000000000000000000002' } },
+      })}\n`
+    );
+  });
+
+  const vsixLookupText = vsixMcpResponses[1]?.result?.content?.[0]?.text ?? '';
+  if (!vsixLookupText.includes('Test Carbines Mk1')) {
+    throw new Error(`Installed VSIX mcp-server.js lookup failed: ${vsixLookupText}`);
+  }
+  console.log('[test:vsix] Installed VSIX MCP stdio server OK.');
   console.log('[test:vsix] PASS');
 } finally {
   try {

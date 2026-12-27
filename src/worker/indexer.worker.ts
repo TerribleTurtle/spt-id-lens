@@ -1,26 +1,17 @@
-import { statSync } from 'node:fs';
 import { parentPort } from 'node:worker_threads';
-import {
-  computeLiveSptFingerprint,
-  computeSnapshotFingerprint,
-  readCachedIndex,
-  writeCachedIndex,
-} from '../core/cache.js';
 import {
   appendUniqueEntityLocation,
   collectWorkspaceSelfIdData,
   scanWorkspaceFoldersForDiagnostics,
 } from '../core/diagnosticsEngine.js';
-import { normalizeMongoId, type JsonRecord } from '../core/json.js';
-import { indexExternalIdSources } from '../core/modIndexer.js';
-import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
-import { extractRawEntity, parseSnapshotObject } from '../core/rawEntityExtractor.js';
 import {
-  formatSnapshotLocaleWarning,
-  loadFromSnapshot,
-  SnapshotLoadError,
-} from '../core/snapshotLoader.js';
-import { loadFromSptData } from '../core/sptLoader.js';
+  extractRawEntityCached,
+  loadIndex,
+  SnapshotObjectCache,
+} from '../core/indexFacade.js';
+import { normalizeMongoId } from '../core/json.js';
+import { indexExternalIdSources } from '../core/modIndexer.js';
+import { SnapshotLoadError } from '../core/snapshotLoader.js';
 import type {
   CompactEntity,
   EntityLocation,
@@ -31,64 +22,7 @@ import type {
 
 let cachedCatalogIds: ReadonlySet<string> | null = null;
 let lastLoadedRequestId = -1;
-
-const RAW_SNAPSHOT_CACHE_TTL_MS = 30_000;
-let cachedRawSnapshot: {
-  key: string;
-  parsed: JsonRecord;
-  timer: ReturnType<typeof setTimeout>;
-} | null = null;
-let inFlightSnapshotParse: {
-  key: string;
-  promise: Promise<JsonRecord>;
-} | null = null;
-
-function clearCachedRawSnapshot(): void {
-  if (cachedRawSnapshot) {
-    clearTimeout(cachedRawSnapshot.timer);
-    cachedRawSnapshot = null;
-  }
-}
-
-function getSnapshotCacheKey(snapshotPath: string): string {
-  try {
-    const st = statSync(snapshotPath);
-    return `${snapshotPath}|${st.size}|${Math.trunc(st.mtimeMs)}`;
-  } catch {
-    return snapshotPath;
-  }
-}
-
-async function getCachedOrParseSnapshot(snapshotPath: string): Promise<JsonRecord> {
-  const key = getSnapshotCacheKey(snapshotPath);
-  if (cachedRawSnapshot && cachedRawSnapshot.key === key) {
-    clearTimeout(cachedRawSnapshot.timer);
-    cachedRawSnapshot.timer = setTimeout(clearCachedRawSnapshot, RAW_SNAPSHOT_CACHE_TTL_MS);
-    cachedRawSnapshot.timer.unref?.();
-    return cachedRawSnapshot.parsed;
-  }
-
-  if (inFlightSnapshotParse && inFlightSnapshotParse.key === key) {
-    return inFlightSnapshotParse.promise;
-  }
-
-  const promise = parseSnapshotObject(snapshotPath)
-    .then((parsed) => {
-      clearCachedRawSnapshot();
-      const timer = setTimeout(clearCachedRawSnapshot, RAW_SNAPSHOT_CACHE_TTL_MS);
-      timer.unref?.();
-      cachedRawSnapshot = { key, parsed, timer };
-      return parsed;
-    })
-    .finally(() => {
-      if (inFlightSnapshotParse?.promise === promise) {
-        inFlightSnapshotParse = null;
-      }
-    });
-
-  inFlightSnapshotParse = { key, promise };
-  return promise;
-}
+const workerSnapshotCache = new SnapshotObjectCache();
 
 function recordLoadedCatalog(requestId: number, payload: SerializedIndexPayload): void {
   if (requestId < lastLoadedRequestId) {
@@ -100,14 +34,13 @@ function recordLoadedCatalog(requestId: number, payload: SerializedIndexPayload)
   }
   cachedCatalogIds = next;
   lastLoadedRequestId = requestId;
-  clearCachedRawSnapshot();
+  workerSnapshotCache.clear();
 }
 
 export function resetWorkerCatalogCacheForTest(): void {
   cachedCatalogIds = null;
   lastLoadedRequestId = -1;
-  clearCachedRawSnapshot();
-  inFlightSnapshotParse = null;
+  workerSnapshotCache.clear();
 }
 
 export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerResponse> {
@@ -267,16 +200,13 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
 
   if (req.type === 'extractRawEntity') {
     try {
-      const source = detectDataSource(req.sourcePath);
-      const preParsedSnapshot =
-        source.kind === 'snapshot' ? await getCachedOrParseSnapshot(source.rootPath) : undefined;
-      const extracted = await extractRawEntity(
-        req.sourcePath,
-        req.id,
-        req.kind,
-        req.hint,
-        preParsedSnapshot
-      );
+      const extracted = await extractRawEntityCached({
+        sourcePath: req.sourcePath,
+        id: req.id,
+        kind: req.kind,
+        hint: req.hint,
+        snapshotCache: workerSnapshotCache,
+      });
       return {
         type: 'rawEntity',
         requestId: req.requestId,
@@ -300,118 +230,12 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
   }
 
   try {
-    const source = detectDataSource(req.sourcePath);
-    const requestedLocale = req.locale.trim() || 'en';
-
-    if (source.kind === 'snapshot') {
-      const fingerprint = computeSnapshotFingerprint(source.rootPath);
-      const localeWarning = formatSnapshotLocaleWarning(requestedLocale);
-
-      if (req.cacheDir && !req.bypassCache) {
-        const cached = readCachedIndex(req.cacheDir, source.rootPath, 'en', fingerprint);
-        if (cached) {
-          recordLoadedCatalog(req.requestId, cached);
-          const warnings = localeWarning
-            ? [...cached.summary.warnings, localeWarning]
-            : [...cached.summary.warnings];
-          return {
-            type: 'loaded',
-            requestId: req.requestId,
-            payload: {
-              ...cached,
-              summary: {
-                ...cached.summary,
-                fromCache: true,
-                elapsedMs: Math.round(performance.now() - started),
-                loadedAtMs: Date.now(),
-                warnings,
-              },
-            },
-          };
-        }
-      }
-
-      // Always parse & cache the clean English base payload; attach any non-en warning per request.
-      const basePayload = await loadFromSnapshot(source, 'en');
-      if (req.cacheDir) {
-        try {
-          writeCachedIndex(req.cacheDir, source.rootPath, 'en', fingerprint, basePayload);
-        } catch {
-          // Best-effort cache write: never fail indexing if storage is read-only.
-        }
-      }
-
-      recordLoadedCatalog(req.requestId, basePayload);
-      const payload = localeWarning
-        ? {
-            ...basePayload,
-            summary: {
-              ...basePayload.summary,
-              warnings: [...basePayload.summary.warnings, localeWarning],
-            },
-          }
-        : basePayload;
-
-      return {
-        type: 'loaded',
-        requestId: req.requestId,
-        payload,
-      };
-    }
-
-    // Live SPT_Data source
-    const resolved = resolveSptDataPaths(source.rootPath);
-    if (!resolved) {
-      return {
-        type: 'error',
-        requestId: req.requestId,
-        code: 'INVALID_SPT_DATA',
-        message: `Could not resolve SPT database/ directory under: ${source.rootPath}`,
-      };
-    }
-
-    const fingerprint = computeLiveSptFingerprint(resolved, requestedLocale);
-    if (req.cacheDir && !req.bypassCache) {
-      const cached = readCachedIndex(
-        req.cacheDir,
-        resolved.databaseDir,
-        requestedLocale,
-        fingerprint
-      );
-      if (cached) {
-        recordLoadedCatalog(req.requestId, cached);
-        return {
-          type: 'loaded',
-          requestId: req.requestId,
-          payload: {
-            ...cached,
-            summary: {
-              ...cached.summary,
-              source,
-              fromCache: true,
-              elapsedMs: Math.round(performance.now() - started),
-              loadedAtMs: Date.now(),
-            },
-          },
-        };
-      }
-    }
-
-    const payload = loadFromSptData(source, resolved, requestedLocale);
-    if (req.cacheDir) {
-      try {
-        writeCachedIndex(
-          req.cacheDir,
-          resolved.databaseDir,
-          requestedLocale,
-          fingerprint,
-          payload
-        );
-      } catch {
-        // Best-effort cache write
-      }
-    }
-
+    const payload = await loadIndex({
+      sourcePath: req.sourcePath,
+      locale: req.locale,
+      cacheDir: req.cacheDir,
+      bypassCache: req.bypassCache,
+    });
     recordLoadedCatalog(req.requestId, payload);
     return {
       type: 'loaded',

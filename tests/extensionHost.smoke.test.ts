@@ -952,6 +952,18 @@ async function runSptWorkspaceMatrix(
   );
   assert.deepEqual(hbPeek?.ids, ['100000000000000000000002']);
 
+  // Phase 5: Copy MCP Server Config produces valid JSON pointing to bundled dist/mcp-server.js
+  const mcpCfgJson = await vscode.commands.executeCommand<string>('sptIdLens.copyMcpConfig');
+  assert.ok(mcpCfgJson, 'copyMcpConfig must return config JSON');
+  const parsedMcpCfg = JSON.parse(mcpCfgJson) as {
+    mcpServers: { 'spt-id-lens': { command: string; args: string[] } };
+  };
+  assert.equal(parsedMcpCfg.mcpServers['spt-id-lens'].command, 'node');
+  assert.ok(
+    parsedMcpCfg.mcpServers['spt-id-lens'].args[0]?.replace(/\\/g, '/').endsWith('/dist/mcp-server.js')
+  );
+  assert.equal(await vscode.env.clipboard.readText(), mcpCfgJson);
+
   // 6c. Go-to-Definition & Inline Peek (vanilla -> spt-id-lens://, recursive virtual -> virtual, .sptids -> file://, self-ID -> file://)
   const extractDefUri = (
     item: vscode.Location | vscode.LocationLink

@@ -210,7 +210,8 @@ function verifyZipArchive(zipBuf, expectedEntries) {
 function packageTempVsix(repoRoot, tempDir, vsixFileName) {
   const distExt = join(repoRoot, 'dist', 'extension.js');
   const distWorker = join(repoRoot, 'dist', 'indexer.worker.js');
-  if (!existsSync(distExt) || !existsSync(distWorker)) {
+  const distMcp = join(repoRoot, 'dist', 'mcp-server.js');
+  if (!existsSync(distExt) || !existsSync(distWorker) || !existsSync(distMcp)) {
     throw new Error("Missing bundled dist/*.js files. Run 'npm run build' before packaging.");
   }
 

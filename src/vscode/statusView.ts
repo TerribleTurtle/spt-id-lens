@@ -261,6 +261,17 @@ export class SptStatusViewProvider
         },
       },
       {
+        id: 'action-copy-mcp-config',
+        label: 'Copy MCP Server Config',
+        tooltip:
+          'Copy ready-to-paste offline stdio MCP server JSON config for AI coding assistants',
+        iconId: 'plug',
+        command: {
+          command: 'sptIdLens.copyMcpConfig',
+          title: 'Copy MCP Server Config',
+        },
+      },
+      {
         id: 'action-reload',
         label: 'Reload Database',
         iconId: 'refresh',

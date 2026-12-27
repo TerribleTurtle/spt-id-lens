@@ -264,14 +264,18 @@ export function collectWorkspaceSelfIds(
 
 export function discoverScannableWorkspaceFiles(
   rootDir: string,
-  options: { includeTests?: boolean; maxDepth?: number } = {}
+  options: { includeTests?: boolean; maxDepth?: number; maxFiles?: number } = {}
 ): string[] {
   const maxDepth = options.maxDepth ?? 32;
   const includeTests = options.includeTests ?? false;
+  const maxFiles =
+    options.maxFiles !== undefined && options.maxFiles > 0
+      ? Math.trunc(options.maxFiles)
+      : Number.POSITIVE_INFINITY;
   const files: string[] = [];
   const stack: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 0 }];
 
-  while (stack.length > 0) {
+  while (stack.length > 0 && files.length < maxFiles) {
     const current = stack.pop();
     if (!current) {
       break;
@@ -283,6 +287,9 @@ export function discoverScannableWorkspaceFiles(
       continue;
     }
     for (const entry of entries) {
+      if (files.length >= maxFiles) {
+        break;
+      }
       if (entry.isSymbolicLink()) {
         continue;
       }
@@ -313,6 +320,8 @@ function normalizeOverrideKey(filePath: string): string {
 
 export interface WorkspaceScanOptions {
   includeTests?: boolean;
+  /** Optional upper bound on discovered workspace files (enforced during directory traversal). */
+  maxFiles?: number;
   openFileOverrides?: ReadonlyMap<string, string>;
   /**
    * Optional custom entities from trusted external sources (`extraIdFiles` / `user/mods/`).
@@ -333,6 +342,7 @@ export function scanWorkspaceFoldersForDiagnostics(
 ): {
   filesScanned: number;
   totalDiagnostics: number;
+  truncatedByFileCap: boolean;
   results: WorkspaceScanFileResult[];
 } {
   let normalizedOverrides: Map<string, string> | undefined;
@@ -356,17 +366,46 @@ export function scanWorkspaceFoldersForDiagnostics(
     mergedCustomEntities = combined;
   }
 
+  const maxFiles =
+    options.maxFiles !== undefined && options.maxFiles > 0
+      ? Math.trunc(options.maxFiles)
+      : undefined;
+  let truncatedByFileCap = false;
   const seenPaths = new Set<string>();
   const discovered: Array<{ filePath: string; workspaceRoot: string }> = [];
   for (const folder of workspaceFolders) {
-    const files = discoverScannableWorkspaceFiles(folder, options);
+    const remaining = maxFiles !== undefined ? maxFiles - discovered.length : undefined;
+    if (remaining !== undefined && remaining <= 0) {
+      // Probe 1 file to determine if additional unvisited files exist in remaining folders
+      const probe = discoverScannableWorkspaceFiles(folder, {
+        includeTests: options.includeTests,
+        maxFiles: 1,
+      });
+      if (probe.some((p) => !seenPaths.has(normalizeOverrideKey(p)))) {
+        truncatedByFileCap = true;
+        break;
+      }
+      continue;
+    }
+
+    const files = discoverScannableWorkspaceFiles(folder, {
+      includeTests: options.includeTests,
+      maxFiles: remaining !== undefined ? remaining + 1 : undefined,
+    });
     for (const filePath of files) {
       const key = normalizeOverrideKey(filePath);
       if (seenPaths.has(key)) {
         continue;
       }
+      if (maxFiles !== undefined && discovered.length >= maxFiles) {
+        truncatedByFileCap = true;
+        break;
+      }
       seenPaths.add(key);
       discovered.push({ filePath, workspaceRoot: folder });
+    }
+    if (truncatedByFileCap) {
+      break;
     }
   }
 
@@ -409,6 +448,7 @@ export function scanWorkspaceFoldersForDiagnostics(
   return {
     filesScanned: loadedFiles.length,
     totalDiagnostics,
+    truncatedByFileCap,
     results,
   };
 }
@@ -423,6 +463,7 @@ export function scanWorkspaceForDiagnostics(
 ): {
   filesScanned: number;
   totalDiagnostics: number;
+  truncatedByFileCap: boolean;
   results: WorkspaceScanFileResult[];
 } {
   return scanWorkspaceFoldersForDiagnostics([workspaceDir], index, options);
