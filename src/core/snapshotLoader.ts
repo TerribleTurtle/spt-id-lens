@@ -16,6 +16,7 @@ import {
   buildHideoutRecipeHoverMeta,
   buildItemHoverMeta,
   buildQuestHoverMeta,
+  parseFiniteNumber,
 } from './hoverStats.js';
 import {
   getArray,
@@ -599,10 +600,8 @@ export async function loadFromSnapshot(
           meta['Station'] =
             resolveLocaleText(localeMap, `hideout_area_${areaType}_name`) ?? `Area ${areaType}`;
         }
-        const count = getNumber(rawVal, 'count');
-        if (count !== undefined) {
-          meta['Count'] = count;
-        }
+        const rawCount = parseFiniteNumber(rawVal['count']);
+        meta['Count'] = rawCount !== undefined ? Math.trunc(rawCount) : 1;
         Object.assign(meta, buildHideoutRecipeHoverMeta(rawVal));
         builder.set({
           id: recId,

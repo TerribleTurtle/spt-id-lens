@@ -287,7 +287,18 @@ export function attachNdjsonStdio(
     const ok = output.write(`${JSON.stringify(resp)}\n`);
     if (!ok) {
       await new Promise<void>((resolve) => {
-        output.once('drain', resolve);
+        const cleanup = (): void => {
+          output.off('drain', onDone);
+          output.off('close', onDone);
+          output.off('error', onDone);
+        };
+        const onDone = (): void => {
+          cleanup();
+          resolve();
+        };
+        output.once('drain', onDone);
+        output.once('close', onDone);
+        output.once('error', onDone);
       });
     }
   };

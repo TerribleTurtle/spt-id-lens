@@ -22,7 +22,7 @@ const MOD_NODE_ID = '5448fe124bdc2da5018b4567';
 
 export type HoverMeta = Record<string, string | number | boolean>;
 
-function parseFiniteNumber(raw: unknown): number | undefined {
+export function parseFiniteNumber(raw: unknown): number | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     return raw;
   }
@@ -501,18 +501,16 @@ export function buildQuestHoverMeta(input: BuildQuestHoverMetaInput): HoverMeta 
   const { rawQuest, resolveLocationName, resolveQuestName } = input;
   const meta: HoverMeta = {};
 
-  const rawLoc = getNonEmptyString(rawQuest, 'location');
-  if (rawLoc) {
-    const lower = rawLoc.toLowerCase();
-    if (lower === 'any') {
-      setCapped(meta, 'Map', 'Any');
-    } else if (lower === 'event_maptab') {
-      setCapped(meta, 'Map', 'Event');
-    } else {
-      const locId = normalizeMongoId(rawLoc);
-      if (locId) {
-        setCapped(meta, 'Map', resolveLocationName(locId) ?? locId);
-      }
+  const rawLoc = getNonEmptyString(rawQuest, 'location') ?? 'any';
+  const lower = rawLoc.toLowerCase();
+  if (lower === 'any') {
+    setCapped(meta, 'Map', 'Any');
+  } else if (lower === 'event_maptab') {
+    setCapped(meta, 'Map', 'Event');
+  } else {
+    const locId = normalizeMongoId(rawLoc);
+    if (locId) {
+      setCapped(meta, 'Map', resolveLocationName(locId) ?? locId);
     }
   }
 

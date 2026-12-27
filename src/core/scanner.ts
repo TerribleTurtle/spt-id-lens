@@ -193,11 +193,11 @@ export function readUtf8FileCapped(filePath: string, maxBytes: number): string |
     return null;
   }
   try {
-    const st = lstatSync(filePath);
+    const st = lstatSync(resolved);
     if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
       return null;
     }
-    return readFileSync(filePath, 'utf8');
+    return readFileSync(resolved, 'utf8');
   } catch {
     return null;
   }

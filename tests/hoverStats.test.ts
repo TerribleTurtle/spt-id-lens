@@ -374,6 +374,7 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
       resolveLocationName: locName,
       resolveQuestName: questName,
     });
+    expect(cancelQuestMeta['Map']).toBe('Any');
     expect(cancelQuestMeta['Requirements']).toBe('Lv 20');
     expect(cancelQuestMeta['Rewards']).toBe('500 XP');
 

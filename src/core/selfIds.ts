@@ -237,9 +237,6 @@ export function extractCodeSelfIdLocations(text: string, ext: string): SelfIdOcc
     }
 
     const idIdxInMatch = fullMatch.lastIndexOf(captured);
-    if (idIdxInMatch < 0) {
-      continue;
-    }
     const startOffset = match.index + idIdxInMatch;
     const endOffset = startOffset + captured.length;
     const start = offsetToLineCol(lineStarts, startOffset);

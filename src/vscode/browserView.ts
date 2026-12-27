@@ -81,6 +81,14 @@ async function insertOrCopyText(text: string, label: string): Promise<void> {
   void vscode.window.showInformationMessage(`SPT ID Lens: Copied ${label} to clipboard.`);
 }
 
+function formatBulkSnippetForEditor(descendants: readonly CompactEntity[]): string {
+  const editor = vscode.window.activeTextEditor;
+  const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
+  return strictJson
+    ? descendants.map((d) => `"${d.id}"`).join(',\n')
+    : formatBulkDescendantsSnippet(descendants);
+}
+
 export class SptBrowserViewProvider
   implements vscode.TreeDataProvider<BrowserNode>, vscode.Disposable
 {
@@ -90,7 +98,6 @@ export class SptBrowserViewProvider
 
   private mode: BrowserMode = 'nodes';
   private filter = '';
-  private showStructural = false;
   private model: HierarchyBrowserModel | null = null;
   private modelDirty = true;
   private readonly pageLimits = new Map<string, number>();
@@ -233,7 +240,7 @@ export class SptBrowserViewProvider
       return model.getRoots({
         mode: this.mode,
         filter: this.filter,
-        showStructural: this.showStructural,
+        showStructural: false,
         offset: 0,
         pageSize: limit,
       });
@@ -259,7 +266,7 @@ export class SptBrowserViewProvider
   }): BrowserTreeSnapshot {
     const mode = options?.mode ?? this.mode;
     const filter = options?.filter ?? this.filter;
-    const showStructural = options?.showStructural ?? this.showStructural;
+    const showStructural = options?.showStructural ?? false;
     const limit = Math.max(1, Math.min(options?.limit ?? 50, BROWSER_PAGE_SIZE));
     const model = this.getModel();
     const roots = model
@@ -402,11 +409,7 @@ export async function runBrowserBulkInsert(
     );
     return 0;
   }
-  const editor = vscode.window.activeTextEditor;
-  const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
-  const snippet = strictJson
-    ? descendants.map((d) => `"${d.id}"`).join(',\n')
-    : formatBulkDescendantsSnippet(descendants);
+  const snippet = formatBulkSnippetForEditor(descendants);
   await insertOrCopyText(snippet, `${descendants.length} descendant ID(s)`);
   return descendants.length;
 }
@@ -479,11 +482,7 @@ export async function runPeekDescendants(
   }
 
   if (mode === 'insertAll') {
-    const editor = vscode.window.activeTextEditor;
-    const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
-    const snippet = strictJson
-      ? descendants.map((d) => `"${d.id}"`).join(',\n')
-      : formatBulkDescendantsSnippet(descendants);
+    const snippet = formatBulkSnippetForEditor(descendants);
     await insertOrCopyText(snippet, `${descendants.length} descendant ID(s)`);
     return { parentId, parentName, count: descendants.length, ids: descendants.map((d) => d.id) };
   }
@@ -551,11 +550,7 @@ export async function runPeekDescendants(
         return;
       }
       if (selected.isInsertAll) {
-        const editor = vscode.window.activeTextEditor;
-        const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
-        const snippet = strictJson
-          ? descendants.map((d) => `"${d.id}"`).join(',\n')
-          : formatBulkDescendantsSnippet(descendants);
+        const snippet = formatBulkSnippetForEditor(descendants);
         void insertOrCopyText(snippet, `${descendants.length} descendant ID(s)`);
       } else if (selected.entity) {
         void insertOrCopyText(selected.entity.id, selected.entity.id);
