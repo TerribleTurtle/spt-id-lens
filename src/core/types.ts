@@ -50,6 +50,8 @@ export interface CompactEntity {
   description?: string;
   parentId?: string;
   parentName?: string;
+  /** Optional handbook.json category ID for items (distinct from template _parent node). */
+  handbookCategoryId?: string;
   source?: 'vanilla' | 'sptids';
   /** Compact metadata fields for rich hover tooltips (e.g. price, trader, slots, map). */
   meta?: Record<string, string | number | boolean>;

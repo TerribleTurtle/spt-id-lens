@@ -16,7 +16,7 @@ import { isSafeLocaleCode } from './sptLoader.js';
 import type { ResolvedSptDataPaths } from './paths.js';
 import type { SerializedIndexPayload } from './types.js';
 
-export const CACHE_FORMAT_VERSION = 1;
+export const CACHE_FORMAT_VERSION = 2;
 
 export interface FileStamp {
   rel: string;

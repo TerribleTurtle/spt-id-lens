@@ -785,6 +785,40 @@ async function runSptWorkspaceMatrix(
   });
 
   // 6b. Phase 6: Virtual spt-id-lens:// raw JSON viewer, hover/labels inside virtual tab, and hover actions
+  // Rich hover card check on live SPT_Data item, hideoutArea, and hideoutRecipe (with scoped isTrusted)
+  const richHoverDoc = await vscode.workspace.openTextDocument({
+    language: 'jsonc',
+    content: [
+      '{',
+      '  "item": "100000000000000000000002",',
+      '  "area": "700000000000000000000001",',
+      '  "recipe": "710000000000000000000001"',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  await vscode.window.showTextDocument(richHoverDoc);
+  const richItemMds = await waitFor(async () => {
+    const mds = await getHoverMarkdowns(richHoverDoc.uri, new vscode.Position(1, 14));
+    return mds.some((m) => m.value.includes('Weight:') && m.value.includes('3\\.4 kg')) ? mds : null;
+  });
+  const richItemMd = richItemMds.find((m) => m.value.includes('Weight:'))!;
+  assert.notEqual(richItemMd.isTrusted, true);
+  assert.ok(typeof richItemMd.isTrusted === 'object' && richItemMd.isTrusted !== null);
+  assert.deepEqual(richItemMd.isTrusted.enabledCommands, [CMD_OPEN_RAW_JSON, CMD_COPY_ID]);
+
+  const richAreaHover = await waitFor(async () => {
+    const text = await getHoverText(richHoverDoc.uri, new vscode.Position(2, 14));
+    return text.includes('Max Lv 2') && text.includes('Required') ? text : null;
+  });
+  assert.ok(richAreaHover.includes('Max Lv 2'));
+
+  const richRecipeHover = await waitFor(async () => {
+    const text = await getHoverText(richHoverDoc.uri, new vscode.Position(3, 16));
+    return text.includes('1h 30m') && text.includes('Lv 1') ? text : null;
+  });
+  assert.ok(richRecipeHover.includes('1h 30m'));
+
   // Copy ID command copies validated 24-hex ID to clipboard
   await vscode.commands.executeCommand(CMD_COPY_ID, '100000000000000000000002');
   assert.equal(await vscode.env.clipboard.readText(), '100000000000000000000002');

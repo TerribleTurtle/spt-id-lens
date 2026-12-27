@@ -78,8 +78,13 @@ describe('Live SPT 5.0 benchmark (skips cleanly if absent)', () => {
       expect(index.getEntityCount()).toBeGreaterThan(5000);
       expect(index.summary.countsByKind['achievement'] ?? 0).toBeGreaterThan(0);
 
+      // Assert raw serialized IPC/cache payload stays well under 10 MB after rich hover stats
+      const rawBytes = Buffer.byteLength(JSON.stringify(cold.payload), 'utf8');
+      expect(rawBytes).toBeLessThan(10 * 1024 * 1024);
+
       console.log(
         `[liveBenchmark] SPT 5.0 (${spt50Dir}): entities=${index.getEntityCount()}, catalogIds=${index.getCatalogIdCount()}, ` +
+          `payload=${(rawBytes / (1024 * 1024)).toFixed(2)}MB, ` +
           `cold=${cold.payload.summary.elapsedMs}ms, cached=${cached.payload.summary.elapsedMs}ms, ` +
           `heapDelta=${(heapAfterColdMb - heapBeforeMb).toFixed(1)}MB, ` +
           `locales=${index.summary.availableLocales.length}, ` +

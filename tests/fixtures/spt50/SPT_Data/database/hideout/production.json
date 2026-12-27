@@ -4,7 +4,12 @@
       "_id": "710000000000000000000001",
       "areaType": 10,
       "endProduct": "100000000000000000000002",
-      "count": 1
+      "count": 1,
+      "productionTime": 5400,
+      "requirements": [
+        { "type": "Area", "areaType": 10, "requiredLevel": 1 },
+        { "type": "Item", "templateId": "100000000000000000000002", "count": 1 }
+      ]
     }
   ],
   "scavRecipes": [

@@ -12,6 +12,12 @@ import {
   resolveLocaleText,
 } from './catalogHelpers.js';
 import {
+  buildHideoutAreaHoverMeta,
+  buildHideoutRecipeHoverMeta,
+  buildItemHoverMeta,
+  buildQuestHoverMeta,
+} from './hoverStats.js';
+import {
   getArray,
   getNonEmptyString,
   getNumber,
@@ -175,6 +181,7 @@ export async function loadFromSnapshot(
   const fleaPricesRaw = economyRaw ? getRecord(economyRaw, 'fleaPrices') : undefined;
 
   const handbookPriceByItem = new Map<string, number>();
+  const handbookCategoryByItem = new Map<string, string>();
   if (handbookItemsRaw) {
     for (const [k, v] of Object.entries(handbookItemsRaw)) {
       const id = normalizeMongoId(k);
@@ -182,6 +189,10 @@ export async function loadFromSnapshot(
         const price = getNumber(v, 'price');
         if (price !== undefined) {
           handbookPriceByItem.set(id, price);
+        }
+        const hbParentId = normalizeMongoId(v['parentId']);
+        if (hbParentId) {
+          handbookCategoryByItem.set(id, hbParentId);
         }
       }
     }
@@ -211,6 +222,7 @@ export async function loadFromSnapshot(
     width?: number;
     height?: number;
     questItem?: boolean;
+    props?: JsonRecord;
   }> = [];
 
   for (const [rawKey, rawVal] of Object.entries(itemsRaw)) {
@@ -234,6 +246,7 @@ export async function loadFromSnapshot(
       width: getNumber(rawVal, 'width'),
       height: getNumber(rawVal, 'height'),
       questItem: rawVal['questItem'] === true,
+      props,
     });
 
     const ownerName = itemDisplayName(id, rawName);
@@ -392,6 +405,7 @@ export async function loadFromSnapshot(
   }
 
   // --- Priority 4: Locations ---
+  const locationNames = new Map<string, string>();
   const locationsRaw = getRecord(parsed, 'locations');
   if (locationsRaw) {
     const rawLocs: Array<{ id: string; mapKey: string; baseName: string }> = [];
@@ -413,10 +427,12 @@ export async function loadFromSnapshot(
     }
     const disambiguated = disambiguateLocationNames(rawLocs);
     for (const loc of rawLocs) {
+      const displayName = disambiguated.get(loc.id) ?? loc.baseName;
+      locationNames.set(loc.id, displayName);
       builder.set({
         id: loc.id,
         kind: 'location',
-        name: disambiguated.get(loc.id) ?? loc.baseName,
+        name: displayName,
         source: 'vanilla',
         meta: { MapKey: loc.mapKey },
       });
@@ -426,6 +442,7 @@ export async function loadFromSnapshot(
   // --- Priority 6: Quests (+ storyChapter, conditions, variables, achievement rewards) ---
   const questsRaw = getRecord(parsed, 'quests');
   if (questsRaw) {
+    const questNames = new Map<string, string>();
     for (const [rawKey, rawVal] of Object.entries(questsRaw)) {
       if (!isRecord(rawVal)) {
         continue;
@@ -439,6 +456,18 @@ export async function loadFromSnapshot(
         resolveLocaleText(localeMap, nameLocaleKey, `${questId} name`, `${questId} Name`) ??
         getNonEmptyString(rawVal, 'rawQuestName') ??
         questId;
+      questNames.set(questId, questName);
+    }
+
+    for (const [rawKey, rawVal] of Object.entries(questsRaw)) {
+      if (!isRecord(rawVal)) {
+        continue;
+      }
+      const questId = normalizeMongoId(rawVal['id'] ?? rawKey);
+      if (!questId) {
+        continue;
+      }
+      const questName = questNames.get(questId) ?? questId;
       const traderId = normalizeMongoId(rawVal['traderId']) ?? undefined;
       const traderName = traderId ? traderNames.get(traderId) : undefined;
       const meta: Record<string, string | number | boolean> = {};
@@ -451,6 +480,14 @@ export async function loadFromSnapshot(
       if (qType) {
         meta['Type'] = qType;
       }
+      Object.assign(
+        meta,
+        buildQuestHoverMeta({
+          rawQuest: rawVal,
+          resolveLocationName: (id) => locationNames.get(id),
+          resolveQuestName: (id) => questNames.get(id),
+        })
+      );
 
       builder.set({
         id: questId,
@@ -529,12 +566,17 @@ export async function loadFromSnapshot(
             ? resolveLocaleText(localeMap, `hideout_area_${areaType}_name`)
             : undefined) ??
           (areaType !== undefined ? `Area ${areaType}` : areaId);
+        const areaMeta: Record<string, string | number | boolean> = {};
+        if (areaType !== undefined) {
+          areaMeta['AreaType'] = areaType;
+        }
+        Object.assign(areaMeta, buildHideoutAreaHoverMeta(rawVal));
         builder.set({
           id: areaId,
           kind: 'hideoutArea',
           name: areaName,
           source: 'vanilla',
-          meta: areaType !== undefined ? { AreaType: areaType } : undefined,
+          meta: Object.keys(areaMeta).length > 0 ? areaMeta : undefined,
         });
       }
     }
@@ -557,6 +599,11 @@ export async function loadFromSnapshot(
           meta['Station'] =
             resolveLocaleText(localeMap, `hideout_area_${areaType}_name`) ?? `Area ${areaType}`;
         }
+        const count = getNumber(rawVal, 'count');
+        if (count !== undefined) {
+          meta['Count'] = count;
+        }
+        Object.assign(meta, buildHideoutRecipeHoverMeta(rawVal));
         builder.set({
           id: recId,
           kind: 'hideoutRecipe',
@@ -663,11 +710,19 @@ export async function loadFromSnapshot(
 
   // --- Priority 7 (highest): Items / Nodes ---
   const parentNameLookup = new Map<string, string>();
+  const parentById = new Map<string, string>();
+  const propsById = new Map<string, JsonRecord>();
   for (const item of parsedItems) {
     parentNameLookup.set(
       item.id,
       resolveLocaleText(localeMap, `${item.id} Name`) ?? item.rawName ?? item.id
     );
+    if (item.parentId) {
+      parentById.set(item.id, item.parentId);
+    }
+    if (item.props) {
+      propsById.set(item.id, item.props);
+    }
   }
 
   for (const item of parsedItems) {
@@ -675,6 +730,8 @@ export async function loadFromSnapshot(
     const name = parentNameLookup.get(item.id) ?? item.id;
     const shortName = resolveLocaleText(localeMap, `${item.id} ShortName`);
     const parentName = item.parentId ? parentNameLookup.get(item.parentId) : undefined;
+    const handbookCategoryId =
+      kind === 'item' ? handbookCategoryByItem.get(item.id) : undefined;
     const meta: Record<string, string | number | boolean> = {};
     const hbPrice = handbookPriceByItem.get(item.id);
     if (hbPrice !== undefined) {
@@ -684,11 +741,25 @@ export async function loadFromSnapshot(
     if (fleaPrice !== undefined) {
       meta['Flea'] = `${fleaPrice.toLocaleString('en-US')} ₽`;
     }
-    if (item.width !== undefined && item.height !== undefined) {
-      meta['Size'] = `${item.width}×${item.height}`;
+    const w = item.width ?? (item.props ? getNumber(item.props, 'Width') : undefined);
+    const h = item.height ?? (item.props ? getNumber(item.props, 'Height') : undefined);
+    if (w !== undefined && h !== undefined) {
+      meta['Size'] = `${w}×${h}`;
     }
     if (item.questItem) {
       meta['QuestItem'] = true;
+    }
+    if (kind === 'item' && item.props) {
+      Object.assign(
+        meta,
+        buildItemHoverMeta({
+          id: item.id,
+          props: item.props,
+          parentById,
+          propsById,
+          nameById: parentNameLookup,
+        })
+      );
     }
 
     builder.set({
@@ -698,6 +769,7 @@ export async function loadFromSnapshot(
       shortName: shortName !== name ? shortName : undefined,
       parentId: item.parentId,
       parentName,
+      handbookCategoryId,
       source: 'vanilla',
       meta: Object.keys(meta).length > 0 ? meta : undefined,
     });

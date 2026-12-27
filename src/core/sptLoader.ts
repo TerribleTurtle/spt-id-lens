@@ -12,6 +12,12 @@ import {
   resolveLocaleText,
 } from './catalogHelpers.js';
 import {
+  buildHideoutAreaHoverMeta,
+  buildHideoutRecipeHoverMeta,
+  buildItemHoverMeta,
+  buildQuestHoverMeta,
+} from './hoverStats.js';
+import {
   getArray,
   getNonEmptyString,
   getNumber,
@@ -102,6 +108,74 @@ function loadSingleLocale(
   return { activeLocale, localeMap };
 }
 
+function ordinalCompare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function collectNestedConditionIds(rawList: unknown, out: Set<string>): void {
+  if (!Array.isArray(rawList)) {
+    return;
+  }
+  for (const item of rawList) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const id = normalizeMongoId(item['id'] ?? item['_id']);
+    if (id) {
+      out.add(id);
+    }
+    const counter = getRecord(item, 'counter');
+    if (counter) {
+      collectNestedConditionIds(counter['conditions'], out);
+    }
+    collectNestedConditionIds(item['visibilityConditions'], out);
+  }
+}
+
+function findStoryObjectiveLabelInStage(
+  stageRaw: unknown,
+  enLookup: ReadonlyMap<string, string>
+): string | undefined {
+  if (!Array.isArray(stageRaw)) {
+    return undefined;
+  }
+  const directIds: string[] = [];
+  for (const item of stageRaw) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const id = normalizeMongoId(item['id'] ?? item['_id']);
+    if (id) {
+      directIds.push(id);
+    }
+  }
+  directIds.sort(ordinalCompare);
+  for (const id of directIds) {
+    const label = enLookup.get(id);
+    if (label) {
+      return label;
+    }
+  }
+  const nested = new Set<string>();
+  for (const item of stageRaw) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const counter = getRecord(item, 'counter');
+    if (counter) {
+      collectNestedConditionIds(counter['conditions'], nested);
+    }
+    collectNestedConditionIds(item['visibilityConditions'], nested);
+  }
+  for (const id of [...nested].sort(ordinalCompare)) {
+    const label = enLookup.get(id);
+    if (label) {
+      return label;
+    }
+  }
+  return undefined;
+}
+
 function resolveEmbeddedQuestEnName(quest: JsonRecord, questId: string, nameLocaleKey?: string): string | undefined {
   const loc = getRecord(quest, 'localization');
   const en = loc ? getRecord(loc, 'en') : undefined;
@@ -116,9 +190,25 @@ function resolveEmbeddedQuestEnName(quest: JsonRecord, questId: string, nameLoca
     return direct;
   }
   if (quest['isStoryQuest'] === true) {
+    const enBareHex = new Map<string, string>();
+    for (const [k, rawVal] of Object.entries(en)) {
+      const norm = normalizeMongoId(k);
+      if (norm && typeof rawVal === 'string' && rawVal.trim().length > 0) {
+        enBareHex.set(norm, rawVal.trim());
+      }
+    }
+    const conds = getRecord(quest, 'conditions');
+    if (conds) {
+      for (const stage of ['AvailableForFinish', 'AvailableForStart', 'AutoStart']) {
+        const label = findStoryObjectiveLabelInStage(conds[stage], enBareHex);
+        if (label) {
+          return label;
+        }
+      }
+    }
     const keys = Object.keys(en)
       .filter((k) => normalizeMongoId(k) !== null)
-      .sort((a, b) => a.localeCompare(b));
+      .sort(ordinalCompare);
     for (const k of keys) {
       const v = getNonEmptyString(en, k);
       if (v) {
@@ -171,8 +261,9 @@ export function loadFromSptData(
   const hideoutCustRaw = readOptionalJsonc(join(db, 'hideout', 'customisation.json'), warnings);
   const globalsRaw = readOptionalJsonc(join(db, 'globals.json'), warnings);
 
-  // Pre-extract handbook prices & flea prices for item enrichment
+  // Pre-extract handbook prices, handbook categories & flea prices for item enrichment
   const handbookPriceByItem = new Map<string, number>();
+  const handbookCategoryByItem = new Map<string, string>();
   const handbookCategories: Array<{ id: string; parentId?: string }> = [];
   if (isRecord(handbookRaw)) {
     const cats = getArray(handbookRaw, 'Categories');
@@ -195,9 +286,16 @@ export function loadFromSptData(
           continue;
         }
         const id = normalizeMongoId(hbItem['Id']);
+        if (!id) {
+          continue;
+        }
         const price = getNumber(hbItem, 'Price');
-        if (id && price !== undefined) {
+        if (price !== undefined) {
           handbookPriceByItem.set(id, price);
+        }
+        const hbParentId = normalizeMongoId(hbItem['ParentId']);
+        if (hbParentId) {
+          handbookCategoryByItem.set(id, hbParentId);
         }
       }
     }
@@ -484,6 +582,7 @@ export function loadFromSptData(
   }
 
   // --- Priority 4: Locations (base.json only — never loot files) ---
+  const locationNames = new Map<string, string>();
   const locationsDir = join(db, 'locations');
   if (existsSync(locationsDir)) {
     let dirs: import('node:fs').Dirent[] = [];
@@ -514,10 +613,12 @@ export function loadFromSptData(
     }
     const disambiguated = disambiguateLocationNames(rawLocs);
     for (const loc of rawLocs) {
+      const displayName = disambiguated.get(loc.id) ?? loc.baseName;
+      locationNames.set(loc.id, displayName);
       builder.set({
         id: loc.id,
         kind: 'location',
-        name: disambiguated.get(loc.id) ?? loc.baseName,
+        name: displayName,
         description: loc.desc,
         source: 'vanilla',
         meta: { MapKey: loc.mapKey },
@@ -527,6 +628,7 @@ export function loadFromSptData(
 
   // --- Priority 6: Quests (+ conditions, variables, storyChapter) ---
   if (isRecord(questsRaw)) {
+    const questNames = new Map<string, string>();
     for (const [rawKey, rawVal] of Object.entries(questsRaw)) {
       if (!isRecord(rawVal)) {
         continue;
@@ -541,6 +643,18 @@ export function loadFromSptData(
         resolveEmbeddedQuestEnName(rawVal, questId, nameLocaleKey) ??
         getNonEmptyString(rawVal, 'QuestName') ??
         questId;
+      questNames.set(questId, questName);
+    }
+
+    for (const [rawKey, rawVal] of Object.entries(questsRaw)) {
+      if (!isRecord(rawVal)) {
+        continue;
+      }
+      const questId = normalizeMongoId(rawVal['_id'] ?? rawKey);
+      if (!questId) {
+        continue;
+      }
+      const questName = questNames.get(questId) ?? questId;
       const questDesc = resolveLocaleText(
         localeMap,
         getNonEmptyString(rawVal, 'description'),
@@ -559,6 +673,14 @@ export function loadFromSptData(
       if (qType) {
         meta['Type'] = qType;
       }
+      Object.assign(
+        meta,
+        buildQuestHoverMeta({
+          rawQuest: rawVal,
+          resolveLocationName: (id) => locationNames.get(id),
+          resolveQuestName: (id) => questNames.get(id),
+        })
+      );
 
       builder.set({
         id: questId,
@@ -678,12 +800,17 @@ export function loadFromSptData(
           ? resolveLocaleText(localeMap, `hideout_area_${areaType}_name`)
           : undefined) ??
         (areaType !== undefined ? `Area ${areaType}` : areaId);
+      const areaMeta: Record<string, string | number | boolean> = {};
+      if (areaType !== undefined) {
+        areaMeta['AreaType'] = areaType;
+      }
+      Object.assign(areaMeta, buildHideoutAreaHoverMeta(area));
       builder.set({
         id: areaId,
         kind: 'hideoutArea',
         name: areaName,
         source: 'vanilla',
-        meta: areaType !== undefined ? { AreaType: areaType } : undefined,
+        meta: Object.keys(areaMeta).length > 0 ? areaMeta : undefined,
       });
     }
   }
@@ -712,6 +839,7 @@ export function loadFromSptData(
         if (count !== undefined) {
           meta['Count'] = count;
         }
+        Object.assign(meta, buildHideoutRecipeHoverMeta(rec));
         builder.set({
           id: recId,
           kind: 'hideoutRecipe',
@@ -852,10 +980,18 @@ export function loadFromSptData(
 
   // --- Priority 7 (highest): Items / Nodes ---
   const parentNameLookup = new Map<string, string>();
+  const parentById = new Map<string, string>();
+  const propsById = new Map<string, JsonRecord>();
   for (const item of parsedItems) {
     const resolvedName =
       resolveLocaleText(localeMap, `${item.id} Name`) ?? item.rawName ?? item.id;
     parentNameLookup.set(item.id, resolvedName);
+    if (item.parentId) {
+      parentById.set(item.id, item.parentId);
+    }
+    if (item.props) {
+      propsById.set(item.id, item.props);
+    }
   }
 
   for (const item of parsedItems) {
@@ -864,6 +1000,8 @@ export function loadFromSptData(
     const shortName = resolveLocaleText(localeMap, `${item.id} ShortName`);
     const description = resolveLocaleText(localeMap, `${item.id} Description`);
     const parentName = item.parentId ? parentNameLookup.get(item.parentId) : undefined;
+    const handbookCategoryId =
+      kind === 'item' ? handbookCategoryByItem.get(item.id) : undefined;
 
     const meta: Record<string, string | number | boolean> = {};
     const hbPrice = handbookPriceByItem.get(item.id);
@@ -883,6 +1021,18 @@ export function loadFromSptData(
       if (item.props['QuestItem'] === true) {
         meta['QuestItem'] = true;
       }
+      if (kind === 'item') {
+        Object.assign(
+          meta,
+          buildItemHoverMeta({
+            id: item.id,
+            props: item.props,
+            parentById,
+            propsById,
+            nameById: parentNameLookup,
+          })
+        );
+      }
     }
 
     builder.set({
@@ -893,6 +1043,7 @@ export function loadFromSptData(
       description,
       parentId: item.parentId,
       parentName,
+      handbookCategoryId,
       source: 'vanilla',
       meta: Object.keys(meta).length > 0 ? meta : undefined,
     });

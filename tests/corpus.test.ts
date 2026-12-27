@@ -286,6 +286,138 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
         `liveAchievements=${liveAchievements} (snap=${snapAchievements})`
     );
 
+    // Phase 2: Structured hover-stat meta & handbookCategoryId parity across real SPT 5.0 entities
+    const hoverParitySpecs: Array<{
+      id: string;
+      label: string;
+      check: (meta: Record<string, string | number | boolean>) => void;
+    }> = [
+      {
+        id: '59e690b686f7746c9f75e848', // 5.56x45mm M995
+        label: 'Ammo bullet (M995)',
+        check: (m) => {
+          expect(m['Caliber']).toBeDefined();
+          expect(String(m['Ballistics'])).toContain('Pen');
+          expect(String(m['Ballistics'])).not.toContain('×');
+        },
+      },
+      {
+        id: '5d6e67fba4b9361bc73bc779', // 12/70 6.5mm Express
+        label: 'Ammo buckshot (6.5mm Express)',
+        check: (m) => {
+          expect(String(m['Ballistics'])).toContain('×9');
+        },
+      },
+      {
+        id: '5d6e6a53a4b9361bd473feec', // 12/70 Poleva-3 slug (buckshotBullets=8, ProjectileCount=1)
+        label: 'Ammo slug (Poleva-3)',
+        check: (m) => {
+          expect(String(m['Ballistics'])).toContain('Dmg');
+          expect(String(m['Ballistics'])).not.toContain('×');
+        },
+      },
+      {
+        id: '5447a9cd4bdc2dbd208b4567', // Colt M4A1
+        label: 'Weapon (M4A1)',
+        check: (m) => {
+          expect(m['Caliber']).toBeDefined();
+          expect(String(m['Fire'])).toContain('RPM');
+          expect(String(m['Handling'])).toContain('Ergo');
+        },
+      },
+      {
+        id: '545cdb794bdc2d3a198b456a', // 6B43 Zabralo (mixed hard plates + soft armor)
+        label: 'Armor carrier (Zabralo)',
+        check: (m) => {
+          expect(String(m['Armor'])).toContain('Plates Class');
+          expect(String(m['Armor'])).toContain('Soft Class');
+        },
+      },
+      {
+        id: '5b40e2bc5acfc40016388216', // ULACH helmet
+        label: 'Helmet (ULACH)',
+        check: (m) => {
+          expect(String(m['Armor'])).toContain('Class');
+        },
+      },
+      {
+        id: '64afc71497cf3a403c01ff38', // Granit Br5 plate
+        label: 'Armor plate (Granit Br5)',
+        check: (m) => {
+          expect(String(m['Armor'])).toContain('Class 6');
+          expect(String(m['Armor'])).toContain('Dur');
+        },
+      },
+      {
+        id: '544fb45d4bdc2dee738b4568', // Salewa
+        label: 'MedKit (Salewa)',
+        check: (m) => {
+          expect(String(m['Med'])).toContain('HP');
+          expect(String(m['Treats'])).toContain('Bleeding');
+        },
+      },
+      {
+        id: '59fb023c86f7746d0d4b423c', // Weapon case
+        label: 'Container (Weapon case)',
+        check: (m) => {
+          expect(String(m['Capacity'])).toContain('slots');
+        },
+      },
+    ];
+
+    for (const spec of hoverParitySpecs) {
+      const liveEntity = liveIndex.get(spec.id);
+      const snapEntity = snapIndex.get(spec.id);
+      expect(liveEntity, `live missing ${spec.label}`).toBeDefined();
+      expect(snapEntity, `snapshot missing ${spec.label}`).toBeDefined();
+      expect(liveEntity!.meta, `${spec.label} live/snapshot meta drift`).toEqual(snapEntity!.meta);
+      expect(liveEntity!.handbookCategoryId, `${spec.label} handbookCategoryId drift`).toBe(
+        snapEntity!.handbookCategoryId
+      );
+      spec.check(liveEntity!.meta!);
+    }
+
+    // Full 100% quest, hideoutArea (stage "0" excluded), and hideoutRecipe structured meta parity
+    let checkedQuests = 0;
+    let checkedAreas = 0;
+    let checkedRecipes = 0;
+    for (const snapEntity of snapIndex.getAllEntities()) {
+      const liveEntity = liveIndex.get(snapEntity.id);
+      if (!liveEntity || liveEntity.kind !== snapEntity.kind) {
+        continue;
+      }
+      if (snapEntity.kind === 'quest') {
+        expect(liveEntity.meta, `quest ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedQuests++;
+      } else if (snapEntity.kind === 'hideoutArea') {
+        expect(liveEntity.meta, `hideoutArea ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        if (snapEntity.meta?.['Stages'] !== undefined) {
+          expect(String(snapEntity.meta['Stages'])).toMatch(/^Max Lv [1-9]\d*$/);
+        }
+        checkedAreas++;
+      } else if (snapEntity.kind === 'hideoutRecipe') {
+        expect(liveEntity.meta, `hideoutRecipe ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedRecipes++;
+      }
+    }
+    expect(checkedQuests).toBeGreaterThan(800);
+    expect(checkedAreas).toBeGreaterThan(10);
+    expect(checkedRecipes).toBeGreaterThan(100);
+
+    // Structural kinds must never carry hover-stat bloat
+    const structuralKinds = new Set(['itemSlot', 'itemPrototype', 'questCondition', 'questVariable']);
+    for (const e of liveIndex.getAllEntities()) {
+      if (structuralKinds.has(e.kind)) {
+        expect(e.meta, `structural ${e.kind}:${e.id} must not carry hover meta`).toBeUndefined();
+      }
+    }
+
     // Phase 6: Kind-routed raw JSON extraction across live SPT 5.0 & v2 snapshot
     const sampleKinds = [
       'item',
