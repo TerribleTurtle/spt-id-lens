@@ -1,7 +1,10 @@
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { createDefaultLookup, SptHoverProvider } from './vscode/hoverProvider.js';
+import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
+import { SptDiagnosticsProvider } from './vscode/diagnosticsProvider.js';
+import { SptHoverProvider, type EntityLookup } from './vscode/hoverProvider.js';
 import { IndexClient } from './vscode/indexClient.js';
+import { InlineLabelsController, runToggleInlineLabels } from './vscode/inlineLabels.js';
 import {
   initializeDataSource,
   loadAndReport,
@@ -10,6 +13,7 @@ import {
   runSelectDataSource,
   runSelectLocale,
 } from './vscode/onboarding.js';
+import { WorkspaceContext } from './vscode/workspaceContext.js';
 
 let activeClient: IndexClient | undefined;
 
@@ -18,6 +22,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const cacheDir = join(context.globalStorageUri.fsPath, 'index-cache');
   const client = new IndexClient(context.extensionPath, cacheDir);
   activeClient = client;
+
+  const workspaceContext = new WorkspaceContext(output);
+  const diagnosticsProvider = new SptDiagnosticsProvider(client, workspaceContext);
+  const inlineLabels = new InlineLabelsController(client, workspaceContext);
 
   const statusBarItem = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Left,
@@ -51,14 +59,47 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBarItem.tooltip = `${s.source.rootPath}\nLoaded in ${s.elapsedMs} ms (${s.fromCache ? 'cache' : 'cold'})`;
   };
 
-  const hoverProvider = new SptHoverProvider(createDefaultLookup(client));
+  // Precedence: vanilla DB -> .sptids custom definitions
+  const lookup: EntityLookup = (id: string) => {
+    const index = client.getIndex();
+    if (index) {
+      const vanilla = index.get(id);
+      if (vanilla) {
+        return {
+          entity: vanilla,
+          isSnapshot: index.summary.source.kind === 'snapshot',
+          locale: index.summary.locale,
+        };
+      }
+    }
+    const custom = workspaceContext.getCustomEntity(id);
+    if (custom) {
+      return {
+        entity: custom,
+        isSnapshot: false,
+        locale: 'en',
+      };
+    }
+    return null;
+  };
+
+  const hoverProvider = new SptHoverProvider(lookup);
+  const codeActionProvider = new SptCodeActionProvider();
+  const docSelector: vscode.DocumentSelector = [{ scheme: 'file' }, { scheme: 'untitled' }];
 
   context.subscriptions.push(
     output,
     client,
+    workspaceContext,
+    diagnosticsProvider,
+    inlineLabels,
     statusBarItem,
     client.onDidChangeStatus(() => updateStatusBar()),
-    vscode.languages.registerHoverProvider([{ scheme: 'file' }, { scheme: 'untitled' }], hoverProvider),
+    vscode.languages.registerHoverProvider(docSelector, hoverProvider),
+    vscode.languages.registerCodeActionsProvider(docSelector, codeActionProvider, {
+      providedCodeActionKinds: SptCodeActionProvider.providedCodeActionKinds,
+    }),
+    ...registerQuickFixCommands(workspaceContext),
     vscode.commands.registerCommand('sptIdLens.selectDataSource', () =>
       runSelectDataSource(client, output)
     ),
@@ -67,6 +108,9 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand('sptIdLens.reloadDatabase', () =>
       runReloadDatabase(client, output)
+    ),
+    vscode.commands.registerCommand('sptIdLens.toggleInlineLabels', () =>
+      runToggleInlineLabels()
     ),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('sptIdLens.dataSource') || e.affectsConfiguration('sptIdLens.locale')) {

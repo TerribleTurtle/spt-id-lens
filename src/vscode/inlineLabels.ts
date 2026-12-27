@@ -1,0 +1,119 @@
+import { extname } from 'node:path';
+import * as vscode from 'vscode';
+import { computeViewportInlineLabels, type LineRange } from '../core/inlineLabelsCore.js';
+import type { CompactEntity } from '../core/types.js';
+import type { IndexClient } from './indexClient.js';
+import { readSettings } from './onboarding.js';
+import type { WorkspaceContext } from './workspaceContext.js';
+
+const INLINE_DEBOUNCE_MS = 75;
+
+export class InlineLabelsController implements vscode.Disposable {
+  private readonly decorationType: vscode.TextEditorDecorationType;
+  private readonly disposables: vscode.Disposable[] = [];
+  private debounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  public constructor(
+    private readonly client: IndexClient,
+    private readonly workspaceContext: WorkspaceContext
+  ) {
+    this.decorationType = vscode.window.createTextEditorDecorationType({
+      after: {
+        color: new vscode.ThemeColor('editorCodeLens.foreground'),
+        margin: '0 0 0 0.5em',
+        fontStyle: 'italic',
+      },
+      rangeBehavior: vscode.DecorationRangeBehavior.ClosedClosed,
+    });
+
+    this.disposables.push(
+      this.decorationType,
+      this.client.onDidChangeStatus(() => this.scheduleUpdateAll()),
+      this.workspaceContext.onDidChange(() => this.scheduleUpdateAll()),
+      vscode.window.onDidChangeActiveTextEditor(() => this.scheduleUpdateAll()),
+      vscode.window.onDidChangeTextEditorVisibleRanges(() => this.scheduleUpdateAll()),
+      vscode.workspace.onDidChangeTextDocument((e) => {
+        if (vscode.window.visibleTextEditors.some((ed) => ed.document === e.document)) {
+          this.scheduleUpdateAll();
+        }
+      }),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('sptIdLens.inlineLabels.enabled')) {
+          this.scheduleUpdateAll();
+        }
+      })
+    );
+
+    this.scheduleUpdateAll();
+  }
+
+  public scheduleUpdateAll(): void {
+    if (this.debounceTimer !== undefined) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = undefined;
+      this.updateVisibleEditors();
+    }, INLINE_DEBOUNCE_MS);
+  }
+
+  public updateVisibleEditors(): void {
+    const settings = readSettings();
+    const index = this.client.getIndex();
+
+    for (const editor of vscode.window.visibleTextEditors) {
+      if (!settings.inlineLabelsEnabled || !index) {
+        editor.setDecorations(this.decorationType, []);
+        continue;
+      }
+
+      const doc = editor.document;
+      if (doc.uri.scheme !== 'file' && doc.uri.scheme !== 'untitled') {
+        editor.setDecorations(this.decorationType, []);
+        continue;
+      }
+
+      const visibleRanges: LineRange[] = editor.visibleRanges.map((r) => ({
+        startLine: r.start.line,
+        endLine: r.end.line,
+      }));
+
+      const lookup = (id: string): CompactEntity | undefined =>
+        index.get(id) ?? this.workspaceContext.getCustomEntity(id);
+
+      const ext = doc.uri.scheme === 'file' ? extname(doc.uri.fsPath) : '.jsonc';
+      const labels = computeViewportInlineLabels({
+        text: doc.getText(),
+        ext,
+        visibleRanges,
+        lookup,
+      });
+
+      const options: vscode.DecorationOptions[] = labels.map((item) => ({
+        range: new vscode.Range(item.line, item.startCol, item.line, item.endCol),
+        renderOptions: {
+          after: {
+            contentText: `/* ${item.label} */`,
+          },
+        },
+      }));
+      editor.setDecorations(this.decorationType, options);
+    }
+  }
+
+  public dispose(): void {
+    if (this.debounceTimer !== undefined) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = undefined;
+    }
+    for (const d of this.disposables) {
+      d.dispose();
+    }
+  }
+}
+
+export async function runToggleInlineLabels(): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  const current = cfg.get<boolean>('inlineLabels.enabled', true);
+  await cfg.update('inlineLabels.enabled', !current, vscode.ConfigurationTarget.Global);
+}

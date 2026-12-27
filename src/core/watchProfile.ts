@@ -1,0 +1,169 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
+import { getArray, getNumber, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
+
+export const WATCH_PROFILE_FILENAME = 'mod.watch.jsonc';
+export const WATCH_PROFILE_V2_SCHEMA_URI =
+  'https://raw.githubusercontent.com/TerribleTurtle/spt-data-diff/main/schemas/watch-profile.v2.schema.json';
+
+const DEFAULT_FORMATTING: FormattingOptions = {
+  tabSize: 2,
+  insertSpaces: true,
+  eol: '\n',
+};
+
+export interface ParsedWatchProfile {
+  filePath?: string;
+  schemaVersion: number;
+  watchedIds: Set<string>;
+  ignoredIds: Set<string>;
+  scanDirs: string[];
+  excludeDirs: string[] | null;
+}
+
+export function parseWatchProfileText(
+  text: string,
+  filePath?: string
+): ParsedWatchProfile {
+  const parsed = parseJsoncText(text, filePath ?? WATCH_PROFILE_FILENAME);
+  if (!isRecord(parsed)) {
+    throw new Error(`Watch profile must be a JSON object: ${filePath ?? WATCH_PROFILE_FILENAME}`);
+  }
+
+  const schemaVersion = getNumber(parsed, 'schemaVersion') ?? 2;
+  const watchedIds = new Set<string>();
+  const ignoredIds = new Set<string>();
+
+  const watchedArr = getArray(parsed, 'watchedIds');
+  if (watchedArr) {
+    for (const item of watchedArr) {
+      const id = normalizeMongoId(item);
+      if (id) {
+        watchedIds.add(id);
+      }
+    }
+  }
+
+  const ignoredArr = getArray(parsed, 'ignoredIds');
+  if (ignoredArr) {
+    for (const item of ignoredArr) {
+      const id = normalizeMongoId(item);
+      if (id) {
+        ignoredIds.add(id);
+      }
+    }
+  }
+
+  const scanDirs: string[] = [];
+  const scanArr = getArray(parsed, 'scanDirs');
+  if (scanArr) {
+    for (const item of scanArr) {
+      if (typeof item === 'string' && item.trim().length > 0) {
+        scanDirs.push(item);
+      }
+    }
+  }
+
+  let excludeDirs: string[] | null = null;
+  if (Array.isArray(parsed['excludeDirs'])) {
+    excludeDirs = parsed['excludeDirs'].filter(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0
+    );
+  }
+
+  return {
+    filePath,
+    schemaVersion,
+    watchedIds,
+    ignoredIds,
+    scanDirs,
+    excludeDirs,
+  };
+}
+
+export function loadWorkspaceWatchProfiles(workspaceFolders: readonly string[]): {
+  watchedIds: Set<string>;
+  ignoredIds: Set<string>;
+  filesLoaded: string[];
+  warnings: string[];
+} {
+  const watchedIds = new Set<string>();
+  const ignoredIds = new Set<string>();
+  const filesLoaded: string[] = [];
+  const warnings: string[] = [];
+
+  for (const folder of workspaceFolders) {
+    const fullPath = join(folder, WATCH_PROFILE_FILENAME);
+    if (!existsSync(fullPath)) {
+      continue;
+    }
+    try {
+      const text = readFileSync(fullPath, 'utf8');
+      const profile = parseWatchProfileText(text, fullPath);
+      for (const id of profile.watchedIds) {
+        watchedIds.add(id);
+      }
+      for (const id of profile.ignoredIds) {
+        ignoredIds.add(id);
+      }
+      filesLoaded.push(fullPath);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      warnings.push(`Failed to load ${fullPath}: ${msg}`);
+    }
+  }
+
+  return { watchedIds, ignoredIds, filesLoaded, warnings };
+}
+
+/**
+ * Comment-safely adds an ID to `ignoredIds` in `mod.watch.jsonc` using jsonc-parser `modify()` / `applyEdits()`,
+ * preserving all comments and watch-profile.v2.schema.json validity.
+ */
+export function addIgnoredIdToWatchProfile(
+  existingText: string | null,
+  rawId: string
+): { updatedText: string; alreadyPresent: boolean } {
+  const id = normalizeMongoId(rawId);
+  if (!id) {
+    throw new Error(`Invalid 24-hex MongoId: ${rawId}`);
+  }
+
+  if (existingText === null || existingText.trim().length === 0) {
+    const fresh = `${JSON.stringify(
+      {
+        $schema: WATCH_PROFILE_V2_SCHEMA_URI,
+        schemaVersion: 2,
+        scanDirs: ['.'],
+        ignoredIds: [id],
+      },
+      null,
+      2
+    )}\n`;
+    return { updatedText: fresh, alreadyPresent: false };
+  }
+
+  const parsed = parseJsoncText(existingText, WATCH_PROFILE_FILENAME);
+  if (!isRecord(parsed)) {
+    throw new Error('Existing mod.watch.jsonc root is not a JSON object.');
+  }
+
+  const existingIgnored = getArray(parsed, 'ignoredIds');
+  if (existingIgnored) {
+    for (const item of existingIgnored) {
+      if (normalizeMongoId(item) === id) {
+        return { updatedText: existingText, alreadyPresent: true };
+      }
+    }
+    const edits = modify(existingText, ['ignoredIds', -1], id, {
+      formattingOptions: DEFAULT_FORMATTING,
+    });
+    return { updatedText: applyEdits(existingText, edits), alreadyPresent: false };
+  }
+
+  const edits = modify(existingText, ['ignoredIds'], [id], {
+    formattingOptions: DEFAULT_FORMATTING,
+  });
+  return { updatedText: applyEdits(existingText, edits), alreadyPresent: false };
+}

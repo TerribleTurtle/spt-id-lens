@@ -1,0 +1,314 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CompactIndex } from '../src/core/compactIndex.js';
+import {
+  evaluateFileDiagnostics,
+  scanWorkspaceForDiagnostics,
+  UNKNOWN_ID_DIAGNOSTIC_CODE,
+} from '../src/core/diagnosticsEngine.js';
+import { detectDataSource, readDotEnvValue, resolveSptDataPaths } from '../src/core/paths.js';
+import { isGeneratedSptDataDiffArtifact, shouldSkipPathForDiagnostics } from '../src/core/scanner.js';
+import { extractCodeSelfIds, extractJsonSelfIds } from '../src/core/selfIds.js';
+import { loadFromSptData } from '../src/core/sptLoader.js';
+import { parseSptIdsText } from '../src/core/sptidsLoader.js';
+import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
+
+const FIXTURE_SPT50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function loadFixtureIndex(): CompactIndex {
+  const source = detectDataSource(FIXTURE_SPT50);
+  const resolved = resolveSptDataPaths(FIXTURE_SPT50);
+  if (!resolved) {
+    throw new Error('Fixture SPT50 failed to resolve');
+  }
+  return new CompactIndex(loadFromSptData(source, resolved, 'en'));
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('Quiet-outside-SPT workspace signal', () => {
+  it('stays completely quiet on non-SPT MongoDB workspace', () => {
+    const dir = makeTempDir('non-spt-mongo-');
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'shop-api', dependencies: { mongodb: '^6.0.0' } }),
+      'utf8'
+    );
+    writeFileSync(
+      join(dir, 'seed.json'),
+      JSON.stringify({ userId: 'deadbeefdeadbeefdeadbeef' }),
+      'utf8'
+    );
+
+    const signal = detectSptWorkspaceSignal({ workspaceFolders: [dir] });
+    expect(signal.isSptWorkspace).toBe(false);
+
+    const index = loadFixtureIndex();
+    const diags = evaluateFileDiagnostics({
+      filePath: join(dir, 'seed.json'),
+      text: '{"userId": "deadbeefdeadbeefdeadbeef"}',
+      isSptWorkspace: signal.isSptWorkspace,
+      index,
+    });
+    expect(diags).toEqual([]);
+  });
+
+  it('activates on positive SPT workspace signals', () => {
+    const csprojDir = makeTempDir('spt-csproj-');
+    writeFileSync(
+      join(csprojDir, 'MyMod.csproj'),
+      '<Project><ItemGroup><PackageReference Include="SPTarkov.Server.Core" Version="5.0.0" /></ItemGroup></Project>',
+      'utf8'
+    );
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [csprojDir] }).isSptWorkspace).toBe(true);
+
+    const pkgDir = makeTempDir('spt-pkg-');
+    writeFileSync(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({ devDependencies: { '@spt/types': '1.0.0' } }),
+      'utf8'
+    );
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [pkgDir] }).isSptWorkspace).toBe(true);
+
+    const userModsDir = join(makeTempDir('spt-um-'), 'user', 'mods', 'cool-mod');
+    mkdirSync(userModsDir, { recursive: true });
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [userModsDir] }).isSptWorkspace).toBe(true);
+
+    expect(
+      detectSptWorkspaceSignal({
+        workspaceFolders: [],
+        configuredDataSource: FIXTURE_SPT50,
+      }).isSptWorkspace
+    ).toBe(true);
+  });
+});
+
+describe('False-positive guards, self-IDs, and precedence', () => {
+  it('ignores 32-hex GUIDs, comments, *.d.ts, vendor/build dirs, lockfiles, and spt-data-diff artifacts', () => {
+    const index = loadFixtureIndex();
+
+    expect(shouldSkipPathForDiagnostics('C:/mod/types/api.d.ts')).toBe(true);
+    expect(shouldSkipPathForDiagnostics('C:/mod/node_modules/pkg/index.js')).toBe(true);
+    expect(shouldSkipPathForDiagnostics('C:/mod/bin/Debug/mod.json')).toBe(true);
+    expect(shouldSkipPathForDiagnostics('C:/mod/obj/project.assets.json')).toBe(true);
+    expect(shouldSkipPathForDiagnostics('C:/mod/package-lock.json')).toBe(true);
+    expect(shouldSkipPathForDiagnostics('C:/mod/packages.lock.json')).toBe(true);
+
+    // spt-data-diff artifacts
+    const sarif = JSON.stringify({
+      version: '2.1.0',
+      runs: [{ tool: { driver: { name: 'spt-data-diff' } }, results: [] }],
+    });
+    expect(isGeneratedSptDataDiffArtifact('C:/mod/report.sarif', sarif)).toBe(true);
+
+    const diffReport = JSON.stringify({
+      schemaVersion: 2,
+      parentFilters: [],
+      unresolvedParentFilters: [],
+      items: {},
+    });
+    expect(isGeneratedSptDataDiffArtifact('C:/mod/diff.json', diffReport)).toBe(true);
+
+    const watchJson = JSON.stringify({
+      schemaVersion: 2,
+      watchedIds: ['deadbeefdeadbeefdeadbeef'],
+    });
+    expect(isGeneratedSptDataDiffArtifact('C:/mod/custom.watch.json', watchJson)).toBe(true);
+
+    const snapJson = JSON.stringify({
+      schemaVersion: 2,
+      locales: {},
+      items: {},
+      economy: {},
+    });
+    expect(isGeneratedSptDataDiffArtifact('C:/mod/snap.json', snapJson)).toBe(true);
+
+    // GUIDs, SHA hashes, comments, and all vanilla domains produce 0 diagnostics
+    const code = [
+      '// deadbeefdeadbeefdeadbeef in line comment',
+      '/* cafebabecafebabecafebabe in block comment */',
+      'const guid = "deadbeefdeadbeefdeadbeef12345678";',
+      'const sha1 = "deadbeefdeadbeefdeadbeef1234567890abcdef";',
+      'const slot = "100000000000000000000003";',
+      'const proto = "100000000000000000000004";',
+      'const cond = "400000000000000000000005";',
+      'const ach = "420000000000000000000001";',
+      'const urlWithId = "http://localhost/100000000000000000000002";',
+    ].join('\n');
+
+    const diags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/src/mod.ts',
+      text: code,
+      isSptWorkspace: true,
+      index,
+    });
+    expect(diags).toEqual([]);
+  });
+
+  it('suppresses ModDeclaredIds in JSON and C#/TS code unless explicitly watched', () => {
+    const index = loadFixtureIndex();
+
+    const jsonText = JSON.stringify({
+      aaaaaaaaaaaa000000000001: {
+        itemTplToClone: '100000000000000000000002',
+        newId: 'aaaaaaaaaaaa000000000002',
+      },
+      extra: {
+        _id: 'aaaaaaaaaaaa000000000003',
+        ref: 'aaaaaaaaaaaa000000000002',
+        broken: 'ffffffffffff000000000099',
+      },
+    });
+    const jsonSelf = extractJsonSelfIds(jsonText);
+    expect(jsonSelf.has('aaaaaaaaaaaa000000000001')).toBe(true);
+    expect(jsonSelf.has('aaaaaaaaaaaa000000000002')).toBe(true);
+    expect(jsonSelf.has('aaaaaaaaaaaa000000000003')).toBe(true);
+    expect(jsonSelf.has('ffffffffffff000000000099')).toBe(false);
+
+    const csText = [
+      'public class CustomItem {',
+      '  public string NewId { get; set; } = "bbbbbbbbbbbb000000000001";',
+      '  public MongoId CustomId = new MongoId("bbbbbbbbbbbb000000000002");',
+      '  private readonly MongoId _id = new("bbbbbbbbbbbb000000000003");',
+      '  public void Check(string newId) {',
+      '    if (newId == "ffffffffffff000000000088") return;',
+      '    Create(newId: "bbbbbbbbbbbb000000000004");',
+      '  }',
+      '}',
+    ].join('\n');
+    const codeSelf = extractCodeSelfIds(csText, '.cs');
+    expect(codeSelf.has('bbbbbbbbbbbb000000000001')).toBe(true);
+    expect(codeSelf.has('bbbbbbbbbbbb000000000002')).toBe(true);
+    expect(codeSelf.has('bbbbbbbbbbbb000000000003')).toBe(true);
+    expect(codeSelf.has('bbbbbbbbbbbb000000000004')).toBe(true);
+    expect(codeSelf.has('ffffffffffff000000000088')).toBe(false);
+
+    const diags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/CustomItem.cs',
+      text: csText,
+      isSptWorkspace: true,
+      index,
+    });
+    expect(diags).toHaveLength(1);
+    expect(diags[0]?.id).toBe('ffffffffffff000000000088');
+    expect(diags[0]?.code).toBe(UNKNOWN_ID_DIAGNOSTIC_CODE);
+
+    // Explicit watchedIds overrides self-ID suppression
+    const watchedDiags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/CustomItem.cs',
+      text: csText,
+      isSptWorkspace: true,
+      index,
+      watchedIds: new Set(['bbbbbbbbbbbb000000000001']),
+    });
+    expect(watchedDiags.map((d) => d.id)).toContain('bbbbbbbbbbbb000000000001');
+  });
+
+  it('enforces vanilla -> .sptids -> ignoredIds precedence and skips 5 MB minified line cleanly', () => {
+    const index = loadFixtureIndex();
+    const customEntities = parseSptIdsText(
+      JSON.stringify({
+        cccccccccccc000000000001: 'My Custom Sight',
+      })
+    );
+    const ignoredIds = new Set(['cccccccccccc000000000002']);
+
+    const code = [
+      'const a = "cccccccccccc000000000001";', // suppressed by .sptids
+      'const b = "cccccccccccc000000000002";', // suppressed by ignoredIds
+      'const c = "cccccccccccc000000000003";', // unknown -> warning
+    ].join('\n');
+
+    const diags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/index.ts',
+      text: code,
+      isSptWorkspace: true,
+      index,
+      customEntities,
+      ignoredIds,
+    });
+    expect(diags).toHaveLength(1);
+    expect(diags[0]?.id).toBe('cccccccccccc000000000003');
+
+    // 5 MB single-line minified JS skips cleanly and quickly
+    const minified5Mb = `var x="${'deadbeefdeadbeefdeadbeef '.repeat(210_000)}";`;
+    expect(minified5Mb.length).toBeGreaterThan(5_000_000);
+    const t0 = performance.now();
+    const minDiags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/bundle.js',
+      text: minified5Mb,
+      isSptWorkspace: true,
+      index,
+    });
+    const elapsed = performance.now() - t0;
+    expect(minDiags).toEqual([]);
+    expect(elapsed).toBeLessThan(250);
+  });
+
+  it('scans C:\\dev\\personal\\keys-in-loot against local SPT 5.0 with 0 false alarms (skips if absent)', () => {
+    const keysInLoot = resolve(process.cwd(), '..', 'keys-in-loot');
+    if (!existsSync(keysInLoot)) {
+      console.log('[diagnostics] Skipped keys-in-loot scan: repo not present.');
+      return;
+    }
+
+    const spt50Candidates = [
+      process.env['SPT_50_DATA_DIR'],
+      process.env['SPT_DATA_DIR'],
+      readDotEnvValue(resolve(process.cwd(), '..', 'spt-data-diff', '.env'), 'SPT_50_DATA_DIR'),
+      resolve(
+        process.cwd(),
+        '..',
+        '..',
+        'oss',
+        'server-csharp',
+        'Libraries',
+        'SPTushonka.Server.Assets',
+        'SPT_Data'
+      ),
+    ];
+
+    let spt50Root: string | null = null;
+    for (const c of spt50Candidates) {
+      if (!c) {
+        continue;
+      }
+      const r = resolveSptDataPaths(c);
+      if (r) {
+        spt50Root = r.dataRoot;
+        break;
+      }
+    }
+    if (!spt50Root) {
+      console.log('[diagnostics] Skipped keys-in-loot scan: local SPT 5.0 SPT_Data not present.');
+      return;
+    }
+
+    const source = detectDataSource(spt50Root);
+    const resolved = resolveSptDataPaths(spt50Root);
+    if (!resolved) {
+      return;
+    }
+    const index = new CompactIndex(loadFromSptData(source, resolved, 'en'));
+    const scan = scanWorkspaceForDiagnostics(keysInLoot, index);
+    expect(scan.filesScanned).toBeGreaterThan(0);
+    expect(scan.results).toEqual([]);
+    expect(scan.totalDiagnostics).toBe(0);
+  });
+});
