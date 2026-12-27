@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Build, Test & Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Bundles
+        run: npm run build
+
+      - name: Run Unit Tests
+        run: npm test
+
+      - name: Verify VSIX Package & Worker Smoke
+        run: npm run package:check
+
+      - name: Verify Forge Zip Archive & Listing Hygiene
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          node scripts/build-forge-zip.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $listingPath = "./docs/FORGE_LISTING.md"
+          if (-not (Test-Path -LiteralPath $listingPath)) {
+              throw "Missing docs/FORGE_LISTING.md."
+          }
+
+          $listing = Get-Content -LiteralPath $listingPath -Raw -Encoding UTF8
+          if ($listing -imatch 'tarkov|\beft\b') {
+              throw "docs/FORGE_LISTING.md contains a Forge-censored term."
+          }

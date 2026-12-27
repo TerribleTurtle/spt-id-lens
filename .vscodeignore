@@ -19,4 +19,7 @@ task_plan.md
 AGENTS.md
 AUDIT.md
 *.vsix
+*.zip
+out/**
+release-assets/**
 .gitignore

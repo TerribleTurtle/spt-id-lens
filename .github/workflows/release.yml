@@ -1,0 +1,365 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and validate release artifacts without publishing externally"
+        required: false
+        default: true
+        type: boolean
+      overwrite_release:
+        description: "Update existing GitHub Release assets if the tag release already exists"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build:
+    name: Validate, Build Single VSIX & Forge Zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Version, Tag & Changelog
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $pkg = Get-Content -LiteralPath "./package.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+          $version = if ($null -ne $pkg.version) { [string]$pkg.version.Trim() } else { "" }
+          if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+              throw "Invalid or missing version '$version' in package.json."
+          }
+
+          $isDryRun = "false"
+          if ($env:GITHUB_EVENT_NAME -eq "push" -and $env:GITHUB_REF.StartsWith("refs/tags/")) {
+              $tag = $env:GITHUB_REF.Substring("refs/tags/".Length)
+              $expectedTag = "v$version"
+              if ($tag -cne $expectedTag) {
+                  throw "Pushed tag '$tag' does not match expected '$expectedTag' from package.json."
+              }
+          } elseif ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+              $isDryRun = if ($env:INPUT_DRY_RUN -eq "false") { "false" } else { "true" }
+              if ($env:GITHUB_REF -ne "refs/heads/main" -and -not $env:GITHUB_REF.StartsWith("refs/tags/v")) {
+                  throw "Manual release dispatch must run from 'main' or a 'v*' tag (got '$($env:GITHUB_REF)')."
+              }
+              $tag = "v$version"
+          } else {
+              throw "Unsupported release trigger: $($env:GITHUB_EVENT_NAME) ($($env:GITHUB_REF))."
+          }
+
+          $changelog = Get-Content -LiteralPath "./CHANGELOG.md" -Raw -Encoding UTF8
+          $headerMatch = [regex]::Match($changelog, "(?m)^## \[$([regex]::Escape($version))\][^\r\n]*$")
+          if (-not $headerMatch.Success) {
+              throw "CHANGELOG.md is missing a '## [$version]' section."
+          }
+          if ($isDryRun -eq "false" -and $headerMatch.Value -imatch '\bunreleased\b') {
+              throw "CHANGELOG.md section '$($headerMatch.Value.Trim())' still says Unreleased; stamp the release date before publishing."
+          }
+
+          $listing = Get-Content -LiteralPath "./docs/FORGE_LISTING.md" -Raw -Encoding UTF8
+          if ($listing -imatch 'tarkov|\beft\b') {
+              throw "docs/FORGE_LISTING.md contains a Forge-censored term."
+          }
+
+          $prerelease = if ($version.Contains("-")) { "true" } else { "false" }
+
+          Write-Host "Validated version=$version tag=$tag prerelease=$prerelease dry_run=$isDryRun"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$prerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "dry_run=$isDryRun" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Typecheck, Build, Test & Package Smoke Check
+        run: |
+          npm run typecheck
+          npm run build
+          npm test
+          npm run package:check
+
+      - name: Package Single VSIX, Forge Zip & SHA-256 Checksums
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p ./release-assets
+          VSIX_FILE="spt-id-lens-${VERSION}.vsix"
+          FORGE_ZIP="spt-id-lens-${VERSION}-forge.zip"
+
+          ./node_modules/.bin/vsce package --no-dependencies --out "./release-assets/${VSIX_FILE}"
+          node scripts/build-forge-zip.mjs \
+            --vsix "./release-assets/${VSIX_FILE}" \
+            --out "./release-assets/${FORGE_ZIP}"
+
+          VSIX_SHA="$(sha256sum "./release-assets/${VSIX_FILE}" | awk '{print $1}')"
+          EMBEDDED_SHA="$(unzip -p "./release-assets/${FORGE_ZIP}" "${VSIX_FILE}" | sha256sum | awk '{print $1}')"
+          if [ "${VSIX_SHA}" != "${EMBEDDED_SHA}" ]; then
+            echo "Embedded VSIX checksum inside Forge zip does not match primary VSIX" >&2
+            exit 1
+          fi
+
+          (
+            cd ./release-assets
+            sha256sum "${VSIX_FILE}" "${FORGE_ZIP}" > checksums.txt
+            cat checksums.txt
+          )
+
+      - name: Upload Release Assets Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ steps.meta.outputs.version }}
+          path: |
+            ./release-assets/spt-id-lens-${{ steps.meta.outputs.version }}.vsix
+            ./release-assets/spt-id-lens-${{ steps.meta.outputs.version }}-forge.zip
+            ./release-assets/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  github-release:
+    name: Create GitHub Release
+    needs: build
+    if: needs.build.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Existing GitHub Release
+        id: guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          OVERWRITE_RELEASE: ${{ inputs.overwrite_release }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $encodedTag = [System.Uri]::EscapeDataString($env:RELEASE_TAG)
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          try {
+              $output = (& gh @("api", "repos/$($env:GITHUB_REPOSITORY)/releases/tags/$encodedTag", "-i") 2>&1 | Out-String)
+              $exitCode = $LASTEXITCODE
+          } finally {
+              $ErrorActionPreference = $prevEap
+              $global:LASTEXITCODE = 0
+          }
+
+          $exists = $false
+          if ($exitCode -eq 0) {
+              $exists = $true
+          } elseif ($output -notmatch '(?m)^HTTP/\S+\s+404\b|\(HTTP 404\)') {
+              throw "gh api check failed (exit $exitCode): $($output.Trim())"
+          }
+
+          if ($exists -and $env:OVERWRITE_RELEASE -ne "true") {
+              Write-Host "GitHub Release '$($env:RELEASE_TAG)' already exists and overwrite_release is false; skipping release mutation."
+              "should_create=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+              "should_create=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Download Release Assets
+        if: steps.guard.outputs.should_create == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-${{ needs.build.outputs.version }}
+          path: ./release-assets
+
+      - name: Verify Asset Checksums
+        if: steps.guard.outputs.should_create == 'true'
+        run: |
+          cd ./release-assets
+          sha256sum -c checksums.txt
+
+      - name: Attest Build Provenance
+        if: steps.guard.outputs.should_create == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ./release-assets/spt-id-lens-${{ needs.build.outputs.version }}.vsix
+            ./release-assets/spt-id-lens-${{ needs.build.outputs.version }}-forge.zip
+
+      - name: Extract Release Notes from CHANGELOG.md
+        if: steps.guard.outputs.should_create == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lines = Get-Content -LiteralPath "./CHANGELOG.md" -Encoding UTF8
+          $startPattern = "^## \[$([regex]::Escape($env:VERSION))\](?:\s|$)"
+          $capturing = $false
+          $captured = [System.Collections.Generic.List[string]]::new()
+
+          foreach ($line in $lines) {
+              if (-not $capturing) {
+                  if ($line -match $startPattern) {
+                      $capturing = $true
+                  }
+                  continue
+              }
+              if ($line -match '^## \[') {
+                  break
+              }
+              $captured.Add($line)
+          }
+
+          $notes = ($captured -join "`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+              throw "Extracted release notes for '$($env:VERSION)' from CHANGELOG.md were empty."
+          }
+
+          $notes += "`n`nVerify download integrity with ``checksums.txt``."
+          [System.IO.File]::WriteAllText(
+              (Join-Path (Get-Location) "release_notes.md"),
+              $notes + "`n",
+              [System.Text.UTF8Encoding]::new($false))
+
+      - name: Publish GitHub Release
+        if: steps.guard.outputs.should_create == 'true'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: ${{ needs.build.outputs.tag }}
+          body_path: release_notes.md
+          prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
+          files: |
+            ./release-assets/spt-id-lens-${{ needs.build.outputs.version }}.vsix
+            ./release-assets/spt-id-lens-${{ needs.build.outputs.version }}-forge.zip
+            ./release-assets/checksums.txt
+
+  publish-vscode-marketplace:
+    name: Publish to VS Code Marketplace
+    needs:
+      - build
+      - github-release
+    if: needs.build.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Lockfile Tooling Without Lifecycle Scripts
+        run: npm ci --ignore-scripts
+
+      - name: Download Release Assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-${{ needs.build.outputs.version }}
+          path: ./release-assets
+
+      - name: Verify Asset Checksums
+        run: |
+          cd ./release-assets
+          sha256sum -c checksums.txt
+
+      - name: Publish VSIX to VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VSCE_PAT:-}" ]; then
+            echo "Missing VSCE_PAT repository secret. Configure VSCE_PAT before publishing." >&2
+            exit 1
+          fi
+          ./node_modules/.bin/vsce publish \
+            --packagePath "./release-assets/spt-id-lens-${VERSION}.vsix" \
+            --skip-duplicate
+
+  publish-openvsx:
+    name: Publish to Open VSX Registry
+    needs:
+      - build
+      - github-release
+    if: needs.build.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install Pinned ovsx CLI Without Lifecycle Scripts
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/ovsx-cli" --no-save --ignore-scripts ovsx@1.5.0
+
+      - name: Download Release Assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-${{ needs.build.outputs.version }}
+          path: ./release-assets
+
+      - name: Verify Asset Checksums
+        run: |
+          cd ./release-assets
+          sha256sum -c checksums.txt
+
+      - name: Publish VSIX to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OVSX_PAT:-}" ]; then
+            echo "Missing OVSX_PAT repository secret. Configure OVSX_PAT before publishing." >&2
+            exit 1
+          fi
+          "${RUNNER_TEMP}/ovsx-cli/node_modules/.bin/ovsx" publish \
+            "./release-assets/spt-id-lens-${VERSION}.vsix" \
+            --skip-duplicate
