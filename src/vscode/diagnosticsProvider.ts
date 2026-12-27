@@ -38,8 +38,7 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
   }
 
   public refreshAllOpenDocuments(): void {
-    const settings = readSettings();
-    if (!settings.diagnosticsEnabled || !this.workspaceContext.isSptWorkspace() || !this.client.getIndex()) {
+    if (!this.workspaceContext.isSptWorkspace() || !this.client.getIndex()) {
       this.collection.clear();
       return;
     }
@@ -71,7 +70,7 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     if (doc.uri.scheme !== 'file' && doc.uri.scheme !== 'untitled') {
       return;
     }
-    const settings = readSettings();
+    const settings = readSettings(doc.uri.scheme === 'file' ? doc.uri : undefined);
     const index = this.client.getIndex();
     if (!settings.diagnosticsEnabled || !this.workspaceContext.isSptWorkspace() || !index) {
       this.collection.delete(doc.uri);

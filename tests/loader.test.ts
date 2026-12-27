@@ -661,4 +661,58 @@ describe('Disk cache & worker handler + hover helpers', () => {
     expect(md).toContain('Snapshot (English display names)');
     expect(md).toContain('Test Carbines Mk1');
   });
+
+  it('collects workspace self-IDs inside the worker while skipping SPT runtime dirs and reflecting new saves', async () => {
+    const ws = makeTempDir('spt-worker-selfids-');
+    mkdirSync(join(ws, 'src'), { recursive: true });
+    mkdirSync(join(ws, 'SPT_Data', 'database'), { recursive: true });
+    mkdirSync(join(ws, 'user', 'profiles'), { recursive: true });
+
+    const modFile = join(ws, 'src', 'CustomItems.cs');
+    writeFileSync(
+      modFile,
+      'public class CustomItems { public MongoId NewId = new("abababababab000000000001"); }\n',
+      'utf8'
+    );
+    writeFileSync(
+      join(ws, 'SPT_Data', 'database', 'items.json'),
+      JSON.stringify({ _id: 'abababababab000000000099' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(ws, 'user', 'profiles', 'save.json'),
+      JSON.stringify({ _id: 'abababababab000000000098' }),
+      'utf8'
+    );
+
+    const first = await handleWorkerRequest({
+      type: 'collectSelfIds',
+      requestId: 501,
+      workspaceFolders: [ws],
+    });
+    expect(first.type).toBe('selfIds');
+    if (first.type !== 'selfIds') {
+      return;
+    }
+    expect(first.selfIds).toEqual(['abababababab000000000001']);
+
+    // Simulate saving an additional cross-file self-ID declaration
+    writeFileSync(
+      join(ws, 'src', 'extra.json'),
+      JSON.stringify({ _id: 'abababababab000000000002' }),
+      'utf8'
+    );
+    const second = await handleWorkerRequest({
+      type: 'collectSelfIds',
+      requestId: 502,
+      workspaceFolders: [ws],
+    });
+    expect(second.type).toBe('selfIds');
+    if (second.type !== 'selfIds') {
+      return;
+    }
+    expect(new Set(second.selfIds)).toEqual(
+      new Set(['abababababab000000000001', 'abababababab000000000002'])
+    );
+  });
 });

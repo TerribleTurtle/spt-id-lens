@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
 import { getArray, getNumber, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
+import { isSkippedRelativeDir, resolveNearestWorkspaceConfigFile } from './scanner.js';
 
 export const WATCH_PROFILE_FILENAME = 'mod.watch.jsonc';
 export const WATCH_PROFILE_V2_SCHEMA_URI =
@@ -82,19 +83,6 @@ export function parseWatchProfileText(
   };
 }
 
-const SKIP_WATCH_WALK_DIRS = new Set([
-  'node_modules',
-  'bin',
-  'obj',
-  'dist',
-  'build',
-  'out',
-  'artifacts',
-  '.git',
-  '.vs',
-  '.vscode',
-]);
-
 function discoverWatchProfilesInFolder(root: string, maxDepth = 2): string[] {
   const found: string[] = [];
   const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
@@ -119,7 +107,7 @@ function discoverWatchProfilesInFolder(root: string, maxDepth = 2): string[] {
         if (
           current.depth < maxDepth &&
           !entry.name.startsWith('.') &&
-          !SKIP_WATCH_WALK_DIRS.has(entry.name.toLowerCase())
+          !isSkippedRelativeDir(entry.name, basename(current.dir))
         ) {
           stack.push({ dir: fullPath, depth: current.depth + 1 });
         }
@@ -170,6 +158,20 @@ export function loadWorkspaceWatchProfiles(
   }
 
   return { watchedIds, ignoredIds, filesLoaded, warnings };
+}
+
+export function resolveTargetWatchProfileFile(
+  workspaceFolder: string,
+  documentPath?: string,
+  loadedFiles: readonly string[] = []
+): string {
+  return resolveNearestWorkspaceConfigFile({
+    workspaceFolder,
+    filenames: [WATCH_PROFILE_FILENAME],
+    defaultFilename: WATCH_PROFILE_FILENAME,
+    documentPath,
+    loadedFiles,
+  });
 }
 
 /**

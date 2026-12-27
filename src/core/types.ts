@@ -77,12 +77,26 @@ export interface LoadIndexRequest {
   bypassCache?: boolean;
 }
 
-export type WorkerRequest = LoadIndexRequest;
+export interface CollectSelfIdsRequest {
+  type: 'collectSelfIds';
+  requestId: number;
+  workspaceFolders: string[];
+  includeTests?: boolean;
+}
+
+export type WorkerRequest = LoadIndexRequest | CollectSelfIdsRequest;
 
 export interface WorkerSuccessResponse {
   type: 'loaded';
   requestId: number;
   payload: SerializedIndexPayload;
+}
+
+export interface WorkerSelfIdsResponse {
+  type: 'selfIds';
+  requestId: number;
+  selfIds: string[];
+  elapsedMs: number;
 }
 
 export interface WorkerErrorResponse {
@@ -92,7 +106,10 @@ export interface WorkerErrorResponse {
   code?: string;
 }
 
-export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;
+export type WorkerResponse =
+  | WorkerSuccessResponse
+  | WorkerSelfIdsResponse
+  | WorkerErrorResponse;
 
 export const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
   item: 'Item',

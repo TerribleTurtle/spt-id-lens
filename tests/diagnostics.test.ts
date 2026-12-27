@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CompactIndex } from '../src/core/compactIndex.js';
 import {
+  collectWorkspaceSelfIds,
+  discoverScannableWorkspaceFiles,
   evaluateFileDiagnostics,
   scanWorkspaceForDiagnostics,
   UNKNOWN_ID_DIAGNOSTIC_CODE,
@@ -17,7 +19,8 @@ import {
 } from '../src/core/scanner.js';
 import { extractCodeSelfIds, extractJsonSelfIds } from '../src/core/selfIds.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
-import { parseSptIdsText } from '../src/core/sptidsLoader.js';
+import { loadWorkspaceSptIds, parseSptIdsText } from '../src/core/sptidsLoader.js';
+import { loadWorkspaceWatchProfiles } from '../src/core/watchProfile.js';
 import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 
 const FIXTURE_SPT50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
@@ -101,6 +104,116 @@ describe('Quiet-outside-SPT workspace signal', () => {
         configuredDataSource: FIXTURE_SPT50,
       }).isSptWorkspace
     ).toBe(true);
+  });
+
+  it('rejects bare BepInEx .csproj files and accepts real SPT .csproj markers', () => {
+    const bareBepInExDir = makeTempDir('non-spt-bepinex-');
+    writeFileSync(
+      join(bareBepInExDir, 'ValheimMod.csproj'),
+      '<Project><ItemGroup><PackageReference Include="BepInEx.Core" Version="5.4.21" /><Reference Include="BepInEx" /></ItemGroup></Project>',
+      'utf8'
+    );
+    const bareSignal = detectSptWorkspaceSignal({ workspaceFolders: [bareBepInExDir] });
+    expect(bareSignal.isSptWorkspace).toBe(false);
+    expect(bareSignal.reasons).toEqual([]);
+
+    const sptMarkers = [
+      '<PackageReference Include="SPTarkov.Server.Core" Version="4.0.0" />',
+      '<PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" />',
+      '<Reference Include="spt-common" />',
+      '<Reference Include="spt-reflection" />',
+      '<Reference Include="spt-singleplayer" />',
+      '<Reference Include="spt-custom" />',
+      '<Reference Include="spt-core" />',
+      '<Reference Include="spt-debugging" />',
+      '<Reference Include="aki-common" />',
+      '<Reference Include="aki-reflection" />',
+      '<Reference Include="aki-singleplayer" />',
+      '<Reference Include="aki-custom" />',
+      '<PropertyGroup><SPTModType>Server</SPTModType></PropertyGroup>',
+      '<PropertyGroup><SPTPath>C:\\SPT</SPTPath></PropertyGroup>',
+    ];
+
+    for (const [idx, marker] of sptMarkers.entries()) {
+      const dir = makeTempDir(`spt-marker-${idx}-`);
+      writeFileSync(join(dir, 'Mod.csproj'), `<Project>${marker}</Project>`, 'utf8');
+      const res = detectSptWorkspaceSignal({ workspaceFolders: [dir] });
+      expect(res.isSptWorkspace, `expected SPT marker to match: ${marker}`).toBe(true);
+    }
+  });
+
+  it('skips SPT runtime, BepInEx runtime, and user log/profile/cache directories consistently', () => {
+    const gameRoot = makeTempDir('spt-game-root-');
+    const skippedFiles = [
+      join(gameRoot, 'SPT_Data', 'database', 'templates', 'items.json'),
+      join(gameRoot, 'Aki_Data', 'Server', 'database', 'items.json'),
+      join(gameRoot, 'SPT_Runtime', 'SPT_Data', 'database', 'items.json'),
+      join(gameRoot, 'BepInEx', 'core', 'config.json'),
+      join(gameRoot, 'BepInEx', 'cache', 'cached.json'),
+      join(gameRoot, 'BepInEx', 'patchers', 'patch.json'),
+      join(gameRoot, 'user', 'logs', 'server.json'),
+      join(gameRoot, 'user', 'profiles', 'profile1.json'),
+      join(gameRoot, 'user', 'cache', 'bundles.json'),
+    ];
+    for (const [idx, filePath] of skippedFiles.entries()) {
+      mkdirSync(join(filePath, '..'), { recursive: true });
+      const hex = String(idx + 1).padStart(2, '0');
+      writeFileSync(
+        filePath,
+        JSON.stringify({ _id: `eeeeeeeeeeee0000000000${hex}` }),
+        'utf8'
+      );
+      expect(
+        shouldSkipPathForDiagnostics(filePath, gameRoot),
+        `expected shouldSkipPathForDiagnostics to skip ${filePath}`
+      ).toBe(true);
+    }
+
+    // Place stray .sptids / mod.watch.jsonc / .csproj inside skipped runtime dirs
+    writeFileSync(
+      join(gameRoot, 'SPT_Data', '.sptids.jsonc'),
+      JSON.stringify({ eeeeeeeeeeee0000000000aa: 'Should Be Skipped' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(gameRoot, 'user', 'profiles', 'mod.watch.jsonc'),
+      JSON.stringify({ schemaVersion: 2, ignoredIds: ['eeeeeeeeeeee0000000000bb'] }),
+      'utf8'
+    );
+    writeFileSync(
+      join(gameRoot, 'BepInEx', 'core', 'Fake.csproj'),
+      '<Project><Reference Include="SPTarkov.Server.Core" /></Project>',
+      'utf8'
+    );
+
+    // Real mod files under user/mods and mod-owned core/cache dirs MUST NOT be skipped
+    const realModFile = join(gameRoot, 'user', 'mods', 'my-mod', 'core', 'cache', 'item.json');
+    mkdirSync(join(realModFile, '..'), { recursive: true });
+    writeFileSync(
+      realModFile,
+      JSON.stringify({ _id: 'eeeeeeeeeeee0000000000ff' }),
+      'utf8'
+    );
+    expect(shouldSkipPathForDiagnostics(realModFile, gameRoot)).toBe(false);
+
+    // Also verify workspaceRoot = gameRoot/BepInEx skips core/ via parent root basename
+    expect(
+      shouldSkipPathForDiagnostics(
+        join(gameRoot, 'BepInEx', 'core', 'config.json'),
+        join(gameRoot, 'BepInEx')
+      )
+    ).toBe(true);
+
+    const discovered = discoverScannableWorkspaceFiles(gameRoot);
+    expect(discovered).toEqual([realModFile]);
+
+    const selfIds = collectWorkspaceSelfIds(gameRoot);
+    expect(selfIds.has('eeeeeeeeeeee0000000000ff')).toBe(true);
+    expect(selfIds.size).toBe(1);
+
+    expect(loadWorkspaceSptIds([gameRoot]).filesLoaded).toEqual([]);
+    expect(loadWorkspaceWatchProfiles([gameRoot]).filesLoaded).toEqual([]);
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [gameRoot] }).isSptWorkspace).toBe(false);
   });
 });
 

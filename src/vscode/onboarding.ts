@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { discoverSptInstalls } from '../core/paths.js';
 import type { IndexClient } from './indexClient.js';
+import type { WorkspaceContext } from './workspaceContext.js';
 
 const PROMPTED_MULTI_KEY = 'sptIdLens.promptedMultiInstalls';
 
@@ -12,8 +13,39 @@ export interface ExtensionSettings {
   diagnosticsEnabled: boolean;
 }
 
-export function readSettings(): ExtensionSettings {
-  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+export function getActiveConfigResource(): vscode.Uri | undefined {
+  const activeUri = vscode.window.activeTextEditor?.document.uri;
+  if (activeUri) {
+    const folder = vscode.workspace.getWorkspaceFolder(activeUri);
+    if (folder) {
+      return folder.uri;
+    }
+  }
+  return vscode.workspace.workspaceFolders?.[0]?.uri;
+}
+
+export function resolveSettingUpdateTarget(
+  cfg: vscode.WorkspaceConfiguration,
+  key: string,
+  options: { defaultToWorkspace?: boolean; resource?: vscode.Uri } = {}
+): vscode.ConfigurationTarget {
+  const hasWorkspace = (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
+  const inspected = cfg.inspect(key);
+
+  if (hasWorkspace && options.resource && inspected?.workspaceFolderValue !== undefined) {
+    return vscode.ConfigurationTarget.WorkspaceFolder;
+  }
+  if (hasWorkspace && inspected?.workspaceValue !== undefined) {
+    return vscode.ConfigurationTarget.Workspace;
+  }
+  if (options.defaultToWorkspace && hasWorkspace) {
+    return vscode.ConfigurationTarget.Workspace;
+  }
+  return vscode.ConfigurationTarget.Global;
+}
+
+export function readSettings(resource?: vscode.Uri): ExtensionSettings {
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', resource ?? getActiveConfigResource());
   return {
     dataSource: cfg.get<string>('dataSource', '').trim(),
     locale: cfg.get<string>('locale', 'en').trim() || 'en',
@@ -21,6 +53,31 @@ export function readSettings(): ExtensionSettings {
     inlineLabelsEnabled: cfg.get<boolean>('inlineLabels.enabled', true),
     diagnosticsEnabled: cfg.get<boolean>('diagnostics.enabled', true),
   };
+}
+
+/**
+ * Reads `sptIdLens.dataSource` strictly from Workspace or WorkspaceFolder scopes
+ * (never Global/User scope) so a user-wide data source never turns on SPT diagnostics
+ * in unrelated non-SPT workspaces.
+ */
+export function readWorkspaceScopedDataSource(): string | undefined {
+  const rootInspect = vscode.workspace
+    .getConfiguration('sptIdLens')
+    .inspect<string>('dataSource');
+  const wsVal = rootInspect?.workspaceValue?.trim();
+  if (wsVal) {
+    return wsVal;
+  }
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const folderInspect = vscode.workspace
+      .getConfiguration('sptIdLens', folder.uri)
+      .inspect<string>('dataSource');
+    const val = folderInspect?.workspaceFolderValue?.trim();
+    if (val) {
+      return val;
+    }
+  }
+  return undefined;
 }
 
 export function getWorkspaceFolderPaths(): string[] {
@@ -168,18 +225,19 @@ export async function runSelectDataSource(
     return;
   }
 
-  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  const resource = getActiveConfigResource();
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const prevSource = cfg.get<string>('dataSource', '').trim();
-  const target =
-    vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
-      ? vscode.ConfigurationTarget.Workspace
-      : vscode.ConfigurationTarget.Global;
+  const target = resolveSettingUpdateTarget(cfg, 'dataSource', {
+    defaultToWorkspace: true,
+    resource,
+  });
   await cfg.update('dataSource', selectedPath, target);
 
   // Changing `sptIdLens.dataSource` fires `onDidChangeConfiguration`, which triggers `loadAndReport`.
   // Only invoke directly when the setting value did not change (e.g. re-selecting the same source).
   if (prevSource === selectedPath.trim()) {
-    const settings = readSettings();
+    const settings = readSettings(resource);
     await loadAndReport(client, selectedPath, settings.locale, output);
   }
 }
@@ -230,15 +288,10 @@ export async function runSelectLocale(
     return;
   }
 
-  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  const resource = getActiveConfigResource();
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const prevLocale = cfg.get<string>('locale', 'en').trim() || 'en';
-  const inspected = cfg.inspect<string>('locale');
-  const target =
-    inspected?.workspaceValue !== undefined &&
-    vscode.workspace.workspaceFolders &&
-    vscode.workspace.workspaceFolders.length > 0
-      ? vscode.ConfigurationTarget.Workspace
-      : vscode.ConfigurationTarget.Global;
+  const target = resolveSettingUpdateTarget(cfg, 'locale', { resource });
   await cfg.update('locale', picked.label, target);
 
   // `onDidChangeConfiguration` triggers the reload when the locale changes.
@@ -249,7 +302,8 @@ export async function runSelectLocale(
 
 export async function runReloadDatabase(
   client: IndexClient,
-  output: vscode.OutputChannel
+  output: vscode.OutputChannel,
+  workspaceContext?: WorkspaceContext
 ): Promise<void> {
   const settings = readSettings();
   const currentSource =
@@ -262,5 +316,8 @@ export async function runReloadDatabase(
     return;
   }
 
-  await loadAndReport(client, currentSource, settings.locale, output, { bypassCache: true });
+  await Promise.all([
+    loadAndReport(client, currentSource, settings.locale, output, { bypassCache: true }),
+    workspaceContext ? workspaceContext.refresh({ forceSelfIds: true }) : Promise.resolve(),
+  ]);
 }

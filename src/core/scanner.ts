@@ -1,4 +1,5 @@
-import { basename, extname, relative } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { getArray, getNumber, getRecord, isRecord, parseJsoncText } from './json.js';
 
 export const MAX_SCAN_LINE_LENGTH = 2000;
@@ -29,7 +30,7 @@ const SUPPORTED_SCAN_EXTENSIONS = new Set([
   '.ini',
 ]);
 
-const SKIPPED_DIR_SEGMENTS = new Set([
+export const SHARED_SKIP_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   'node_modules',
   'bin',
   'obj',
@@ -39,7 +40,130 @@ const SKIPPED_DIR_SEGMENTS = new Set([
   'artifacts',
   '.git',
   '.vs',
+  '.vscode',
+  'spt_data',
+  'aki_data',
+  'spt_runtime',
 ]);
+
+const SKIPPED_NESTED_RUNTIME_DIRS: Readonly<Record<string, ReadonlySet<string>>> = {
+  bepinex: new Set(['core', 'cache', 'patchers']),
+  user: new Set(['logs', 'profiles', 'cache']),
+};
+
+export function isSkippedRelativeDir(
+  dirName: string,
+  parentDirName?: string,
+  extraSkipDirs?: ReadonlySet<string>
+): boolean {
+  const lower = dirName.toLowerCase();
+  if (SHARED_SKIP_DIR_SEGMENTS.has(lower) || (extraSkipDirs?.has(lower) ?? false)) {
+    return true;
+  }
+  if (parentDirName) {
+    const nested = SKIPPED_NESTED_RUNTIME_DIRS[parentDirName.toLowerCase()];
+    if (nested?.has(lower)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeComparePath(p: string): string {
+  const resolved = resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function getRelativeDepthWithinRoot(dir: string, root: string): number | null {
+  const rel = relative(root, dir);
+  if (rel === '') {
+    return 0;
+  }
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    return null;
+  }
+  return rel.split(/[/\\]/).length;
+}
+
+/**
+ * Resolves the target workspace config file for Quick Fixes (e.g. `.sptids*` or `mod.watch.jsonc`):
+ * 1. Nearest existing/loaded ancestor config (within discovery depth <= `maxDepth`) of `documentPath`.
+ * 2. Existing/loaded workspace-root config.
+ * 3. Sole loaded config inside `workspaceFolder` (e.g. `Server/mod.watch.jsonc`).
+ * 4. Default `<workspaceFolder>/<defaultFilename>`.
+ */
+export function resolveNearestWorkspaceConfigFile(options: {
+  workspaceFolder: string;
+  filenames: readonly string[];
+  defaultFilename: string;
+  documentPath?: string;
+  loadedFiles?: readonly string[];
+  maxDepth?: number;
+}): string {
+  const maxDepth = options.maxDepth ?? 2;
+  const loadedFiles = options.loadedFiles ?? [];
+  const wsRoot = resolve(options.workspaceFolder);
+  const wsRootKey = normalizeComparePath(wsRoot);
+  const loadedByKey = new Map<string, string>();
+  for (const file of loadedFiles) {
+    loadedByKey.set(normalizeComparePath(file), file);
+  }
+
+  const findInDir = (dir: string): string | null => {
+    for (const filename of options.filenames) {
+      const candidate = join(dir, filename);
+      const loaded = loadedByKey.get(normalizeComparePath(candidate));
+      if (loaded) {
+        return loaded;
+      }
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
+  if (options.documentPath) {
+    let dir = dirname(resolve(options.documentPath));
+    if (getRelativeDepthWithinRoot(dir, wsRoot) !== null) {
+      while (true) {
+        const depth = getRelativeDepthWithinRoot(dir, wsRoot);
+        if (depth === null) {
+          break;
+        }
+        if (depth <= maxDepth) {
+          const hit = findInDir(dir);
+          if (hit) {
+            return hit;
+          }
+        }
+        if (normalizeComparePath(dir) === wsRootKey) {
+          break;
+        }
+        const parent = dirname(dir);
+        if (parent === dir) {
+          break;
+        }
+        dir = parent;
+      }
+    }
+  }
+
+  const rootHit = findInDir(wsRoot);
+  if (rootHit) {
+    return rootHit;
+  }
+
+  const inFolderLoaded = loadedFiles.filter((file) => {
+    const depth = getRelativeDepthWithinRoot(dirname(resolve(file)), wsRoot);
+    return depth !== null && depth <= maxDepth;
+  });
+  if (inFolderLoaded.length === 1 && inFolderLoaded[0]) {
+    return inFolderLoaded[0];
+  }
+
+  return join(options.workspaceFolder, options.defaultFilename);
+}
 
 const SKIPPED_LOCKFILES = new Set([
   'package-lock.json',
@@ -137,10 +261,12 @@ export function shouldSkipPathForDiagnostics(
   // When a workspaceRoot is provided, inspect ONLY workspace-relative directory segments
   // so workspaces living inside `.worktrees/`, `~/.local/`, or a `build/` ancestor still scan.
   let inspectPath = normalizedFull;
+  let rootBase: string | undefined;
   if (workspaceRoot) {
     const rel = relative(workspaceRoot, filePath).replace(/\\/g, '/');
     if (!rel.startsWith('..') && !/^[A-Za-z]:/.test(rel)) {
       inspectPath = rel;
+      rootBase = basename(workspaceRoot.replace(/\\/g, '/'));
     }
   }
 
@@ -150,8 +276,8 @@ export function shouldSkipPathForDiagnostics(
     if (!seg) {
       continue;
     }
-    const lowerSeg = seg.toLowerCase();
-    if (SKIPPED_DIR_SEGMENTS.has(lowerSeg)) {
+    const prevSeg = i > 0 ? segments[i - 1] : rootBase;
+    if (isSkippedRelativeDir(seg, prevSeg)) {
       return true;
     }
     if (seg.startsWith('.') && seg !== '.' && seg !== '..') {

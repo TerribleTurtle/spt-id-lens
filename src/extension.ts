@@ -51,7 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const client = new IndexClient(context.extensionPath, cacheDir);
   activeClient = client;
 
-  const workspaceContext = new WorkspaceContext(output);
+  const workspaceContext = new WorkspaceContext(client, output);
   const diagnosticsProvider = new SptDiagnosticsProvider(client, workspaceContext);
   const inlineLabels = new InlineLabelsController(client, workspaceContext);
   const statusBar = new SptStatusBar(client, workspaceContext);
@@ -113,7 +113,7 @@ export function activate(context: vscode.ExtensionContext): void {
       runSelectLocale(client, output)
     ),
     vscode.commands.registerCommand('sptIdLens.reloadDatabase', () =>
-      runReloadDatabase(client, output)
+      runReloadDatabase(client, output, workspaceContext)
     ),
     vscode.commands.registerCommand('sptIdLens.toggleInlineLabels', () =>
       runToggleInlineLabels()

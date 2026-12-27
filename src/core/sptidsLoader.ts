@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
 import { getNonEmptyString, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
+import { isSkippedRelativeDir, resolveNearestWorkspaceConfigFile } from './scanner.js';
 import { ENTITY_KIND_LABELS, type CompactEntity, type EntityKind } from './types.js';
 
 export const SPTIDS_FILENAMES: readonly string[] = [
@@ -77,19 +78,6 @@ export function parseSptIdsText(text: string, sourceLabel = '.sptids.jsonc'): Ma
   return map;
 }
 
-const SKIP_CONFIG_WALK_DIRS = new Set([
-  'node_modules',
-  'bin',
-  'obj',
-  'dist',
-  'build',
-  'out',
-  'artifacts',
-  '.git',
-  '.vs',
-  '.vscode',
-]);
-
 function discoverSptIdsFilesInFolder(root: string, maxDepth = 2): string[] {
   const found: Array<{ depth: number; path: string }> = [];
   const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
@@ -114,7 +102,7 @@ function discoverSptIdsFilesInFolder(root: string, maxDepth = 2): string[] {
         if (
           current.depth < maxDepth &&
           !entry.name.startsWith('.') &&
-          !SKIP_CONFIG_WALK_DIRS.has(entry.name.toLowerCase())
+          !isSkippedRelativeDir(entry.name, basename(current.dir))
         ) {
           stack.push({ dir: fullPath, depth: current.depth + 1 });
         }
@@ -171,6 +159,20 @@ export function findPreferredSptIdsFile(workspaceFolder: string): string {
     }
   }
   return join(workspaceFolder, '.sptids.jsonc');
+}
+
+export function resolveTargetSptIdsFile(
+  workspaceFolder: string,
+  documentPath?: string,
+  loadedFiles: readonly string[] = []
+): string {
+  return resolveNearestWorkspaceConfigFile({
+    workspaceFolder,
+    filenames: SPTIDS_FILENAMES,
+    defaultFilename: '.sptids.jsonc',
+    documentPath,
+    loadedFiles,
+  });
 }
 
 /**

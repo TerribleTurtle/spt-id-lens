@@ -5,6 +5,7 @@ import {
   readCachedIndex,
   writeCachedIndex,
 } from '../core/cache.js';
+import { collectWorkspaceSelfIds } from '../core/diagnosticsEngine.js';
 import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
 import {
   formatSnapshotLocaleWarning,
@@ -16,6 +17,31 @@ import type { WorkerRequest, WorkerResponse } from '../core/types.js';
 
 export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerResponse> {
   const started = performance.now();
+  if (req.type === 'collectSelfIds') {
+    try {
+      const selfIds = new Set<string>();
+      for (const folder of req.workspaceFolders) {
+        for (const id of collectWorkspaceSelfIds(folder, { includeTests: req.includeTests })) {
+          selfIds.add(id);
+        }
+      }
+      return {
+        type: 'selfIds',
+        requestId: req.requestId,
+        selfIds: Array.from(selfIds),
+        elapsedMs: Math.round(performance.now() - started),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        type: 'error',
+        requestId: req.requestId,
+        code: 'SELF_IDS_FAILED',
+        message,
+      };
+    }
+  }
+
   try {
     const source = detectDataSource(req.sourcePath);
     const requestedLocale = req.locale.trim() || 'en';

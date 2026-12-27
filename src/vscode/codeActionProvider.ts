@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import * as vscode from 'vscode';
 import { UNKNOWN_ID_DIAGNOSTIC_CODE } from '../core/diagnosticsEngine.js';
-import { findPreferredSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
-import { addIgnoredIdToWatchProfile, WATCH_PROFILE_FILENAME } from '../core/watchProfile.js';
+import { resolveTargetSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
+import {
+  addIgnoredIdToWatchProfile,
+  resolveTargetWatchProfileFile,
+} from '../core/watchProfile.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export const INTERNAL_CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
@@ -146,13 +149,18 @@ export function registerQuickFixCommands(
         return;
       }
 
-      const targetPath = findPreferredSptIdsFile(folder);
+      const docPath = docUri.scheme === 'file' ? docUri.fsPath : undefined;
+      const targetPath = resolveTargetSptIdsFile(
+        folder,
+        docPath,
+        workspaceContext.getLoadedSptIdsFiles()
+      );
       try {
         const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) =>
           upsertSptIdsEntry(existing, id, label.trim())
         );
         if (applied) {
-          workspaceContext.refresh();
+          void workspaceContext.refresh();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -172,14 +180,19 @@ export function registerQuickFixCommands(
         return;
       }
 
-      const targetPath = join(folder, WATCH_PROFILE_FILENAME);
+      const docPath = docUri.scheme === 'file' ? docUri.fsPath : undefined;
+      const targetPath = resolveTargetWatchProfileFile(
+        folder,
+        docPath,
+        workspaceContext.getLoadedWatchProfileFiles()
+      );
       try {
         const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) => {
           const { updatedText, alreadyPresent } = addIgnoredIdToWatchProfile(existing, id);
           return alreadyPresent ? null : updatedText;
         });
         if (applied) {
-          workspaceContext.refresh();
+          void workspaceContext.refresh();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

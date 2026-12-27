@@ -2,7 +2,11 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import * as vscode from 'vscode';
 import { CompactIndex } from '../core/compactIndex.js';
-import type { LoadIndexRequest, WorkerResponse } from '../core/types.js';
+import type {
+  CollectSelfIdsRequest,
+  LoadIndexRequest,
+  WorkerResponse,
+} from '../core/types.js';
 
 export type IndexStatus =
   | { state: 'unconfigured' }
@@ -10,18 +14,26 @@ export type IndexStatus =
   | { state: 'ready'; index: CompactIndex }
   | { state: 'error'; sourcePath: string; message: string; code?: string };
 
-interface PendingRequest {
-  requestId: number;
-  resolve: (index: CompactIndex) => void;
-  reject: (err: Error) => void;
-}
+type PendingRequest =
+  | {
+      kind: 'load';
+      requestId: number;
+      resolve: (index: CompactIndex) => void;
+      reject: (err: Error) => void;
+    }
+  | {
+      kind: 'collectSelfIds';
+      requestId: number;
+      resolve: (selfIds: Set<string>) => void;
+      reject: (err: Error) => void;
+    };
 
 export class IndexClient implements vscode.Disposable {
   private readonly workerScriptPath: string;
   private readonly cacheDir: string;
   private worker: Worker | null = null;
   private nextRequestId = 1;
-  private activeRequestId = 0;
+  private activeLoadRequestId = 0;
   private pending = new Map<number, PendingRequest>();
   private status: IndexStatus = { state: 'unconfigured' };
   private disposed = false;
@@ -52,7 +64,7 @@ export class IndexClient implements vscode.Disposable {
     }
 
     const requestId = this.nextRequestId++;
-    this.activeRequestId = requestId;
+    this.activeLoadRequestId = requestId;
     this.setStatus({ state: 'loading', sourcePath });
 
     const worker = this.ensureWorker();
@@ -66,13 +78,39 @@ export class IndexClient implements vscode.Disposable {
     };
 
     return new Promise<CompactIndex>((resolve, reject) => {
-      this.pending.set(requestId, { requestId, resolve, reject });
+      this.pending.set(requestId, { kind: 'load', requestId, resolve, reject });
+      worker.postMessage(request);
+    });
+  }
+
+  public async collectWorkspaceSelfIds(
+    workspaceFolders: readonly string[],
+    options: { includeTests?: boolean } = {}
+  ): Promise<Set<string>> {
+    if (this.disposed) {
+      throw new Error('IndexClient has been disposed.');
+    }
+    if (workspaceFolders.length === 0) {
+      return new Set();
+    }
+
+    const requestId = this.nextRequestId++;
+    const worker = this.ensureWorker();
+    const request: CollectSelfIdsRequest = {
+      type: 'collectSelfIds',
+      requestId,
+      workspaceFolders: [...workspaceFolders],
+      includeTests: options.includeTests,
+    };
+
+    return new Promise<Set<string>>((resolve, reject) => {
+      this.pending.set(requestId, { kind: 'collectSelfIds', requestId, resolve, reject });
       worker.postMessage(request);
     });
   }
 
   public setUnconfigured(): void {
-    this.activeRequestId = 0;
+    this.activeLoadRequestId = 0;
     this.setStatus({ state: 'unconfigured' });
   }
 
@@ -119,18 +157,26 @@ export class IndexClient implements vscode.Disposable {
     const req = this.pending.get(msg.requestId);
     this.pending.delete(msg.requestId);
 
-    const isLatest = msg.requestId === this.activeRequestId;
     if (msg.type === 'loaded') {
       const index = new CompactIndex(msg.payload);
-      if (isLatest) {
+      if (msg.requestId === this.activeLoadRequestId) {
         this.setStatus({ state: 'ready', index });
       }
-      req?.resolve(index);
+      if (req?.kind === 'load') {
+        req.resolve(index);
+      }
+      return;
+    }
+
+    if (msg.type === 'selfIds') {
+      if (req?.kind === 'collectSelfIds') {
+        req.resolve(new Set(msg.selfIds));
+      }
       return;
     }
 
     const err = new Error(msg.message);
-    if (isLatest) {
+    if (req?.kind === 'load' && msg.requestId === this.activeLoadRequestId) {
       const sourcePath =
         this.status.state === 'loading' || this.status.state === 'error'
           ? this.status.sourcePath

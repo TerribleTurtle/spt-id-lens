@@ -73,11 +73,13 @@
         "sptIdLens.dataSource": {
           "type": "string",
           "default": "",
+          "scope": "resource",
           "description": "Path to a local SPT installation, SPT_Data folder, or spt-data-diff .json.gz snapshot."
         },
         "sptIdLens.locale": {
           "type": "string",
           "default": "en",
+          "scope": "resource",
           "description": "Preferred locale code for live SPT_Data display names (snapshots always use English display names)."
         },
         "sptIdLens.autoDetect": {
@@ -88,11 +90,13 @@
         "sptIdLens.inlineLabels.enabled": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Show inline entity name labels next to recognized 24-hex SPT IDs in the active editor."
         },
         "sptIdLens.diagnostics.enabled": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Highlight unrecognized 24-hex IDs in SPT mod workspaces."
         }
       }

@@ -1,11 +1,36 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { isRecord, parseJsoncText } from '../src/core/json.js';
-import { parseSptIdsText, upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
+import {
+  parseSptIdsText,
+  resolveTargetSptIdsFile,
+  upsertSptIdsEntry,
+} from '../src/core/sptidsLoader.js';
 import {
   addIgnoredIdToWatchProfile,
   parseWatchProfileText,
+  resolveTargetWatchProfileFile,
   WATCH_PROFILE_V2_SCHEMA_URI,
 } from '../src/core/watchProfile.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
 
 describe('Comment-safe mod.watch.jsonc & .sptids.jsonc edits', () => {
   it('preserves comments and watch-profile.v2.schema.json structure when adding ignoredIds', () => {
@@ -115,5 +140,54 @@ describe('Comment-safe mod.watch.jsonc & .sptids.jsonc edits', () => {
     expect(() =>
       parseSptIdsText('{ "333333333333333333333333": "Truncated')
     ).toThrow(/Failed to parse JSONC/);
+  });
+
+  it('routes Quick Fix target paths to the nearest nested .sptids* and mod.watch.jsonc', () => {
+    const ws = makeTempDir('spt-qf-route-');
+    const serverDir = join(ws, 'Server');
+    const serverSrcDir = join(serverDir, 'src');
+    const clientDir = join(ws, 'Client');
+    const deepDir = join(ws, 'a', 'b', 'c');
+    mkdirSync(serverSrcDir, { recursive: true });
+    mkdirSync(clientDir, { recursive: true });
+    mkdirSync(deepDir, { recursive: true });
+
+    const serverMod = join(serverSrcDir, 'mod.ts');
+    const clientMod = join(clientDir, 'Plugin.cs');
+    const deepMod = join(deepDir, 'deep.ts');
+    const rootSptIds = join(ws, '.sptids.jsonc');
+    const serverSptIds = join(serverDir, '.sptids.jsonc');
+    const deepSptIds = join(deepDir, '.sptids.jsonc');
+    const rootWatch = join(ws, 'mod.watch.jsonc');
+    const serverWatch = join(serverDir, 'mod.watch.jsonc');
+    const deepWatch = join(deepDir, 'mod.watch.jsonc');
+
+    // 1. No configs exist yet -> defaults to workspace root
+    expect(resolveTargetSptIdsFile(ws, serverMod, [])).toBe(rootSptIds);
+    expect(resolveTargetWatchProfileFile(ws, serverMod, [])).toBe(rootWatch);
+
+    // 2. Only nested Server/ configs exist -> routes both Server/src/mod.ts and sole-loaded Client/Plugin.cs there
+    writeFileSync(serverSptIds, '{"schemaVersion": 1}\n', 'utf8');
+    writeFileSync(serverWatch, '{"schemaVersion": 2}\n', 'utf8');
+    expect(resolveTargetSptIdsFile(ws, serverMod, [serverSptIds])).toBe(serverSptIds);
+    expect(resolveTargetSptIdsFile(ws, clientMod, [serverSptIds])).toBe(serverSptIds);
+    expect(resolveTargetWatchProfileFile(ws, serverMod, [serverWatch])).toBe(serverWatch);
+    expect(resolveTargetWatchProfileFile(ws, clientMod, [serverWatch])).toBe(serverWatch);
+
+    // 3. Both root and Server/ configs exist -> Server/src prefers nearest Server/, Client/ falls back to root
+    writeFileSync(rootSptIds, '{"schemaVersion": 1}\n', 'utf8');
+    writeFileSync(rootWatch, '{"schemaVersion": 2}\n', 'utf8');
+    expect(resolveTargetSptIdsFile(ws, serverMod, [serverSptIds, rootSptIds])).toBe(serverSptIds);
+    expect(resolveTargetSptIdsFile(ws, clientMod, [serverSptIds, rootSptIds])).toBe(rootSptIds);
+    expect(resolveTargetWatchProfileFile(ws, serverMod, [serverWatch, rootWatch])).toBe(
+      serverWatch
+    );
+    expect(resolveTargetWatchProfileFile(ws, clientMod, [serverWatch, rootWatch])).toBe(rootWatch);
+
+    // 4. Depth-3 unloaded config is ignored in favor of root (maxDepth = 2 discovery parity)
+    writeFileSync(deepSptIds, '{"schemaVersion": 1}\n', 'utf8');
+    writeFileSync(deepWatch, '{"schemaVersion": 2}\n', 'utf8');
+    expect(resolveTargetSptIdsFile(ws, deepMod, [serverSptIds, rootSptIds])).toBe(rootSptIds);
+    expect(resolveTargetWatchProfileFile(ws, deepMod, [serverWatch, rootWatch])).toBe(rootWatch);
   });
 });

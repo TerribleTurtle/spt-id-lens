@@ -12,7 +12,7 @@ describe('Wave 0 contract smoke', () => {
       activationEvents: string[];
       contributes: {
         commands: Array<{ command: string }>;
-        configuration: { properties: Record<string, unknown> };
+        configuration: { properties: Record<string, { scope?: string }> };
       };
     };
 
@@ -38,6 +38,15 @@ describe('Wave 0 contract smoke', () => {
       'sptIdLens.inlineLabels.enabled',
       'sptIdLens.diagnostics.enabled',
     ]);
+
+    for (const key of [
+      'sptIdLens.dataSource',
+      'sptIdLens.locale',
+      'sptIdLens.inlineLabels.enabled',
+      'sptIdLens.diagnostics.enabled',
+    ]) {
+      expect(pkg.contributes.configuration.properties[key]?.scope).toBe('resource');
+    }
 
     const schemaPath = join(root, 'schemas', 'sptids.v1.schema.json');
     expect(existsSync(schemaPath)).toBe(true);

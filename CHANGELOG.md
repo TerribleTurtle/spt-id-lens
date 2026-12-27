@@ -18,3 +18,6 @@
 - Match both `kind: 'custom'` and object-typed `.sptids` (`source: 'sptids'`) entries with `@custom` and `@sptids` search filters.
 - Expand comment-stripping parity for C# `@$"..."`/`$@"..."`/`"""..."""` strings, JS/TS regex literals, `.cfg`/`.ini`/`.yml`/`.yaml` apostrophes, TOML multiline strings, and XML `<![CDATA[...]]>`.
 - Cache comment-stripped document lines per version for viewport inline labels, gate autocomplete before collecting combined entities with cached entity reuse, and expand comment/string-stripped array lookback to 250 lines.
+- Gate workspace SPT signals strictly on workspace/folder-scoped `sptIdLens.dataSource` and real SPT `.csproj` markers (never Global `dataSource` or bare `BepInEx`), and skip `SPT_Data`, `Aki_Data`, `SPT_Runtime`, `BepInEx/{core,cache,patchers}`, and `user/{logs,profiles,cache}` consistently.
+- Move workspace self-ID collection into the background worker with debounced refresh on mod file saves and `sptIdLens.reloadDatabase`.
+- Route Quick Fixes to the nearest nested `.sptids*` or `mod.watch.jsonc` and honor `workspaceFolderValue -> workspaceValue -> Global` scopes when updating `sptIdLens.inlineLabels.enabled`, `sptIdLens.locale`, and `sptIdLens.dataSource`.

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { isSkippedRelativeDir } from './scanner.js';
 
 export interface WorkspaceSignalResult {
   isSptWorkspace: boolean;
@@ -8,23 +9,12 @@ export interface WorkspaceSignalResult {
 
 export interface WorkspaceSignalOptions {
   workspaceFolders: readonly string[];
+  /** Workspace- or workspace-folder-scoped `sptIdLens.dataSource` (never Global/User scope). */
   configuredDataSource?: string;
 }
 
-const SKIP_SIGNAL_DIRS = new Set([
-  'node_modules',
-  'bin',
-  'obj',
-  'dist',
-  'build',
-  'out',
-  'artifacts',
-  '.git',
-  '.vs',
-  '.vscode',
-]);
-
-const CSPROJ_MARKER_RE = /\b(?:SPTarkov\.|SPTushonka\.|BepInEx)/i;
+const CSPROJ_MARKER_RE =
+  /\b(?:SPTarkov\.|SPTushonka\.|(?:spt-(?:common|reflection|singleplayer|custom|core|debugging)|aki-(?:common|reflection|singleplayer|custom)|SPTModType|SPTPath)\b)/i;
 const PKG_MARKER_RE = /"@spt(?:-aki)?\//i;
 const USER_MODS_PATH_RE = /(?:^|[/\\])user[/\\]mods(?:[/\\]|$)/i;
 
@@ -64,7 +54,7 @@ function walkShallowFiles(
         if (
           current.depth < maxDepth &&
           !entry.name.startsWith('.') &&
-          !SKIP_SIGNAL_DIRS.has(entry.name.toLowerCase())
+          !isSkippedRelativeDir(entry.name, basename(current.dir))
         ) {
           stack.push({ dir: fullPath, depth: current.depth + 1 });
         }
@@ -129,8 +119,8 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
       } else if (lower.endsWith('.csproj')) {
         try {
           const text = readFileSync(filePath, 'utf8');
-          if (CSPROJ_MARKER_RE.test(text) && !reasons.includes('.csproj (SPT/BepInEx)')) {
-            reasons.push('.csproj (SPT/BepInEx)');
+          if (CSPROJ_MARKER_RE.test(text) && !reasons.includes('.csproj (SPT)')) {
+            reasons.push('.csproj (SPT)');
           }
         } catch {
           // ignore unreadable file

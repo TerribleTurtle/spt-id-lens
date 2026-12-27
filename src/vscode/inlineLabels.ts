@@ -7,7 +7,11 @@ import {
 } from '../core/inlineLabelsCore.js';
 import type { CompactEntity } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
-import { readSettings } from './onboarding.js';
+import {
+  getActiveConfigResource,
+  readSettings,
+  resolveSettingUpdateTarget,
+} from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 const INLINE_DEBOUNCE_MS = 75;
@@ -99,20 +103,21 @@ export class InlineLabelsController implements vscode.Disposable {
   }
 
   public updateVisibleEditors(): void {
-    const settings = readSettings();
     const index = this.client.getIndex();
     const hasCustom = this.workspaceContext.getCustomEntities().size > 0;
-    if (!settings.inlineLabelsEnabled) {
-      this.strippedDocCache.clear();
-    }
+    let anyEnabled = false;
 
     for (const editor of vscode.window.visibleTextEditors) {
+      const doc = editor.document;
+      const settings = readSettings(doc.uri.scheme === 'file' ? doc.uri : undefined);
+      if (settings.inlineLabelsEnabled) {
+        anyEnabled = true;
+      }
       if (!settings.inlineLabelsEnabled || (!index && !hasCustom)) {
         editor.setDecorations(this.decorationType, []);
         continue;
       }
 
-      const doc = editor.document;
       if (doc.uri.scheme !== 'file' && doc.uri.scheme !== 'untitled') {
         editor.setDecorations(this.decorationType, []);
         continue;
@@ -145,6 +150,10 @@ export class InlineLabelsController implements vscode.Disposable {
       }));
       editor.setDecorations(this.decorationType, options);
     }
+
+    if (!anyEnabled) {
+      this.strippedDocCache.clear();
+    }
   }
 
   public dispose(): void {
@@ -160,7 +169,9 @@ export class InlineLabelsController implements vscode.Disposable {
 }
 
 export async function runToggleInlineLabels(): Promise<void> {
-  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  const resource = getActiveConfigResource();
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const current = cfg.get<boolean>('inlineLabels.enabled', true);
-  await cfg.update('inlineLabels.enabled', !current, vscode.ConfigurationTarget.Global);
+  const target = resolveSettingUpdateTarget(cfg, 'inlineLabels.enabled', { resource });
+  await cfg.update('inlineLabels.enabled', !current, target);
 }

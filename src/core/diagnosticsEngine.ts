@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import type { CompactIndex } from './compactIndex.js';
 import {
   isGeneratedSptDataDiffArtifact,
+  isSkippedRelativeDir,
   scanMongoIdOccurrences,
   shouldSkipPathForDiagnostics,
 } from './scanner.js';
@@ -96,14 +97,7 @@ export interface WorkspaceScanFileResult {
   diagnostics: UnknownIdDiagnostic[];
 }
 
-const SKIP_WALK_DIRS = new Set([
-  'node_modules',
-  'bin',
-  'obj',
-  'dist',
-  'build',
-  'out',
-  'artifacts',
+const EXTRA_WALK_SKIP_DIRS: ReadonlySet<string> = new Set([
   'schemas',
   'tools',
 ]);
@@ -163,7 +157,7 @@ export function discoverScannableWorkspaceFiles(
         if (
           current.depth >= maxDepth ||
           entry.name.startsWith('.') ||
-          SKIP_WALK_DIRS.has(lower) ||
+          isSkippedRelativeDir(entry.name, basename(current.dir), EXTRA_WALK_SKIP_DIRS) ||
           (!includeTests && (lower === 'tests' || lower.includes('tests')))
         ) {
           continue;
