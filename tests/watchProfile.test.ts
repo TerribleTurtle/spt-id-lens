@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -280,5 +280,49 @@ describe('Comment-safe mod.watch.jsonc & .sptids.jsonc edits', () => {
     expect(loaded.watchedParents.has('100000000000000000000001')).toBe(true);
     expect(loaded.watchedParents.has('200000000000000000000001')).toBe(true);
     expect(loaded.watchedParents.has('KeyMechanical')).toBe(true);
+  });
+
+  it('rejects symlinked, directory, hidden-dir, and skipped-dir config targets in Quick Fix resolution', () => {
+    const outer = makeTempDir('spt-wp-symlink-outer-');
+    const ws = join(outer, 'workspace');
+    const outsideFile = join(outer, 'outside-secret.json');
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(outsideFile, '{"secret": true}\n', 'utf8');
+
+    // Skipped dir & hidden dir configs must never be targeted
+    const skippedDir = join(ws, 'SPT_Data');
+    const hiddenDir = join(ws, '.hidden');
+    mkdirSync(skippedDir, { recursive: true });
+    mkdirSync(hiddenDir, { recursive: true });
+    writeFileSync(join(skippedDir, '.sptids.jsonc'), '{"schemaVersion": 1}\n', 'utf8');
+    writeFileSync(join(hiddenDir, 'mod.watch.jsonc'), '{"schemaVersion": 2}\n', 'utf8');
+    expect(resolveTargetSptIdsFile(ws, join(skippedDir, 'test.json'), [])).toBe(
+      join(ws, '.sptids.jsonc')
+    );
+    expect(resolveTargetWatchProfileFile(ws, join(hiddenDir, 'test.json'), [])).toBe(
+      join(ws, 'mod.watch.jsonc')
+    );
+
+    // Directory matching a config filename must not be treated as a regular config file
+    const dirCollision = join(ws, 'nested');
+    mkdirSync(join(dirCollision, '.sptids'), { recursive: true });
+    expect(resolveTargetSptIdsFile(ws, join(dirCollision, 'mod.ts'), [])).toBe(
+      join(ws, '.sptids.jsonc')
+    );
+
+    // Symlink pointing outside workspace must be ignored
+    const symlinkTarget = join(ws, '.sptids');
+    let symlinkCreated = false;
+    try {
+      symlinkSync(outsideFile, symlinkTarget, 'file');
+      symlinkCreated = true;
+    } catch {
+      // Unprivileged Windows environments may deny file symlinks
+    }
+    if (symlinkCreated) {
+      expect(resolveTargetSptIdsFile(ws, join(ws, 'mod.ts'), [symlinkTarget])).toBe(
+        join(ws, '.sptids.jsonc')
+      );
+    }
   });
 });

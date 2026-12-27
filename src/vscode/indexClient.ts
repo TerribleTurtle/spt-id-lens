@@ -222,12 +222,18 @@ export class IndexClient implements vscode.Disposable {
     this.workerHasCatalog = false;
     const worker = new Worker(this.workerScriptPath);
     worker.on('message', (msg: WorkerResponse) => {
+      if (this.disposed || this.worker !== worker) {
+        return;
+      }
       this.handleWorkerMessage(msg);
     });
     worker.on('error', (err) => {
-      this.rejectAllPending(err);
+      if (this.disposed || this.worker !== worker) {
+        return;
+      }
       this.worker = null;
       this.workerHasCatalog = false;
+      this.rejectAllPending(err);
       if (this.status.state === 'loading') {
         this.setStatus({
           state: 'error',
@@ -238,19 +244,20 @@ export class IndexClient implements vscode.Disposable {
       }
     });
     worker.on('exit', (code) => {
+      if (this.disposed || this.worker !== worker) {
+        return;
+      }
       this.worker = null;
       this.workerHasCatalog = false;
-      if (!this.disposed && code !== 0) {
-        const err = new Error(`Indexer worker exited unexpectedly with code ${code}.`);
-        this.rejectAllPending(err);
-        if (this.status.state === 'loading') {
-          this.setStatus({
-            state: 'error',
-            sourcePath: this.status.sourcePath,
-            message: err.message,
-            code: 'WORKER_EXIT',
-          });
-        }
+      const err = new Error(`Indexer worker exited unexpectedly with code ${code}.`);
+      this.rejectAllPending(err);
+      if (this.status.state === 'loading') {
+        this.setStatus({
+          state: 'error',
+          sourcePath: this.status.sourcePath,
+          message: err.message,
+          code: 'WORKER_EXIT',
+        });
       }
     });
     this.worker = worker;
@@ -331,6 +338,9 @@ export class IndexClient implements vscode.Disposable {
   }
 
   private setStatus(next: IndexStatus): void {
+    if (this.disposed) {
+      return;
+    }
     this.status = next;
     this.statusEmitter.fire(next);
   }
@@ -340,8 +350,14 @@ export class IndexClient implements vscode.Disposable {
     this.workerHasCatalog = false;
     this.rejectAllPending(new Error('Extension deactivated.'));
     if (this.worker) {
-      void this.worker.terminate();
+      const w = this.worker;
       this.worker = null;
+      w.removeAllListeners('message');
+      w.removeAllListeners('exit');
+      // Keep an error sink so any async error emitted during terminate() never becomes uncaught
+      w.removeAllListeners('error');
+      w.on('error', () => {});
+      void w.terminate();
     }
     this.statusEmitter.dispose();
   }

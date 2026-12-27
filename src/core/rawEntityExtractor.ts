@@ -34,6 +34,7 @@ export const CMD_OPEN_RAW_JSON = 'sptIdLens.openRawJson';
 export const INTERNAL_CMD_COPY_ID = 'sptIdLens._copyId';
 export const SNAPSHOT_PRUNED_BANNER =
   '// Pruned snapshot entry — switch to live SPT_Data for full raw JSON';
+export const MAX_RAW_ENTITY_JSON_BYTES = 8 * 1024 * 1024; // 8 MB IPC/viewer cap
 
 const VALID_ENTITY_KINDS: ReadonlySet<string> = new Set<string>(
   Object.keys(ENTITY_KIND_LABELS)
@@ -106,7 +107,11 @@ function readJsoncIfExists(filePath: string): unknown {
   if (!existsSync(filePath)) {
     return undefined;
   }
-  return readJsoncFile(filePath);
+  try {
+    return readJsoncFile(filePath);
+  } catch {
+    return undefined;
+  }
 }
 
 function findRecordEntryById(record: JsonRecord, targetId: string): unknown | undefined {
@@ -384,13 +389,25 @@ function findConfigIdContext(node: unknown, targetId: string, depth = 0): unknow
 function foundResult(
   sourceKind: DataSourceKind,
   sourceRelPath: string,
-  value: unknown
+  value: unknown,
+  maxBytes = MAX_RAW_ENTITY_JSON_BYTES
 ): RawEntityExtractionResult {
+  const serialized = JSON.stringify(value, null, 2);
+  if (Buffer.byteLength(serialized, 'utf8') <= maxBytes) {
+    return {
+      found: true,
+      sourceKind,
+      sourceRelPath,
+      rawJson: serialized,
+    };
+  }
+  // Truncate safely on UTF-8 byte boundary and annotate so IPC/editor stay bounded
+  const truncated = Buffer.from(serialized, 'utf8').subarray(0, maxBytes).toString('utf8');
   return {
     found: true,
     sourceKind,
     sourceRelPath,
-    rawJson: JSON.stringify(value, null, 2),
+    rawJson: `// Output truncated at ${(maxBytes / (1024 * 1024)).toFixed(1)} MB limit\n${truncated}\n// ... truncated`,
   };
 }
 
@@ -929,21 +946,10 @@ export function extractRawEntityFromSptData(
   }
 }
 
-export async function extractRawEntityFromSnapshot(
+export async function parseSnapshotObject(
   snapshotPath: string,
-  rawId: string,
-  kind: EntityKind,
-  hint?: ExtractRawEntityHint,
   maxInflatedBytes = MAX_SNAPSHOT_INFLATED_BYTES
-): Promise<RawEntityExtractionResult> {
-  const id = normalizeMongoId(rawId);
-  if (!id) {
-    return notFoundResult('snapshot', `Invalid 24-hex MongoId: "${rawId}".`);
-  }
-  if (kind === 'custom') {
-    return notFoundResult('snapshot', 'Custom .sptids entries do not exist in v2 snapshots.');
-  }
-
+): Promise<JsonRecord> {
   const rawText = await inflateGzipWithCap(snapshotPath, maxInflatedBytes);
   let parsed: unknown;
   try {
@@ -958,6 +964,26 @@ export async function extractRawEntityFromSnapshot(
       'Snapshot must be a valid schemaVersion 2 object.'
     );
   }
+  return parsed;
+}
+
+export async function extractRawEntityFromSnapshot(
+  snapshotPath: string,
+  rawId: string,
+  kind: EntityKind,
+  hint?: ExtractRawEntityHint,
+  maxInflatedBytes = MAX_SNAPSHOT_INFLATED_BYTES,
+  preParsedSnapshot?: JsonRecord
+): Promise<RawEntityExtractionResult> {
+  const id = normalizeMongoId(rawId);
+  if (!id) {
+    return notFoundResult('snapshot', `Invalid 24-hex MongoId: "${rawId}".`);
+  }
+  if (kind === 'custom') {
+    return notFoundResult('snapshot', 'Custom .sptids entries do not exist in v2 snapshots.');
+  }
+
+  const parsed = preParsedSnapshot ?? (await parseSnapshotObject(snapshotPath, maxInflatedBytes));
 
   const parentId = normalizeMongoId(hint?.parentId) ?? undefined;
 
@@ -1293,11 +1319,19 @@ export async function extractRawEntity(
   sourcePath: string,
   rawId: string,
   kind: EntityKind,
-  hint?: ExtractRawEntityHint
+  hint?: ExtractRawEntityHint,
+  preParsedSnapshot?: JsonRecord
 ): Promise<RawEntityExtractionResult> {
   const source = detectDataSource(sourcePath);
   if (source.kind === 'snapshot') {
-    return extractRawEntityFromSnapshot(source.rootPath, rawId, kind, hint);
+    return extractRawEntityFromSnapshot(
+      source.rootPath,
+      rawId,
+      kind,
+      hint,
+      MAX_SNAPSHOT_INFLATED_BYTES,
+      preParsedSnapshot
+    );
   }
   const resolved = resolveSptDataPaths(source.rootPath);
   if (!resolved) {

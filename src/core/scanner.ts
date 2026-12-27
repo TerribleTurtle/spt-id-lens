@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { getArray, getNumber, getRecord, isRecord, parseJsoncText } from './json.js';
 
@@ -75,6 +75,70 @@ function normalizeComparePath(p: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/**
+ * Verifies that `targetPath` resolves inside `rootDir` (after resolving symlinks on existing paths).
+ */
+export function isPathContainedInRoot(targetPath: string, rootDir: string): boolean {
+  try {
+    const realRoot = realpathSync(resolve(rootDir));
+    const realTarget = realpathSync(resolve(targetPath));
+    const rel = relative(realRoot, realTarget);
+    if (rel === '') {
+      return true;
+    }
+    return rel !== '..' && !rel.startsWith('..\\') && !rel.startsWith('../') && !isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true iff `filePath` exists as a regular non-symlink file whose real path stays inside `rootDir`.
+ */
+export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: string): boolean {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return false;
+    }
+    return isPathContainedInRoot(filePath, rootDir);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads a regular non-symlink UTF-8 file only if its size is within `maxBytes`.
+ * Returns `null` when the file is missing, a symlink/directory, unreadable, or exceeds `maxBytes`.
+ */
+export function readUtf8FileCapped(filePath: string, maxBytes: number): string | null {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
+      return null;
+    }
+    return readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function hasHiddenOrSkippedRelativeSegment(dir: string, root: string): boolean {
+  const rel = relative(root, dir);
+  if (rel === '') {
+    return false;
+  }
+  const parts = rel.split(/[/\\]/).filter((p) => p.length > 0);
+  let parentName = basename(root);
+  for (const part of parts) {
+    if (part.startsWith('.') || isSkippedRelativeDir(part, parentName)) {
+      return true;
+    }
+    parentName = part;
+  }
+  return false;
+}
+
 function getRelativeDepthWithinRoot(dir: string, root: string): number | null {
   const rel = relative(root, dir);
   if (rel === '') {
@@ -88,7 +152,7 @@ function getRelativeDepthWithinRoot(dir: string, root: string): number | null {
 
 /**
  * Resolves the target workspace config file for Quick Fixes (e.g. `.sptids*` or `mod.watch.jsonc`):
- * 1. Nearest existing/loaded ancestor config (within discovery depth <= `maxDepth`) of `documentPath`.
+ * 1. Nearest existing/loaded ancestor config (within discovery depth <= `maxDepth`, skipping hidden/excluded dirs) of `documentPath`.
  * 2. Existing/loaded workspace-root config.
  * 3. Sole loaded config inside `workspaceFolder` (e.g. `Server/mod.watch.jsonc`).
  * 4. Default `<workspaceFolder>/<defaultFilename>`.
@@ -107,17 +171,22 @@ export function resolveNearestWorkspaceConfigFile(options: {
   const wsRootKey = normalizeComparePath(wsRoot);
   const loadedByKey = new Map<string, string>();
   for (const file of loadedFiles) {
-    loadedByKey.set(normalizeComparePath(file), file);
+    if (isRegularNonSymlinkFileInsideRoot(file, wsRoot)) {
+      loadedByKey.set(normalizeComparePath(file), file);
+    }
   }
 
   const findInDir = (dir: string): string | null => {
+    if (hasHiddenOrSkippedRelativeSegment(dir, wsRoot)) {
+      return null;
+    }
     for (const filename of options.filenames) {
       const candidate = join(dir, filename);
       const loaded = loadedByKey.get(normalizeComparePath(candidate));
       if (loaded) {
         return loaded;
       }
-      if (existsSync(candidate)) {
+      if (isRegularNonSymlinkFileInsideRoot(candidate, wsRoot)) {
         return candidate;
       }
     }
@@ -156,8 +225,14 @@ export function resolveNearestWorkspaceConfigFile(options: {
   }
 
   const inFolderLoaded = loadedFiles.filter((file) => {
-    const depth = getRelativeDepthWithinRoot(dirname(resolve(file)), wsRoot);
-    return depth !== null && depth <= maxDepth;
+    const dir = dirname(resolve(file));
+    const depth = getRelativeDepthWithinRoot(dir, wsRoot);
+    return (
+      depth !== null &&
+      depth <= maxDepth &&
+      !hasHiddenOrSkippedRelativeSegment(dir, wsRoot) &&
+      isRegularNonSymlinkFileInsideRoot(file, wsRoot)
+    );
   });
   if (inFolderLoaded.length === 1 && inFolderLoaded[0]) {
     return inFolderLoaded[0];
@@ -468,12 +543,34 @@ function stripLinePrefixComments(text: string, allowSemicolon: boolean): string 
       }
       continue;
     }
-    if (ch === '#' || (allowSemicolon && ch === ';')) {
+    if (ch === '#') {
       while (i < len && text[i] !== '\n' && text[i] !== '\r') {
         out[i] = ' ';
         i++;
       }
       continue;
+    }
+    if (allowSemicolon && ch === ';') {
+      // Only treat `;` as a comment at line start (after optional whitespace) so BepInEx `.cfg`
+      // semicolon-delimited ID lists (`ItemIds = id1;id2`) stay intact.
+      let lineStart = true;
+      for (let j = i - 1; j >= 0; j--) {
+        const prev = text[j];
+        if (prev === '\n' || prev === '\r') {
+          break;
+        }
+        if (prev !== ' ' && prev !== '\t') {
+          lineStart = false;
+          break;
+        }
+      }
+      if (lineStart) {
+        while (i < len && text[i] !== '\n' && text[i] !== '\r') {
+          out[i] = ' ';
+          i++;
+        }
+        continue;
+      }
     }
     i++;
   }

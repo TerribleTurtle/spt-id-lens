@@ -1,10 +1,11 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { CompactIndex } from './compactIndex.js';
 import {
   hasSkippedDirectorySegment,
   isGeneratedSptDataDiffArtifact,
   isSkippedRelativeDir,
+  readUtf8FileCapped,
   scanMongoIdOccurrences,
   shouldSkipPathForDiagnostics,
 } from './scanner.js';
@@ -182,6 +183,8 @@ const EXTRA_WALK_SKIP_DIRS: ReadonlySet<string> = new Set([
   'tools',
 ]);
 
+export const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
+
 /**
  * Collects ModDeclaredIds across a workspace directory (skipping build/vendor/test/symlink dirs).
  */
@@ -192,16 +195,12 @@ export function collectWorkspaceSelfIds(
   const selfIds = new Set<string>();
   const files = discoverScannableWorkspaceFiles(rootDir, options);
   for (const filePath of files) {
-    try {
-      const text = readFileSync(filePath, 'utf8');
-      if (isGeneratedSptDataDiffArtifact(filePath, text)) {
-        continue;
-      }
-      for (const id of extractSelfIdsFromFile(filePath, text)) {
-        selfIds.add(id);
-      }
-    } catch {
-      // skip unreadable files
+    const text = readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
+    if (text === null || isGeneratedSptDataDiffArtifact(filePath, text)) {
+      continue;
+    }
+    for (const id of extractSelfIdsFromFile(filePath, text)) {
+      selfIds.add(id);
     }
   }
   return selfIds;
@@ -303,18 +302,14 @@ export function scanWorkspaceFoldersForDiagnostics(
   const loadedFiles: Array<{ filePath: string; workspaceRoot: string; text: string }> = [];
   const workspaceSelfIds = new Set<string>();
   for (const { filePath, workspaceRoot } of discovered) {
-    try {
-      const override = normalizedOverrides?.get(normalizeOverrideKey(filePath));
-      const text = override ?? readFileSync(filePath, 'utf8');
-      if (isGeneratedSptDataDiffArtifact(filePath, text)) {
-        continue;
-      }
-      loadedFiles.push({ filePath, workspaceRoot, text });
-      for (const id of extractSelfIdsFromFile(filePath, text)) {
-        workspaceSelfIds.add(id);
-      }
-    } catch {
-      // ignore unreadable files
+    const override = normalizedOverrides?.get(normalizeOverrideKey(filePath));
+    const text = override ?? readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
+    if (text === null || isGeneratedSptDataDiffArtifact(filePath, text)) {
+      continue;
+    }
+    loadedFiles.push({ filePath, workspaceRoot, text });
+    for (const id of extractSelfIdsFromFile(filePath, text)) {
+      workspaceSelfIds.add(id);
     }
   }
 

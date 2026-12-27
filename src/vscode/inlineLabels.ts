@@ -237,7 +237,8 @@ export class InlineLabelsController implements vscode.Disposable {
     if (!target) {
       return [];
     }
-    return this.appliedLabelsByUri.get(target.toString()) ?? [];
+    const labels = this.appliedLabelsByUri.get(target.toString());
+    return labels ? labels.map((item) => ({ ...item })) : [];
   }
 
   public dispose(): void {

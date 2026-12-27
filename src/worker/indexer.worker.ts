@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { parentPort } from 'node:worker_threads';
 import {
   computeLiveSptFingerprint,
@@ -9,9 +10,9 @@ import {
   collectWorkspaceSelfIds,
   scanWorkspaceFoldersForDiagnostics,
 } from '../core/diagnosticsEngine.js';
-import { normalizeMongoId } from '../core/json.js';
+import { normalizeMongoId, type JsonRecord } from '../core/json.js';
 import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
-import { extractRawEntity } from '../core/rawEntityExtractor.js';
+import { extractRawEntity, parseSnapshotObject } from '../core/rawEntityExtractor.js';
 import {
   formatSnapshotLocaleWarning,
   loadFromSnapshot,
@@ -27,6 +28,64 @@ import type {
 let cachedCatalogIds: ReadonlySet<string> | null = null;
 let lastLoadedRequestId = -1;
 
+const RAW_SNAPSHOT_CACHE_TTL_MS = 30_000;
+let cachedRawSnapshot: {
+  key: string;
+  parsed: JsonRecord;
+  timer: ReturnType<typeof setTimeout>;
+} | null = null;
+let inFlightSnapshotParse: {
+  key: string;
+  promise: Promise<JsonRecord>;
+} | null = null;
+
+function clearCachedRawSnapshot(): void {
+  if (cachedRawSnapshot) {
+    clearTimeout(cachedRawSnapshot.timer);
+    cachedRawSnapshot = null;
+  }
+}
+
+function getSnapshotCacheKey(snapshotPath: string): string {
+  try {
+    const st = statSync(snapshotPath);
+    return `${snapshotPath}|${st.size}|${Math.trunc(st.mtimeMs)}`;
+  } catch {
+    return snapshotPath;
+  }
+}
+
+async function getCachedOrParseSnapshot(snapshotPath: string): Promise<JsonRecord> {
+  const key = getSnapshotCacheKey(snapshotPath);
+  if (cachedRawSnapshot && cachedRawSnapshot.key === key) {
+    clearTimeout(cachedRawSnapshot.timer);
+    cachedRawSnapshot.timer = setTimeout(clearCachedRawSnapshot, RAW_SNAPSHOT_CACHE_TTL_MS);
+    cachedRawSnapshot.timer.unref?.();
+    return cachedRawSnapshot.parsed;
+  }
+
+  if (inFlightSnapshotParse && inFlightSnapshotParse.key === key) {
+    return inFlightSnapshotParse.promise;
+  }
+
+  const promise = parseSnapshotObject(snapshotPath)
+    .then((parsed) => {
+      clearCachedRawSnapshot();
+      const timer = setTimeout(clearCachedRawSnapshot, RAW_SNAPSHOT_CACHE_TTL_MS);
+      timer.unref?.();
+      cachedRawSnapshot = { key, parsed, timer };
+      return parsed;
+    })
+    .finally(() => {
+      if (inFlightSnapshotParse?.promise === promise) {
+        inFlightSnapshotParse = null;
+      }
+    });
+
+  inFlightSnapshotParse = { key, promise };
+  return promise;
+}
+
 function recordLoadedCatalog(requestId: number, payload: SerializedIndexPayload): void {
   if (requestId < lastLoadedRequestId) {
     return;
@@ -37,11 +96,14 @@ function recordLoadedCatalog(requestId: number, payload: SerializedIndexPayload)
   }
   cachedCatalogIds = next;
   lastLoadedRequestId = requestId;
+  clearCachedRawSnapshot();
 }
 
 export function resetWorkerCatalogCacheForTest(): void {
   cachedCatalogIds = null;
   lastLoadedRequestId = -1;
+  clearCachedRawSnapshot();
+  inFlightSnapshotParse = null;
 }
 
 export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerResponse> {
@@ -140,7 +202,16 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
 
   if (req.type === 'extractRawEntity') {
     try {
-      const extracted = await extractRawEntity(req.sourcePath, req.id, req.kind, req.hint);
+      const source = detectDataSource(req.sourcePath);
+      const preParsedSnapshot =
+        source.kind === 'snapshot' ? await getCachedOrParseSnapshot(source.rootPath) : undefined;
+      const extracted = await extractRawEntity(
+        req.sourcePath,
+        req.id,
+        req.kind,
+        req.hint,
+        preParsedSnapshot
+      );
       return {
         type: 'rawEntity',
         requestId: req.requestId,

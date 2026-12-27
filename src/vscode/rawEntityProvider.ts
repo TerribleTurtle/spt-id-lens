@@ -28,7 +28,7 @@ export class RawEntityContentProvider
     this.disposables.push(
       this.changeEmitter,
       this.client.onDidChangeStatus((status) => {
-        if (status.state !== 'ready') {
+        if (status.state === 'loading') {
           return;
         }
         for (const doc of vscode.workspace.textDocuments) {

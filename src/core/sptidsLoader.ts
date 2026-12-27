@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   applyEdits,
@@ -8,8 +8,15 @@ import {
   type ParseError,
 } from 'jsonc-parser';
 import { getNonEmptyString, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
-import { isSkippedRelativeDir, resolveNearestWorkspaceConfigFile } from './scanner.js';
+import {
+  isRegularNonSymlinkFileInsideRoot,
+  isSkippedRelativeDir,
+  readUtf8FileCapped,
+  resolveNearestWorkspaceConfigFile,
+} from './scanner.js';
 import { ENTITY_KIND_LABELS, type CompactEntity, type EntityKind } from './types.js';
+
+const MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024;
 
 export const SPTIDS_FILENAMES: readonly string[] = [
   '.sptids',
@@ -229,7 +236,13 @@ export function loadWorkspaceSptIds(
       try {
         const overrideKey =
           process.platform === 'win32' ? fullPath.toLowerCase() : fullPath;
-        const text = openFileOverrides?.get(overrideKey) ?? readFileSync(fullPath, 'utf8');
+        const text =
+          openFileOverrides?.get(overrideKey) ??
+          readUtf8FileCapped(fullPath, MAX_CONFIG_FILE_BYTES);
+        if (text === null) {
+          warnings.push(`Skipped ${fullPath}: file is a symlink, unreadable, or exceeds 2 MB.`);
+          continue;
+        }
         const parsed = parseSptIdsText(text, fullPath);
         for (const [id, entity] of parsed) {
           entities.set(id, entity);
@@ -248,7 +261,7 @@ export function loadWorkspaceSptIds(
 export function findPreferredSptIdsFile(workspaceFolder: string): string {
   for (const filename of SPTIDS_FILENAMES) {
     const candidate = join(workspaceFolder, filename);
-    if (existsSync(candidate)) {
+    if (isRegularNonSymlinkFileInsideRoot(candidate, workspaceFolder)) {
       return candidate;
     }
   }

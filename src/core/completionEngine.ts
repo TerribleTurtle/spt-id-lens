@@ -242,14 +242,24 @@ function maskStringBrackets(commentStripped: string, ext: string): string {
 }
 
 const DICT_KEY_BRACKET_RE = /(?:^|[{,])\s*\[\s*$/;
+const MAX_REGEX_PREFIX_WINDOW = 512;
+const MAX_LOOKBACK_LINE_CHARS = 2_000;
 
 function findEnclosingContainerContext(
   linesBefore: readonly string[],
   beforeQuoteOnLine: string,
   ext = '.jsonc'
 ): { key: string; preferredKind?: EntityKind } | null {
-  // Scan backwards up to 250 comment/string-stripped lines tracking bracket & brace depth
-  const joined = [...linesBefore.slice(-MAX_ARRAY_LOOKBACK_LINES), beforeQuoteOnLine].join('\n');
+  // Scan backwards up to 250 comment/string-stripped lines tracking bracket & brace depth,
+  // skipping oversized minified lines and slicing regex prefixes to a bounded window.
+  const boundedLinesBefore = linesBefore
+    .slice(-MAX_ARRAY_LOOKBACK_LINES)
+    .map((line) => (line.length > MAX_LOOKBACK_LINE_CHARS ? '' : line));
+  const boundedCurrentPrefix =
+    beforeQuoteOnLine.length > MAX_LOOKBACK_LINE_CHARS
+      ? beforeQuoteOnLine.slice(-MAX_LOOKBACK_LINE_CHARS)
+      : beforeQuoteOnLine;
+  const joined = [...boundedLinesBefore, boundedCurrentPrefix].join('\n');
   const stripped = stripCommentsPreservingPositions(joined, ext);
   const masked = maskStringBrackets(stripped, ext);
   const combined = masked.split('\n');
@@ -265,7 +275,7 @@ function findEnclosingContainerContext(
         bracketDepth++;
       } else if (ch === '[') {
         if (bracketDepth === 0 && braceDepth === 0) {
-          const prefixUpToBracket = line.slice(0, ci + 1);
+          const prefixUpToBracket = line.slice(Math.max(0, ci + 1 - MAX_REGEX_PREFIX_WINDOW), ci + 1);
           const arrMatch = ENCLOSING_ARRAY_KEY_RE.exec(prefixUpToBracket);
           if (arrMatch?.[1]) {
             const keyLower = arrMatch[1].toLowerCase();
@@ -294,7 +304,7 @@ function findEnclosingContainerContext(
         if (braceDepth > 0) {
           braceDepth--;
         } else if (bracketDepth === 0) {
-          const prefixUpToBrace = line.slice(0, ci + 1);
+          const prefixUpToBrace = line.slice(Math.max(0, ci + 1 - MAX_REGEX_PREFIX_WINDOW), ci + 1);
           if (ENCLOSING_MONGO_COLLECTION_RE.test(prefixUpToBrace)) {
             return { key: 'MongoId' };
           }
@@ -360,9 +370,10 @@ export function analyzeCompletionContext(
     }
 
     const beforeQuote = beforeCursor.slice(0, quoteStartIdx);
+    const beforeQuoteWindow = beforeQuote.slice(-MAX_REGEX_PREFIX_WINDOW);
 
     // 1. Direct `"_tpl": "` / `traderId = "`
-    const directMatch = DIRECT_KEY_BEFORE_QUOTE_RE.exec(beforeQuote);
+    const directMatch = DIRECT_KEY_BEFORE_QUOTE_RE.exec(beforeQuoteWindow);
     if (directMatch?.[1]) {
       const keyLower = directMatch[1].toLowerCase();
       if (keyLower in SPT_ID_KEY_KIND_HINTS) {
@@ -380,8 +391,8 @@ export function analyzeCompletionContext(
 
     // 2. C# `new MongoId("`, `(MongoId)"`, `MongoId.Parse("`, `MongoId id = "`
     if (
-      MONGO_CTOR_BEFORE_QUOTE_RE.test(beforeQuote) ||
-      MONGO_CAST_OR_PARSE_BEFORE_QUOTE_RE.test(beforeQuote)
+      MONGO_CTOR_BEFORE_QUOTE_RE.test(beforeQuoteWindow) ||
+      MONGO_CAST_OR_PARSE_BEFORE_QUOTE_RE.test(beforeQuoteWindow)
     ) {
       return {
         isSptKeyContext: true,
@@ -395,7 +406,7 @@ export function analyzeCompletionContext(
 
     // 3. C# SPT table indexers & lookup methods (`Templates.Items["`, `GetQuests().ContainsKey("`, etc.)
     for (const pattern of CS_SPT_TABLE_INDEXER_PATTERNS) {
-      if (pattern.re.test(beforeQuote)) {
+      if (pattern.re.test(beforeQuoteWindow)) {
         return {
           isSptKeyContext: true,
           inQuotes: true,
@@ -409,7 +420,7 @@ export function analyzeCompletionContext(
     }
 
     // 4. C# known SPT ID collection `.Contains("` / `.Add("` / `.Remove("` / `.ContainsKey("` / `.TryGetValue("`
-    const collMethodMatch = CS_SPT_COLLECTION_METHOD_RE.exec(beforeQuote);
+    const collMethodMatch = CS_SPT_COLLECTION_METHOD_RE.exec(beforeQuoteWindow);
     if (collMethodMatch?.[1]) {
       const collLower = collMethodMatch[1].toLowerCase();
       if (collLower in SPT_CSHARP_COLLECTION_HINTS) {
@@ -426,7 +437,7 @@ export function analyzeCompletionContext(
     }
 
     // 5. C# known SPT ID property comparison (`item.Template == "`, `item.Parent.Equals("`)
-    const compMatch = CS_SPT_COMPARISON_RE.exec(beforeQuote);
+    const compMatch = CS_SPT_COMPARISON_RE.exec(beforeQuoteWindow);
     if (compMatch?.[1]) {
       const propLower = compMatch[1].toLowerCase();
       if (propLower in SPT_CSHARP_COLLECTION_HINTS) {

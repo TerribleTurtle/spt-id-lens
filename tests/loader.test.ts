@@ -1213,4 +1213,80 @@ describe('Kind-routed raw SPT JSON extraction, virtual URIs & scoped hover actio
     const plainMd = formatHoverMarkdown(itemEntity, { locale: 'en' });
     expect(plainMd).not.toContain('command:');
   });
+
+  it('rejects path-traversal locales, tolerates corrupt sibling files, and caps oversized rawJson', async () => {
+    // 1. Path-traversal locale must be rejected safely without reading outside locales/global/
+    const source = detectDataSource(FIXTURE_SPT50);
+    const resolved = resolveSptDataPaths(source.rootPath)!;
+    const traversalPayload = loadFromSptData(source, resolved, '../../templates/prices');
+    expect(traversalPayload.summary.locale).toBe('en');
+    expect(
+      traversalPayload.summary.warnings.some((w) => w.includes('Invalid locale'))
+    ).toBe(true);
+
+    // 2. Corrupt sibling file in configs/ must not abort searching remaining valid configs
+    const isolated = makeTempDir('spt-raw-sibling-');
+    cpSync(FIXTURE_SPT50, isolated, { recursive: true });
+    writeFileSync(
+      join(isolated, 'SPT_Data', 'configs', '000_corrupt.json'),
+      '{ CORRUPT SIBLING CONFIG',
+      'utf8'
+    );
+    const cfgRes = await extractRawEntity(isolated, '900000000000000000000001', 'config');
+    expect(cfgRes.found).toBe(true);
+    expect(cfgRes.sourceRelPath).toBe('configs/item.json');
+
+    // 3. Oversized rawJson output is bounded & annotated, and concurrent worker snapshot calls coalesce cleanly
+    const snapDir = makeTempDir('spt-raw-cap-');
+    const snapPath = join(snapDir, 'big.v2.json.gz');
+    const hugeBlob = 'x'.repeat(8_600_000);
+    const snapObj = {
+      schemaVersion: 2,
+      locales: { '100000000000000000000002 Name': 'Huge Item' },
+      items: {
+        '100000000000000000000002': {
+          id: '100000000000000000000002',
+          name: 'Huge_Item',
+          type: 'Item',
+          props: { Blob: hugeBlob },
+        },
+        '100000000000000000000005': {
+          id: '100000000000000000000005',
+          name: 'Small_Item',
+          type: 'Item',
+        },
+      },
+    };
+    writeFileSync(snapPath, gzipSync(Buffer.from(JSON.stringify(snapObj), 'utf8')));
+
+    resetWorkerCatalogCacheForTest();
+    const [r1, r2] = await Promise.all([
+      handleWorkerRequest({
+        type: 'extractRawEntity',
+        requestId: 101,
+        sourcePath: snapPath,
+        id: '100000000000000000000002',
+        kind: 'item',
+      }),
+      handleWorkerRequest({
+        type: 'extractRawEntity',
+        requestId: 102,
+        sourcePath: snapPath,
+        id: '100000000000000000000005',
+        kind: 'item',
+      }),
+    ]);
+
+    expect(r1.type).toBe('rawEntity');
+    if (r1.type === 'rawEntity') {
+      expect(r1.found).toBe(true);
+      expect(r1.rawJson).toContain('Output truncated');
+      expect(Buffer.byteLength(r1.rawJson ?? '', 'utf8')).toBeLessThan(8_600_000);
+    }
+    expect(r2.type).toBe('rawEntity');
+    if (r2.type === 'rawEntity') {
+      expect(r2.found).toBe(true);
+      expect(r2.rawJson).toContain('"Small_Item"');
+    }
+  });
 });

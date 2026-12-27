@@ -37,6 +37,12 @@ function readOptionalJsonc(filePath: string, warnings: string[]): unknown {
   }
 }
 
+const SAFE_LOCALE_CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+export function isSafeLocaleCode(locale: string): boolean {
+  return SAFE_LOCALE_CODE_RE.test(locale);
+}
+
 function loadSingleLocale(
   databaseDir: string,
   requestedLocale: string,
@@ -46,30 +52,42 @@ function loadSingleLocale(
   const localeMap = new Map<string, string>();
   const normalizedReq = requestedLocale.trim() || 'en';
   const localesDir = join(databaseDir, 'locales', 'global');
+  const enFile = join(localesDir, 'en.json');
 
   let activeLocale = normalizedReq;
-  let targetFile = join(localesDir, `${normalizedReq}.json`);
+  let targetFile: string | null = null;
 
-  if (!existsSync(targetFile)) {
-    // Case-insensitive match against availableLocales
+  if (!isSafeLocaleCode(normalizedReq)) {
+    warnings.push(
+      `Invalid locale "${normalizedReq}" rejected; fell back to "en".`
+    );
+    activeLocale = 'en';
+    targetFile = existsSync(enFile) ? enFile : null;
+  } else {
     const matched = availableLocales.find(
-      (loc) => loc.toLowerCase() === normalizedReq.toLowerCase()
+      (loc) => loc.toLowerCase() === normalizedReq.toLowerCase() && isSafeLocaleCode(loc)
     );
     if (matched) {
       activeLocale = matched;
       targetFile = join(localesDir, `${matched}.json`);
     } else {
-      const enFile = join(localesDir, 'en.json');
-      if (normalizedReq.toLowerCase() !== 'en' && existsSync(enFile)) {
+      const directFile = join(localesDir, `${normalizedReq}.json`);
+      if (availableLocales.length === 0 && existsSync(directFile)) {
+        targetFile = directFile;
+      } else if (normalizedReq.toLowerCase() !== 'en' && existsSync(enFile)) {
         warnings.push(
           `Locale "${normalizedReq}" not found; fell back to "en".`
         );
         activeLocale = 'en';
         targetFile = enFile;
-      } else {
-        return { activeLocale, localeMap };
+      } else if (existsSync(directFile)) {
+        targetFile = directFile;
       }
     }
+  }
+
+  if (!targetFile) {
+    return { activeLocale, localeMap };
   }
 
   const raw = readOptionalJsonc(targetFile, warnings);

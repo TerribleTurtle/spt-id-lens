@@ -1,10 +1,19 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
 import { getArray, getNumber, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
-import { isSkippedRelativeDir, resolveNearestWorkspaceConfigFile } from './scanner.js';
+import {
+  isSkippedRelativeDir,
+  readUtf8FileCapped,
+  resolveNearestWorkspaceConfigFile,
+} from './scanner.js';
 
 export const WATCH_PROFILE_FILENAME = 'mod.watch.jsonc';
+const MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024;
+
+export function isWatchProfileFilename(filePath: string): boolean {
+  return basename(filePath).toLowerCase() === WATCH_PROFILE_FILENAME;
+}
 export const WATCH_PROFILE_V2_SCHEMA_URI =
   'https://raw.githubusercontent.com/TerribleTurtle/spt-data-diff/main/schemas/watch-profile.v2.schema.json';
 
@@ -162,7 +171,13 @@ export function loadWorkspaceWatchProfiles(
       try {
         const overrideKey =
           process.platform === 'win32' ? fullPath.toLowerCase() : fullPath;
-        const text = openFileOverrides?.get(overrideKey) ?? readFileSync(fullPath, 'utf8');
+        const text =
+          openFileOverrides?.get(overrideKey) ??
+          readUtf8FileCapped(fullPath, MAX_CONFIG_FILE_BYTES);
+        if (text === null) {
+          warnings.push(`Skipped ${fullPath}: file is a symlink, unreadable, or exceeds 2 MB.`);
+          continue;
+        }
         const profile = parseWatchProfileText(text, fullPath);
         for (const id of profile.watchedIds) {
           watchedIds.add(id);

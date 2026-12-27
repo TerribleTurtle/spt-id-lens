@@ -666,4 +666,27 @@ describe('False-positive guards, self-IDs, and precedence', () => {
       })
     ).toEqual([]);
   });
+
+  it('preserves BepInEx .cfg mid-line semicolon ID lists and rejects non-declaration self-ID expressions', () => {
+    const cfgText = [
+      '; ffffffffffff000000000001 line-start comment must be stripped',
+      '  ; ffffffffffff000000000002 indented semicolon comment must be stripped',
+      'ItemIds = 100000000000000000000002;100000000000000000000003',
+    ].join('\n');
+    const cfgIds = scanMongoIdOccurrences(cfgText, '.cfg').map((o) => o.id);
+    expect(cfgIds).toEqual(['100000000000000000000002', '100000000000000000000003']);
+
+    // Self-ID regex must not swallow concatenation or ternary branches via whitespace backtracking
+    const tsCode = [
+      'const realDecl = { newId: "cccccccccccc000000000011" };',
+      'const concatExpr = newId = "cccccccccccc000000000012" + suffix;',
+      'const ternaryExpr = flag ? _id : "cccccccccccc000000000013";',
+      `const hugeLine = "${'x'.repeat(2_500)}"; newId = "cccccccccccc000000000014";`,
+    ].join('\n');
+    const selfIds = extractCodeSelfIds(tsCode, '.ts');
+    expect(selfIds.has('cccccccccccc000000000011')).toBe(true);
+    expect(selfIds.has('cccccccccccc000000000012')).toBe(false);
+    expect(selfIds.has('cccccccccccc000000000013')).toBe(false);
+    expect(selfIds.has('cccccccccccc000000000014')).toBe(false);
+  });
 });

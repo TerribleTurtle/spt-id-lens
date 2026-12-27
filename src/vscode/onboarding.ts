@@ -64,6 +64,25 @@ export function readSettings(resource?: vscode.Uri): ExtensionSettings {
 }
 
 /**
+ * Reads `sptIdLens.dataSource` strictly from Workspace or that specific WorkspaceFolder scope
+ * (never Global/User scope and never a sibling folder's `workspaceFolderValue`).
+ */
+export function readWorkspaceDataSourceForFolder(folderUri: vscode.Uri): string | undefined {
+  const folderInspect = vscode.workspace
+    .getConfiguration('sptIdLens', folderUri)
+    .inspect<string>('dataSource');
+  const folderVal = folderInspect?.workspaceFolderValue?.trim();
+  if (folderVal) {
+    return folderVal;
+  }
+  const wsVal = folderInspect?.workspaceValue?.trim();
+  if (wsVal) {
+    return wsVal;
+  }
+  return undefined;
+}
+
+/**
  * Reads `sptIdLens.dataSource` strictly from Workspace or WorkspaceFolder scopes
  * (never Global/User scope) so a user-wide data source never turns on SPT diagnostics
  * in unrelated non-SPT workspaces.

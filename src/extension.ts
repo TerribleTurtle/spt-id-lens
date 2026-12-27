@@ -88,7 +88,7 @@ let activeClient: IndexClient | undefined;
 async function runGenerateMongoId(): Promise<void> {
   const editor = vscode.window.activeTextEditor;
   if (editor) {
-    await editor.edit((editBuilder) => {
+    const applied = await editor.edit((editBuilder) => {
       for (const sel of editor.selections) {
         const id = generateMongoId();
         if (sel.isEmpty) {
@@ -98,7 +98,9 @@ async function runGenerateMongoId(): Promise<void> {
         }
       }
     });
-    return;
+    if (applied) {
+      return;
+    }
   }
 
   const id = generateMongoId();

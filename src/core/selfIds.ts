@@ -1,6 +1,6 @@
 import { extname } from 'node:path';
 import { isRecord, normalizeMongoId, parseJsoncText } from './json.js';
-import { stripCommentsPreservingPositions } from './scanner.js';
+import { MAX_SCAN_LINE_LENGTH, stripCommentsPreservingPositions } from './scanner.js';
 
 const JSON_IDENTITY_KEYS = new Set([
   '_id',
@@ -86,7 +86,20 @@ export function extractJsonSelfIds(text: string, sourceLabel = '<json>'): Set<st
 //  - Quoted keys `"_id": "..."`, `'newId': '...'`
 //  - RHS: string literal ("...", @"...", @$"...", $@"...", """...""", '...', `...`), new [ns.]MongoId("..."), C# new("...")
 const CODE_SELF_ID_ASSIGN_RE =
-  /(?:^|[^\w$])(?:["'`])?(?:NewId|newId|CustomId|customId|_id)(?:["'`])?(?:\s*\??\s*:\s*[A-Za-z0-9_<>.?[\]|,\s]+)?(?:\s*\{[^{}]*\})?\s*(?:=|:)\s*(?:new(?:\s+(?:global::)?(?:[A-Za-z_]\w*\.)*MongoId)?\s*\(\s*)?(?:\$*"""([0-9a-fA-F]{24})"""|(?:@\$|\$@|@|\$)?"([0-9a-fA-F]{24})"|'([0-9a-fA-F]{24})'|`([0-9a-fA-F]{24})`)(?:\s*\))?(?=\s*(?![=!+?]))/gm;
+  /(?:^|[^\w$])(?:["'`])?(?:NewId|newId|CustomId|customId|_id)(?:["'`])?(?:\s*\??\s*:\s*[A-Za-z0-9_<>.?[\]|,\s]+)?(?:\s*\{[^{}]*\})?\s*(?:=|:)\s*(?:new(?:\s+(?:global::)?(?:[A-Za-z_]\w*\.)*MongoId)?\s*\(\s*)?(?:\$*"""([0-9a-fA-F]{24})"""|(?:@\$|\$@|@|\$)?"([0-9a-fA-F]{24})"|'([0-9a-fA-F]{24})'|`([0-9a-fA-F]{24})`)(?:\s*\))?/gm;
+
+function blankOversizedLines(text: string): string {
+  const lines = text.split('\n');
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? '';
+    if (line.length > MAX_SCAN_LINE_LENGTH) {
+      lines[i] = '';
+      changed = true;
+    }
+  }
+  return changed ? lines.join('\n') : text;
+}
 
 /**
  * Extracts self-declared custom 24-hex IDs from C#/TS/JS code
@@ -94,12 +107,13 @@ const CODE_SELF_ID_ASSIGN_RE =
  */
 export function extractCodeSelfIds(text: string, ext: string): Set<string> {
   const ids = new Set<string>();
-  const stripped = stripCommentsPreservingPositions(text, ext);
+  const boundedText = blankOversizedLines(text);
+  const stripped = stripCommentsPreservingPositions(boundedText, ext);
 
   CODE_SELF_ID_ASSIGN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = CODE_SELF_ID_ASSIGN_RE.exec(stripped)) !== null) {
-    // Reject `==` comparisons (check char immediately before `=` isn't `=`, `!`, `<`, `>`)
+    // Reject `==` / `!=` / `<=` / `>=` comparisons
     const fullMatch = match[0];
     const eqIdx = fullMatch.indexOf('=');
     if (eqIdx > 0) {
@@ -108,7 +122,30 @@ export function extractCodeSelfIds(text: string, ext: string): Set<string> {
         continue;
       }
     }
-    // Also ensure after closing quote/paren isn't `=`/`!`/`+`/`?` (already guarded by lookahead)
+    // Reject ternary branches (`cond ? _id : "deadbeef..."`) where `:` precedes the match
+    // on an expression that isn't a key-value literal, and reject trailing operators (`=`, `!`, `+`, `?`)
+    // without non-atomic whitespace lookahead backtracking.
+    let afterIdx = match.index + fullMatch.length;
+    while (afterIdx < stripped.length && /\s/.test(stripped.charAt(afterIdx))) {
+      afterIdx++;
+    }
+    const nextNonWs = stripped.charAt(afterIdx);
+    if (nextNonWs === '=' || nextNonWs === '!' || nextNonWs === '+' || nextNonWs === '?') {
+      continue;
+    }
+
+    // Reject ternary `cond ? _id : "id"` without rejecting optional chaining `?.` or nullish `??`
+    const lineStart = stripped.lastIndexOf('\n', match.index) + 1;
+    const beforeOnLine = stripped.slice(lineStart, match.index);
+    if (
+      fullMatch.includes(':') &&
+      !fullMatch.includes('=') &&
+      /(?:^|[^?])\?(?![.?])/.test(beforeOnLine) &&
+      !beforeOnLine.includes('{')
+    ) {
+      continue;
+    }
+
     const captured = match[1] ?? match[2] ?? match[3] ?? match[4];
     const norm = normalizeMongoId(captured);
     if (norm) {

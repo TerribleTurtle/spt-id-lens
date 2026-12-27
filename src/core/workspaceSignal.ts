@@ -1,6 +1,12 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { isSkippedRelativeDir } from './scanner.js';
+import {
+  isRegularNonSymlinkFileInsideRoot,
+  isSkippedRelativeDir,
+  readUtf8FileCapped,
+} from './scanner.js';
+
+const MAX_SIGNAL_FILE_BYTES = 512 * 1024;
 
 export interface WorkspaceSignalResult {
   isSptWorkspace: boolean;
@@ -222,14 +228,14 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
       }
     }
 
-    // Check root markers first
+    // Check root markers first (regular non-symlink files inside folder only)
     const rootSptids = ['.sptids', '.sptids.json', '.sptids.jsonc'];
     for (const name of rootSptids) {
-      if (existsSync(join(folder, name))) {
+      if (isRegularNonSymlinkFileInsideRoot(join(folder, name), folder)) {
         addReason(name);
       }
     }
-    if (existsSync(join(folder, 'mod.watch.jsonc'))) {
+    if (isRegularNonSymlinkFileInsideRoot(join(folder, 'mod.watch.jsonc'), folder)) {
       addReason('mod.watch.jsonc');
     }
 
@@ -253,22 +259,14 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
       } else if (lower.endsWith('mod.watch.jsonc')) {
         addReason('mod.watch.jsonc');
       } else if (lower.endsWith('.csproj')) {
-        try {
-          const text = readFileSync(filePath, 'utf8');
-          if (CSPROJ_MARKER_RE.test(text)) {
-            addReason('.csproj (SPT)');
-          }
-        } catch {
-          // ignore unreadable file
+        const text = readUtf8FileCapped(filePath, MAX_SIGNAL_FILE_BYTES);
+        if (text !== null && CSPROJ_MARKER_RE.test(text)) {
+          addReason('.csproj (SPT)');
         }
       } else if (lower.endsWith('package.json')) {
-        try {
-          const text = readFileSync(filePath, 'utf8');
-          if (PKG_MARKER_RE.test(text)) {
-            addReason('package.json (@spt)');
-          }
-        } catch {
-          // ignore unreadable file
+        const text = readUtf8FileCapped(filePath, MAX_SIGNAL_FILE_BYTES);
+        if (text !== null && PKG_MARKER_RE.test(text)) {
+          addReason('package.json (@spt)');
         }
       }
     }

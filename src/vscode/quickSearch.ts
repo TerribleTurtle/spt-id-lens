@@ -1,3 +1,4 @@
+import { extname } from 'node:path';
 import * as vscode from 'vscode';
 import {
   BULK_PARENT_KINDS,
@@ -37,6 +38,11 @@ function getSelectionLeadingIndent(editor: vscode.TextEditor, sel: vscode.Select
   return m?.[1] ?? '';
 }
 
+function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
+  const ext = doc.uri.scheme === 'file' ? extname(doc.uri.fsPath).toLowerCase() : '';
+  return ext === '.json' || doc.languageId.toLowerCase() === 'json';
+}
+
 async function insertOrCopyText(
   text: string,
   clipboardNotice: string,
@@ -45,7 +51,7 @@ async function insertOrCopyText(
   const editor = vscode.window.activeTextEditor;
   if (editor) {
     let insertedSample = text;
-    await editor.edit((editBuilder) => {
+    const applied = await editor.edit((editBuilder) => {
       for (let i = 0; i < editor.selections.length; i++) {
         const sel = editor.selections[i]!;
         const value = perSelectionFormatter ? perSelectionFormatter(editor, sel) : text;
@@ -59,7 +65,9 @@ async function insertOrCopyText(
         }
       }
     });
-    return insertedSample;
+    if (applied) {
+      return insertedSample;
+    }
   }
 
   await vscode.env.clipboard.writeText(text);
@@ -75,7 +83,9 @@ async function insertOrCopyEntityId(entity: CompactEntity): Promise<string> {
 }
 
 async function insertOrCopyCommentedSnippet(entity: CompactEntity): Promise<string> {
-  const snippet = formatCommentedIdSnippet(entity);
+  const editor = vscode.window.activeTextEditor;
+  const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
+  const snippet = strictJson ? `"${entity.id}",` : formatCommentedIdSnippet(entity);
   return insertOrCopyText(
     snippet,
     `SPT ID Lens: Copied ${snippet} to clipboard.`
@@ -105,11 +115,20 @@ async function insertOrCopyDescendants(
     return fallbackText;
   }
 
+  const strictJson = isStrictJsonDocument(editor.document);
   const eol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+  const formatStrictJsonDescendants = (indent: string): string =>
+    descendants
+      .map((item, idx) => (idx === 0 ? `"${item.id}",` : `${indent}"${item.id}",`))
+      .join(eol);
+
   return insertOrCopyText(
-    fallbackText,
+    strictJson ? formatStrictJsonDescendants('') : fallbackText,
     `SPT ID Lens: Copied ${descendants.length} descendant ID(s) of ${entity.name} to clipboard.`,
-    (ed, sel) => formatBulkDescendantsSnippet(descendants, eol, getSelectionLeadingIndent(ed, sel))
+    (ed, sel) =>
+      strictJson
+        ? formatStrictJsonDescendants(getSelectionLeadingIndent(ed, sel))
+        : formatBulkDescendantsSnippet(descendants, eol, getSelectionLeadingIndent(ed, sel))
   );
 }
 

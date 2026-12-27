@@ -35,6 +35,8 @@ export interface InlineCommentAnnotationInput {
   ext: string;
   languageId?: string;
   entity: CompactEntity;
+  /** True when multi-line comment analysis indicates this token is already inside a comment. */
+  inComment?: boolean;
 }
 
 export interface InlineCommentAnnotationEdit {
@@ -71,7 +73,7 @@ export function canAnnotateWithLineComment(ext: string, languageId?: string): bo
 export function buildInlineCommentAnnotation(
   input: InlineCommentAnnotationInput
 ): InlineCommentAnnotationEdit | null {
-  if (!canAnnotateWithLineComment(input.ext, input.languageId)) {
+  if (input.inComment || !canAnnotateWithLineComment(input.ext, input.languageId)) {
     return null;
   }
   const effectiveExt = input.ext.trim().length > 0 ? input.ext : '.jsonc';
@@ -85,24 +87,40 @@ export function buildInlineCommentAnnotation(
     return null;
   }
 
-  // Skip if the line already has a trailing `//` comment after the token (outside string literals)
+  // Skip if the line already has a trailing `//` comment or an unclosed `/*` block comment
+  // after the token (outside string literals)
   const rawAfter = input.lineText.slice(input.tokenEndCol);
   const strippedAfter = stripped.slice(input.tokenEndCol);
+  let openBlockComment = false;
   for (let i = 0; i + 1 < rawAfter.length; i++) {
-    if (
-      rawAfter.charAt(i) === '/' &&
-      rawAfter.charAt(i + 1) === '/' &&
-      strippedAfter.charAt(i) === ' ' &&
-      strippedAfter.charAt(i + 1) === ' '
-    ) {
+    const ch = rawAfter.charAt(i);
+    const next = rawAfter.charAt(i + 1);
+    const isCommentChar =
+      strippedAfter.charAt(i) === ' ' && strippedAfter.charAt(i + 1) === ' ';
+    if (!openBlockComment && ch === '/' && next === '/' && isCommentChar) {
       return null;
     }
+    if (!openBlockComment && ch === '/' && next === '*' && isCommentChar) {
+      openBlockComment = true;
+      i++;
+      continue;
+    }
+    if (openBlockComment && ch === '*' && next === '/' && isCommentChar) {
+      openBlockComment = false;
+      i++;
+    }
+  }
+  if (openBlockComment) {
+    return null;
   }
 
   const rawLabel = (input.entity.name || input.entity.shortName || input.entity.id)
     .replace(/\s+/g, ' ')
+    .replace(/\*\//g, '* /')
     .trim();
-  const commentLabel = rawLabel.length > 80 ? `${rawLabel.slice(0, 77)}...` : rawLabel;
+  const commentLabel = (
+    rawLabel.length > 80 ? `${rawLabel.slice(0, 77)}...` : rawLabel
+  ).replace(/\*\//g, '* /');
   const separator =
     input.lineText.endsWith(' ') || input.lineText.endsWith('\t') ? '' : ' ';
 

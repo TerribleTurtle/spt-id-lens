@@ -1,16 +1,27 @@
 import * as vscode from 'vscode';
 import { shouldSkipPathForDiagnostics } from '../core/scanner.js';
-import { loadWorkspaceSptIds } from '../core/sptidsLoader.js';
+import { isSptIdsFilename, loadWorkspaceSptIds } from '../core/sptidsLoader.js';
 import type { CompactEntity } from '../core/types.js';
-import { loadWorkspaceWatchProfiles } from '../core/watchProfile.js';
+import { isWatchProfileFilename, loadWorkspaceWatchProfiles } from '../core/watchProfile.js';
 import { detectSptWorkspaceSignal, type WorkspaceSignalResult } from '../core/workspaceSignal.js';
 import type { IndexClient } from './indexClient.js';
-import { getWorkspaceFolderPaths, readWorkspaceScopedDataSource } from './onboarding.js';
+import {
+  getWorkspaceFolderPaths,
+  readWorkspaceDataSourceForFolder,
+  readWorkspaceScopedDataSource,
+} from './onboarding.js';
 
 const SELF_IDS_SAVE_DEBOUNCE_MS = 250;
+const CONFIG_DIRTY_DEBOUNCE_MS = 200;
+
+function normalizeFolderKey(fsPath: string): string {
+  const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
 
 export class WorkspaceContext implements vscode.Disposable {
   private signal: WorkspaceSignalResult = { isSptWorkspace: false, reasons: [] };
+  private sptFolders = new Map<string, string>();
   private customEntities = new Map<string, CompactEntity>();
   private watchedIds = new Set<string>();
   private watchedParents = new Set<string>();
@@ -21,6 +32,7 @@ export class WorkspaceContext implements vscode.Disposable {
   private selfIdsLoaded = false;
   private selfIdsGeneration = 0;
   private selfIdsTimer: ReturnType<typeof setTimeout> | undefined;
+  private configRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
 
   private readonly disposables: vscode.Disposable[] = [];
@@ -56,12 +68,28 @@ export class WorkspaceContext implements vscode.Disposable {
           scheduleReload();
         }
       }),
+      vscode.workspace.onDidChangeTextDocument((e) => {
+        if (
+          e.document.uri.scheme === 'file' &&
+          (isSptIdsFilename(e.document.uri.fsPath) || isWatchProfileFilename(e.document.uri.fsPath))
+        ) {
+          this.scheduleConfigRefresh();
+        }
+      }),
+      vscode.workspace.onDidCloseTextDocument((doc) => {
+        if (
+          doc.uri.scheme === 'file' &&
+          (isSptIdsFilename(doc.uri.fsPath) || isWatchProfileFilename(doc.uri.fsPath))
+        ) {
+          this.scheduleConfigRefresh();
+        }
+      }),
       vscode.workspace.onDidSaveTextDocument((doc) => {
         if (doc.uri.scheme !== 'file' || !this.signal.isSptWorkspace) {
           return;
         }
         const wsFolder = vscode.workspace.getWorkspaceFolder(doc.uri);
-        if (!wsFolder) {
+        if (!wsFolder || !this.isSptFolder(wsFolder.uri.fsPath)) {
           return;
         }
         if (shouldSkipPathForDiagnostics(doc.uri.fsPath, wsFolder.uri.fsPath)) {
@@ -80,13 +108,49 @@ export class WorkspaceContext implements vscode.Disposable {
       return;
     }
 
-    const folders = getWorkspaceFolderPaths();
+    const wsFolders = vscode.workspace.workspaceFolders ?? [];
+    const folders = wsFolders.map((f) => f.uri.fsPath);
+    const prevSptKeys = new Set(this.sptFolders.keys());
     const wasSptWorkspace = this.signal.isSptWorkspace;
 
-    this.signal = detectSptWorkspaceSignal({
-      workspaceFolders: folders,
-      configuredDataSource: readWorkspaceScopedDataSource(),
-    });
+    // Evaluate SPT workspace signals per workspace folder so a single SPT folder or
+    // folder-scoped dataSource never leaks warnings or self-ID crawls into non-SPT siblings.
+    const nextSptFolders = new Map<string, string>();
+    const combinedReasons: string[] = [];
+    const addCombinedReason = (reason: string): void => {
+      if (!combinedReasons.includes(reason)) {
+        combinedReasons.push(reason);
+      }
+    };
+
+    if (wsFolders.length === 0) {
+      const wsSignal = detectSptWorkspaceSignal({
+        workspaceFolders: [],
+        configuredDataSource: readWorkspaceScopedDataSource(),
+      });
+      for (const r of wsSignal.reasons) {
+        addCombinedReason(r);
+      }
+    } else {
+      for (const wsFolder of wsFolders) {
+        const folderSignal = detectSptWorkspaceSignal({
+          workspaceFolders: [wsFolder.uri.fsPath],
+          configuredDataSource: readWorkspaceDataSourceForFolder(wsFolder.uri),
+        });
+        if (folderSignal.isSptWorkspace) {
+          nextSptFolders.set(normalizeFolderKey(wsFolder.uri.fsPath), wsFolder.uri.fsPath);
+          for (const r of folderSignal.reasons) {
+            addCombinedReason(r);
+          }
+        }
+      }
+    }
+
+    this.sptFolders = nextSptFolders;
+    this.signal = {
+      isSptWorkspace: combinedReasons.length > 0,
+      reasons: combinedReasons,
+    };
 
     // Honor open dirty buffers for .sptids* and mod.watch.jsonc so Quick Fixes
     // and unsaved edits take effect immediately without overwriting disk.
@@ -100,14 +164,15 @@ export class WorkspaceContext implements vscode.Disposable {
       openOverrides.set(key, doc.getText());
     }
 
-    const sptids = loadWorkspaceSptIds(folders, openOverrides);
+    const sptFolderList = this.getSptWorkspaceFolders();
+    const sptids = loadWorkspaceSptIds(sptFolderList, openOverrides);
     this.customEntities = sptids.entities;
     this.sptidsFiles = sptids.filesLoaded;
     for (const w of sptids.warnings) {
       this.output.appendLine(`[SPT ID Lens] ${w}`);
     }
 
-    const watch = loadWorkspaceWatchProfiles(folders, openOverrides);
+    const watch = loadWorkspaceWatchProfiles(sptFolderList, openOverrides);
     this.watchedIds = watch.watchedIds;
     this.watchedParents = watch.watchedParents;
     this.ignoredIds = watch.ignoredIds;
@@ -116,7 +181,11 @@ export class WorkspaceContext implements vscode.Disposable {
       this.output.appendLine(`[SPT ID Lens] ${w}`);
     }
 
-    if (!this.signal.isSptWorkspace || folders.length === 0) {
+    const sptFoldersChanged =
+      prevSptKeys.size !== nextSptFolders.size ||
+      [...nextSptFolders.keys()].some((k) => !prevSptKeys.has(k));
+
+    if (!this.signal.isSptWorkspace || sptFolderList.length === 0) {
       this.clearSelfIdsTimer();
       this.selfIdsGeneration++;
       this.selfIdsLoaded = false;
@@ -127,8 +196,8 @@ export class WorkspaceContext implements vscode.Disposable {
 
     this.changeEmitter.fire();
 
-    if (options.forceSelfIds || !wasSptWorkspace || !this.selfIdsLoaded) {
-      await this.refreshSelfIds(folders);
+    if (options.forceSelfIds || !wasSptWorkspace || !this.selfIdsLoaded || sptFoldersChanged) {
+      await this.refreshSelfIds(sptFolderList);
     }
   }
 
@@ -146,7 +215,7 @@ export class WorkspaceContext implements vscode.Disposable {
   public async refreshSelfIds(explicitFolders?: readonly string[]): Promise<void> {
     this.clearSelfIdsTimer();
     const gen = ++this.selfIdsGeneration;
-    const folders = explicitFolders ?? getWorkspaceFolderPaths();
+    const folders = explicitFolders ?? this.getSptWorkspaceFolders();
 
     if (this.disposed || !this.signal.isSptWorkspace || folders.length === 0) {
       this.selfIdsLoaded = false;
@@ -176,6 +245,24 @@ export class WorkspaceContext implements vscode.Disposable {
     }
   }
 
+  private scheduleConfigRefresh(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.clearConfigRefreshTimer();
+    this.configRefreshTimer = setTimeout(() => {
+      this.configRefreshTimer = undefined;
+      void this.refresh();
+    }, CONFIG_DIRTY_DEBOUNCE_MS);
+  }
+
+  private clearConfigRefreshTimer(): void {
+    if (this.configRefreshTimer !== undefined) {
+      clearTimeout(this.configRefreshTimer);
+      this.configRefreshTimer = undefined;
+    }
+  }
+
   private clearSelfIdsTimer(): void {
     if (this.selfIdsTimer !== undefined) {
       clearTimeout(this.selfIdsTimer);
@@ -189,6 +276,17 @@ export class WorkspaceContext implements vscode.Disposable {
 
   public isSptWorkspace(): boolean {
     return this.signal.isSptWorkspace;
+  }
+
+  public isSptFolder(folderPath: string): boolean {
+    return this.sptFolders.has(normalizeFolderKey(folderPath));
+  }
+
+  public getSptWorkspaceFolders(): string[] {
+    if (this.sptFolders.size > 0) {
+      return [...this.sptFolders.values()];
+    }
+    return this.signal.isSptWorkspace ? getWorkspaceFolderPaths() : [];
   }
 
   public getCustomEntities(): ReadonlyMap<string, CompactEntity> {
@@ -226,6 +324,7 @@ export class WorkspaceContext implements vscode.Disposable {
   public dispose(): void {
     this.disposed = true;
     this.clearSelfIdsTimer();
+    this.clearConfigRefreshTimer();
     this.selfIdsGeneration++;
     for (const d of this.disposables) {
       d.dispose();

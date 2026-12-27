@@ -270,8 +270,10 @@ function resolveParentRootIds(
 function sanitizeInlineCommentName(entity: CompactEntity): string {
   const raw = (entity.name || entity.shortName || entity.id)
     .replace(/\s+/g, ' ')
+    .replace(/\*\//g, '* /')
     .trim();
-  return raw.length > 80 ? `${raw.slice(0, 77)}...` : raw;
+  const truncated = raw.length > 80 ? `${raw.slice(0, 77)}...` : raw;
+  return truncated.replace(/\*\//g, '* /');
 }
 
 export function formatCommentedIdSnippet(entity: CompactEntity): string {

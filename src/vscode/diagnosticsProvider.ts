@@ -1,6 +1,9 @@
-import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
-import { evaluateFileDiagnostics } from '../core/diagnosticsEngine.js';
+import {
+  evaluateFileDiagnostics,
+  MAX_SCAN_FILE_BYTES,
+} from '../core/diagnosticsEngine.js';
+import { readUtf8FileCapped } from '../core/scanner.js';
 import { isSptIdsFilename } from '../core/sptidsLoader.js';
 import type { WorkspaceDiagnosticItem } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
@@ -62,11 +65,12 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
       vscode.workspace.onDidCloseTextDocument((doc) => {
         const key = doc.uri.toString();
         this.clearTimer(key);
+        if (this.lastScanSummary !== null && doc.uri.scheme === 'file') {
+          this.reevaluateClosedFileFromDisk(doc.uri);
+          return;
+        }
         if (this.workspaceScanUris.has(key)) {
-          if (doc.uri.scheme === 'file' && !existsSync(doc.uri.fsPath)) {
-            this.collection.delete(doc.uri);
-            this.workspaceScanUris.delete(key);
-          }
+          this.reevaluateClosedFileFromDisk(doc.uri);
           return;
         }
         this.collection.delete(doc.uri);
@@ -154,7 +158,8 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
       return null;
     }
 
-    if (!this.workspaceContext.isSptWorkspace()) {
+    const sptFolders = this.workspaceContext.getSptWorkspaceFolders();
+    if (!this.workspaceContext.isSptWorkspace() || sptFolders.length === 0) {
       if (!options.silent) {
         void vscode.window.showInformationMessage(
           'SPT ID Lens: No SPT workspace signal detected. Configure a workspace sptIdLens.dataSource or add .sptids.jsonc / mod.watch.jsonc to scan this workspace.'
@@ -163,7 +168,7 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
       return null;
     }
 
-    const enabledFolders = folders.filter(
+    const enabledFolders = sptFolders.filter(
       (folder) => readSettings(vscode.Uri.file(folder)).diagnosticsEnabled
     );
     if (enabledFolders.length === 0) {
@@ -291,13 +296,61 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     if (targetUri.scheme !== 'file') {
       return;
     }
-    const prefix = `${normalizeFsPrefix(targetUri.fsPath)}/`;
+    const targetPrefix = normalizeFsPrefix(targetUri.fsPath);
+    const dirPrefix = `${targetPrefix}/`;
     for (const [key, uri] of [...this.workspaceScanUris.entries()]) {
-      if (uri.scheme === 'file' && normalizeFsPrefix(uri.fsPath).startsWith(prefix)) {
+      if (uri.scheme !== 'file') {
+        continue;
+      }
+      const normUri = normalizeFsPrefix(uri.fsPath);
+      if (normUri === targetPrefix || normUri.startsWith(dirPrefix)) {
         this.collection.delete(uri);
         this.workspaceScanUris.delete(key);
       }
     }
+  }
+
+  private reevaluateClosedFileFromDisk(uri: vscode.Uri): void {
+    const key = uri.toString();
+    const index = this.client.getIndex();
+    const wsFolder = vscode.workspace.getWorkspaceFolder(uri);
+    if (
+      uri.scheme !== 'file' ||
+      !index ||
+      !wsFolder ||
+      !this.workspaceContext.isSptFolder(wsFolder.uri.fsPath) ||
+      !readSettings(uri).diagnosticsEnabled
+    ) {
+      this.collection.delete(uri);
+      this.workspaceScanUris.delete(key);
+      return;
+    }
+
+    const diskText = readUtf8FileCapped(uri.fsPath, MAX_SCAN_FILE_BYTES);
+    if (diskText === null) {
+      this.collection.delete(uri);
+      this.workspaceScanUris.delete(key);
+      return;
+    }
+
+    const rawDiags = evaluateFileDiagnostics({
+      filePath: uri.fsPath,
+      workspaceRoot: wsFolder.uri.fsPath,
+      text: diskText,
+      isSptWorkspace: true,
+      index,
+      customEntities: this.workspaceContext.getCustomEntities(),
+      ignoredIds: this.workspaceContext.getIgnoredIds(),
+      watchedIds: this.workspaceContext.getWatchedIds(),
+      workspaceSelfIds: this.workspaceContext.getWorkspaceSelfIds(),
+    });
+    if (rawDiags.length === 0) {
+      this.collection.delete(uri);
+      this.workspaceScanUris.delete(key);
+      return;
+    }
+    this.collection.set(uri, toVsDiagnostics(rawDiags));
+    this.workspaceScanUris.set(key, uri);
   }
 
   private setLastScanSummary(next: WorkspaceScanSummary | null): void {
@@ -332,7 +385,15 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     const settings = readSettings(doc.uri.scheme === 'file' ? doc.uri : undefined);
     const index = this.client.getIndex();
     const key = doc.uri.toString();
-    if (!settings.diagnosticsEnabled || !this.workspaceContext.isSptWorkspace() || !index) {
+
+    const wsFolder =
+      doc.uri.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(doc.uri) : undefined;
+    const allowedInWorkspace =
+      doc.uri.scheme === 'file'
+        ? wsFolder !== undefined && this.workspaceContext.isSptFolder(wsFolder.uri.fsPath)
+        : this.workspaceContext.isSptWorkspace();
+
+    if (!settings.diagnosticsEnabled || !allowedInWorkspace || !index) {
       this.collection.delete(doc.uri);
       this.workspaceScanUris.delete(key);
       return;
@@ -342,10 +403,7 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
       doc.uri.scheme === 'file'
         ? doc.uri.fsPath
         : `${doc.fileName}${resolveDocumentScanExt(doc)}`;
-    const workspaceRoot =
-      doc.uri.scheme === 'file'
-        ? vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath
-        : undefined;
+    const workspaceRoot = wsFolder?.uri.fsPath;
     const rawDiags = evaluateFileDiagnostics({
       filePath,
       workspaceRoot,

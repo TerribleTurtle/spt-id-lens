@@ -1,9 +1,13 @@
-import { existsSync } from 'node:fs';
-import { basename, dirname, extname } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { basename, dirname, extname, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { buildInlineCommentAnnotation } from '../core/annotateSelection.js';
 import { extractMongoIdAtColumn } from '../core/compactIndex.js';
 import { UNKNOWN_ID_DIAGNOSTIC_CODE } from '../core/diagnosticsEngine.js';
+import {
+  isPathContainedInRoot,
+  stripCommentsPreservingPositions,
+} from '../core/scanner.js';
 import { resolveTargetSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
 import {
   addIgnoredIdToWatchProfile,
@@ -101,6 +105,28 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
             document.uri.scheme === 'file' || document.uri.scheme === 'untitled';
           if (isEditableDoc) {
             const ext = document.uri.scheme === 'file' ? extname(document.uri.fsPath) : '';
+            const effectiveExt = ext.trim().length > 0 ? ext : '.jsonc';
+            let inComment = false;
+            if (range.start.line > 0 && document.lineCount <= 5_000) {
+              const prefixRange = new vscode.Range(
+                0,
+                0,
+                range.start.line,
+                lineText.length
+              );
+              const prefixText = document.getText(prefixRange);
+              if (prefixText.length <= 250_000) {
+                const strippedPrefix = stripCommentsPreservingPositions(
+                  prefixText,
+                  effectiveExt
+                );
+                const lastNl = strippedPrefix.lastIndexOf('\n');
+                const strippedLine = strippedPrefix.slice(lastNl + 1);
+                inComment =
+                  strippedLine.slice(token.startCol, token.endCol) !==
+                  lineText.slice(token.startCol, token.endCol);
+              }
+            }
             const commentEdit = buildInlineCommentAnnotation({
               lineText,
               tokenStartCol: token.startCol,
@@ -108,6 +134,7 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
               ext,
               languageId: document.languageId,
               entity,
+              inComment,
             });
             if (commentEdit) {
               const annotateAction = new vscode.CodeAction(
@@ -192,14 +219,36 @@ function resolveTargetFolder(docUri: vscode.Uri): string | null {
 /**
  * Applies a comment-safe text transformation through VS Code's WorkspaceEdit API so open
  * dirty buffers are never clobbered and Quick Fix edits remain undoable.
+ * Strictly refuses symlinks, directories, or paths resolving outside `workspaceRoot`.
  */
 async function applyWorkspaceJsoncUpdate(
   targetPath: string,
+  workspaceRoot: string,
   transform: (existingText: string | null) => string | null
 ): Promise<boolean> {
+  let exists = false;
+  try {
+    const st = lstatSync(targetPath);
+    if (st.isSymbolicLink() || !st.isFile() || !isPathContainedInRoot(targetPath, workspaceRoot)) {
+      throw new Error(
+        `Refused to modify "${targetPath}" (must be a regular non-symlink file inside the workspace).`
+      );
+    }
+    exists = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw err;
+    }
+    if (!isPathContainedInRoot(dirname(resolve(targetPath)), workspaceRoot)) {
+      throw new Error(
+        `Refused to create "${targetPath}" outside the workspace folder.`
+      );
+    }
+  }
+
   const targetUri = vscode.Uri.file(targetPath);
 
-  if (!existsSync(targetPath)) {
+  if (!exists) {
     const freshText = transform(null);
     if (freshText === null) {
       return false;
@@ -275,7 +324,7 @@ export function registerQuickFixCommands(
         workspaceContext.getLoadedSptIdsFiles()
       );
       try {
-        const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) =>
+        const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) =>
           upsertSptIdsEntry(existing, id, label.trim())
         );
         if (applied) {
@@ -306,7 +355,7 @@ export function registerQuickFixCommands(
         workspaceContext.getLoadedWatchProfileFiles()
       );
       try {
-        const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) => {
+        const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) => {
           const { updatedText, alreadyPresent } = addIgnoredIdToWatchProfile(existing, id);
           return alreadyPresent ? null : updatedText;
         });
@@ -342,7 +391,7 @@ export function registerQuickFixCommands(
       workspaceContext.getLoadedWatchProfileFiles()
     );
     try {
-      const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) => {
+      const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) => {
         const { updatedText, alreadyPresent } = addWatchedTargetToWatchProfile(
           existing,
           target,

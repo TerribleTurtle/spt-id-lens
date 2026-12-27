@@ -77,35 +77,36 @@ export function formatHoverMarkdown(
   entity: CompactEntity,
   options: { isSnapshot?: boolean; locale?: string; actions?: HoverActionOptions } = {}
 ): string {
-  const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
+  const kindLabel = sanitizeCodeSpan(ENTITY_KIND_LABELS[entity.kind] ?? entity.kind);
   const lines: string[] = [];
 
   const title = entity.shortName && entity.shortName !== entity.name
-    ? `**${escapeMd(entity.name)}** (${escapeMd(entity.shortName)})`
-    : `**${escapeMd(entity.name)}**`;
+    ? `**${escapeMdSingleLine(entity.name)}** (${escapeMdSingleLine(entity.shortName)})`
+    : `**${escapeMdSingleLine(entity.name)}**`;
   lines.push(`${title}  `);
 
-  const badges: string[] = [`\`${kindLabel}\``, `\`${entity.id}\``];
+  const badges: string[] = [`\`${kindLabel}\``, `\`${sanitizeCodeSpan(entity.id)}\``];
   if (entity.source === 'sptids') {
     badges.push('`.sptids`');
   } else if (options.isSnapshot) {
     badges.push('`Snapshot (English display names)`');
   } else if (options.locale && options.locale !== 'en') {
-    badges.push(`\`locale: ${escapeMd(options.locale)}\``);
+    badges.push(`\`locale: ${sanitizeCodeSpan(options.locale)}\``);
   }
   lines.push(badges.join(' · '));
 
   const detailRows: string[] = [];
   if (entity.parentName || entity.parentId) {
+    const safeParentId = sanitizeCodeSpan(entity.parentId ?? '');
     const parentText = entity.parentName
-      ? `${escapeMd(entity.parentName)} (\`${entity.parentId ?? ''}\`)`
-      : `\`${entity.parentId ?? ''}\``;
+      ? `${escapeMdSingleLine(entity.parentName)} (\`${safeParentId}\`)`
+      : `\`${safeParentId}\``;
     detailRows.push(`**Parent:** ${parentText}`);
   }
 
   if (entity.meta) {
     for (const [key, val] of Object.entries(entity.meta)) {
-      detailRows.push(`**${escapeMd(key)}:** ${escapeMd(String(val))}`);
+      detailRows.push(`**${escapeMdSingleLine(key)}:** ${escapeMdSingleLine(String(val))}`);
     }
   }
 
@@ -161,7 +162,15 @@ export function formatHoverMarkdown(
 }
 
 function escapeMd(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+\-.!|]/g, '\\$&');
+  return text.replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
+}
+
+function escapeMdSingleLine(text: string): string {
+  return escapeMd(text.replace(/[\r\n]+/g, ' ').trim());
+}
+
+function sanitizeCodeSpan(text: string): string {
+  return text.replace(/[\r\n`]+/g, ' ').trim();
 }
 
 const HEX_CHAR_RE = /[0-9a-fA-F]/;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
   buildInlineCommentAnnotation,
   canAnnotateWithLineComment,
@@ -553,5 +554,77 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
       text: ' // Test Carbines Mk1',
       commentLabel: 'Test Carbines Mk1',
     });
+
+    // Block-comment breakout & multi-line comment guards
+    const evilEntity = makeEntity(
+      '100000000000000000000002',
+      'item',
+      'Optic */ injected(); //',
+      'Opt'
+    );
+    const neutralized = buildInlineCommentAnnotation({
+      lineText: '  "_tpl": "100000000000000000000002",',
+      tokenStartCol: 11,
+      tokenEndCol: 35,
+      ext: '.jsonc',
+      languageId: 'jsonc',
+      entity: evilEntity,
+    });
+    expect(neutralized?.text).not.toContain('*/');
+    expect(neutralized?.text).toContain('* /');
+    expect(formatCommentedIdSnippet(evilEntity)).not.toContain('*/');
+
+    // Unclosed `/*` after token or multi-line `inComment: true` must bail out
+    expect(
+      buildInlineCommentAnnotation({
+        lineText: '  const x = "100000000000000000000002"; /* start',
+        tokenStartCol: 13,
+        tokenEndCol: 37,
+        ext: '.ts',
+        languageId: 'typescript',
+        entity: evilEntity,
+      })
+    ).toBeNull();
+    expect(
+      buildInlineCommentAnnotation({
+        lineText: '  "100000000000000000000002"',
+        tokenStartCol: 3,
+        tokenEndCol: 27,
+        ext: '.ts',
+        languageId: 'typescript',
+        entity: evilEntity,
+        inComment: true,
+      })
+    ).toBeNull();
+  });
+
+  it('escapes markdown autolinks, newlines, and code-span backticks in hover markdown and bounds autocomplete regex work', () => {
+    const hostileEntity: CompactEntity = {
+      id: '100000000000000000000002',
+      kind: 'item',
+      name: 'Name <http://2130706433/phish>\n### Injected ~~strike~~',
+      shortName: '<vscode://evil>',
+      parentId: '100000000000000000000001',
+      parentName: 'Parent\n<mailto:user@localhost>',
+      meta: { 'Key\nLine': 'Val <http://example.com>' },
+      description: 'Desc <http://2130706433/desc> ~~tilde~~',
+    };
+    const md = formatHoverMarkdown(hostileEntity, { locale: 'en`evil\nbreak' });
+    expect(md).toContain('\\<http://2130706433/phish\\>');
+    expect(md).toContain('\\<vscode://evil\\>');
+    expect(md).toContain('\\<mailto:user@localhost\\>');
+    expect(md).not.toMatch(/(?<!\\)</);
+    expect(md).not.toMatch(/(?<!\\)>/);
+    expect(md).not.toMatch(/(?<!\\)~/);
+    expect(md).not.toMatch(/^### /m);
+    expect(md).toContain('`locale: en evil break`');
+
+    // Autocomplete must stay linear/fast on 25k-char minified lines before `[` or `{`
+    const hugeLine = `${'a'.repeat(25_000)}[`;
+    const started = performance.now();
+    const ctx = analyzeCompletionContext([hugeLine], '  ""', 3, '.cs');
+    const elapsed = performance.now() - started;
+    expect(ctx.isSptKeyContext).toBe(false);
+    expect(elapsed).toBeLessThan(100);
   });
 });

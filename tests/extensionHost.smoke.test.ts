@@ -189,6 +189,15 @@ async function assertCoreSmoke(
   const generated = scratchDoc.getText().trim();
   assert.match(generated, /^[0-9a-f]{24}$/, `Expected valid 24-hex MongoId, got "${generated}"`);
 
+  // 8. Verify virtual spt-id-lens:// raw JSON viewer works (in both dev host and packaged .vsix)
+  const vsixRawUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON,
+    { id: '100000000000000000000002', kind: 'item' }
+  );
+  assert.equal(vsixRawUri?.toString(), 'spt-id-lens://entity/item/100000000000000000000002.jsonc');
+  const vsixRawDoc = await vscode.workspace.openTextDocument(vsixRawUri!);
+  assert.ok(vsixRawDoc.getText().includes('"Synthetic_Rifle"'));
+
   // Restore focus to sample.jsonc
   await vscode.window.showTextDocument(doc);
   return doc;
@@ -200,16 +209,6 @@ async function runSptWorkspaceMatrix(
   wsRoot: string
 ): Promise<void> {
   const sampleDoc = await assertCoreSmoke(ext, api, wsRoot);
-
-  // Verify virtual spt-id-lens:// raw JSON viewer works inside the packaged .vsix
-  const vsixRawUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
-    CMD_OPEN_RAW_JSON,
-    { id: '100000000000000000000002', kind: 'item' }
-  );
-  assert.equal(vsixRawUri?.toString(), 'spt-id-lens://entity/item/100000000000000000000002.jsonc');
-  const vsixRawDoc = await vscode.workspace.openTextDocument(vsixRawUri!);
-  assert.ok(vsixRawDoc.getText().includes('"Synthetic_Rifle"'));
-  await vscode.window.showTextDocument(sampleDoc);
 
   // Built-in vscode.json-language-features must be available (proves isolated extensions-dir, not --disable-extensions)
   const jsonLangExt = vscode.extensions.getExtension('vscode.json-language-features');
@@ -879,7 +878,8 @@ async function runSptWorkspaceMatrix(
 
   // 7. Snapshot switching (live SPT_Data -> .json.gz snapshot -> back)
   const snapshotPath = process.env['SPT_ID_LENS_TEST_SNAPSHOT'];
-  if (snapshotPath) {
+  assert.ok(snapshotPath, 'SPT_ID_LENS_TEST_SNAPSHOT must be provided for Scenario A snapshot test');
+  {
     await vscode.commands.executeCommand('sptIdLens.selectDataSource', {
       sourcePath: snapshotPath,
     });

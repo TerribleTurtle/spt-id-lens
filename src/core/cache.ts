@@ -12,6 +12,7 @@ import {
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { getArray, getNumber, getRecord, getString, isRecord } from './json.js';
+import { isSafeLocaleCode } from './sptLoader.js';
 import type { ResolvedSptDataPaths } from './paths.js';
 import type { SerializedIndexPayload } from './types.js';
 
@@ -78,7 +79,7 @@ export function computeLiveSptFingerprint(
     join('hideout', 'scavcase.json'),
     join('hideout', 'customisation.json'),
     'globals.json',
-    join('locales', 'global', `${locale}.json`),
+    ...(isSafeLocaleCode(locale) ? [join('locales', 'global', `${locale}.json`)] : []),
     join('locales', 'global', 'en.json'),
   ];
 
