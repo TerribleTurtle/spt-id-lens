@@ -118,7 +118,10 @@ export async function runExportSptIdsFromMod(
     }
     targetExists = true;
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+        ? err.code
+        : undefined;
     if (code !== 'ENOENT') {
       void vscode.window.showErrorMessage(
         `SPT ID Lens: Cannot inspect export target "${targetPath}".`

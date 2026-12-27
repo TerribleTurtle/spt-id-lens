@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BROWSER_PAGE_SIZE,
+  HierarchyBrowserModel,
+} from '../src/core/hierarchyBrowser.js';
+import {
+  buildParentChildrenMap,
+  findTransitiveDescendants,
+  searchEntities,
+} from '../src/core/search.js';
+import type { CompactEntity } from '../src/core/types.js';
+
+function makeSampleCatalog(): CompactEntity[] {
+  return [
+    // Template node hierarchy: Root -> Weapons -> AR -> M4A1
+    { id: '100000000000000000000001', kind: 'node', name: 'Item Root' },
+    {
+      id: '100000000000000000000002',
+      kind: 'node',
+      name: 'Weapon',
+      parentId: '100000000000000000000001',
+    },
+    {
+      id: '100000000000000000000003',
+      kind: 'node',
+      name: 'Assault Rifle',
+      parentId: '100000000000000000000002',
+    },
+    // Handbook category hierarchy: Gear -> Rifles
+    { id: '200000000000000000000001', kind: 'handbookCategory', name: 'Weapons HB' },
+    {
+      id: '200000000000000000000002',
+      kind: 'handbookCategory',
+      name: 'Assault Rifles HB',
+      parentId: '200000000000000000000001',
+    },
+    // Items (1 categorized in handbook, 1 uncategorized)
+    {
+      id: '300000000000000000000001',
+      kind: 'item',
+      name: 'Colt M4A1',
+      shortName: 'M4A1',
+      parentId: '100000000000000000000003',
+      handbookCategoryId: '200000000000000000000002',
+    },
+    {
+      id: '300000000000000000000002',
+      kind: 'item',
+      name: 'Hidden Quest Dummy',
+      parentId: '100000000000000000000003',
+    },
+    // Structural entity (hidden by default in kinds mode)
+    {
+      id: '400000000000000000000001',
+      kind: 'itemSlot',
+      name: 'M4A1 barrel slot',
+      parentId: '300000000000000000000001',
+    },
+    // Non-structural non-item entity
+    { id: '500000000000000000000001', kind: 'trader', name: 'Prapor' },
+  ];
+}
+
+describe('Phase 4.1: HierarchyBrowserModel & Handbook descendant search', () => {
+  it('dual-indexes handbookCategoryId in search.ts so handbookCategory yields leaf items', () => {
+    const entities = makeSampleCatalog();
+    const map = buildParentChildrenMap(entities);
+
+    // Transitive descendants of top-level Handbook category include categorized leaf items
+    const hbDesc = findTransitiveDescendants(entities, '200000000000000000000001', map);
+    expect(hbDesc.map((e) => e.id)).toContain('300000000000000000000001');
+
+    // HierarchyBrowserModel.getDescendants returns concrete leaf items only
+    const model = new HierarchyBrowserModel(entities);
+    expect(model.getDescendants('200000000000000000000001').map((e) => e.id)).toEqual([
+      '300000000000000000000001',
+    ]);
+
+    // @parent:<handbookCategory> search filter returns categorized leaf items
+    const matches = searchEntities(entities, '@parent:200000000000000000000001');
+    expect(matches.hits.map((e) => e.id)).toContain('300000000000000000000001');
+  });
+
+  it('builds Template Nodes, Handbook Categories (with Uncategorized bucket), and Entity Kinds (structural hidden by default)', () => {
+    const model = new HierarchyBrowserModel(makeSampleCatalog());
+
+    // 1. Template Nodes mode
+    const nodeRoots = model.getRoots({ mode: 'nodes' });
+    expect(nodeRoots).toHaveLength(1);
+    expect(nodeRoots[0]).toMatchObject({
+      type: 'entity',
+      id: '100000000000000000000001',
+      leafCount: 2,
+      hasChildren: true,
+    });
+    const weaponLevel = model.getChildren(nodeRoots[0]!);
+    expect(weaponLevel[0]).toMatchObject({ id: '100000000000000000000002', leafCount: 2 });
+
+    // 2. Handbook Categories mode + Uncategorized bucket
+    const hbRoots = model.getRoots({ mode: 'handbook' });
+    expect(hbRoots.map((n) => n.type)).toEqual(['entity', 'uncategorized']);
+    expect(hbRoots[0]).toMatchObject({ id: '200000000000000000000001', leafCount: 1 });
+    expect(hbRoots[1]).toMatchObject({ type: 'uncategorized', totalCount: 1 });
+    const uncatChildren = model.getChildren(hbRoots[1]!);
+    expect(uncatChildren).toHaveLength(1);
+    expect(uncatChildren[0]?.type === 'entity' ? uncatChildren[0].id : '').toBe(
+      '300000000000000000000002'
+    );
+
+    // 3. Entity Kinds mode hides structural kinds by default, reveals when showStructural=true
+    const kindRootsDefault = model.getRoots({ mode: 'kinds' });
+    expect(kindRootsDefault.some((n) => n.type === 'kindGroup' && n.kind === 'itemSlot')).toBe(
+      false
+    );
+    const kindRootsAll = model.getRoots({ mode: 'kinds', showStructural: true });
+    expect(kindRootsAll.some((n) => n.type === 'kindGroup' && n.kind === 'itemSlot')).toBe(true);
+  });
+
+  it('handles cyclic parent chains without infinite recursion and paginates > 200 children', () => {
+    const cyclic: CompactEntity[] = [
+      { id: 'aa0000000000000000000001', kind: 'node', name: 'Cycle A', parentId: 'aa0000000000000000000002' },
+      { id: 'aa0000000000000000000002', kind: 'node', name: 'Cycle B', parentId: 'aa0000000000000000000001' },
+      { id: 'bb0000000000000000000001', kind: 'node', name: 'Big Node' },
+    ];
+    for (let i = 0; i < BROWSER_PAGE_SIZE + 25; i++) {
+      const hex = i.toString(16).padStart(24, '0');
+      cyclic.push({
+        id: hex,
+        kind: 'item',
+        name: `Bulk Item ${String(i).padStart(3, '0')}`,
+        parentId: 'bb0000000000000000000001',
+      });
+    }
+
+    const model = new HierarchyBrowserModel(cyclic);
+    expect(model.getDescendants('aa0000000000000000000001')).toEqual([]);
+
+    const bigNode = model.getRoots({ mode: 'nodes' }).find(
+      (n) => n.type === 'entity' && n.id === 'bb0000000000000000000001'
+    );
+    expect(bigNode).toBeDefined();
+    const page1 = model.getChildren(bigNode!);
+    expect(page1).toHaveLength(BROWSER_PAGE_SIZE + 1);
+    const moreNode = page1[page1.length - 1]!;
+    expect(moreNode).toMatchObject({
+      type: 'more',
+      offset: BROWSER_PAGE_SIZE,
+      remaining: 25,
+    });
+
+    const page2 = model.getChildren(bigNode!, { offset: BROWSER_PAGE_SIZE });
+    expect(page2).toHaveLength(25);
+  });
+
+  it('filters flatly without duplicate collapsible IDs and preserves real leaf counts in kinds mode', () => {
+    const model = new HierarchyBrowserModel(makeSampleCatalog());
+    // Filtering for a container name returns flat results (hasChildren: false) with real leafCount
+    const filtered = model.getRoots({ mode: 'nodes', filter: 'Assault Rifle' });
+    expect(filtered.length).toBeGreaterThanOrEqual(1);
+    for (const node of filtered) {
+      expect(node.type).toBe('entity');
+      if (node.type === 'entity') {
+        expect(node.hasChildren).toBe(false);
+        if (node.id === '100000000000000000000003') {
+          expect(node.leafCount).toBe(2);
+        }
+      }
+    }
+
+    // Kinds mode preserves real leaf counts on Template Node and Handbook Category entries
+    const kindsRoots = model.getRoots({ mode: 'kinds' });
+    const nodeKind = kindsRoots.find((g) => g.type === 'kindGroup' && g.kind === 'node');
+    expect(nodeKind).toBeDefined();
+    const nodeChildren = model.getChildren(nodeKind!);
+    const rootNodeInKinds = nodeChildren.find(
+      (n) => n.type === 'entity' && n.id === '100000000000000000000001'
+    );
+    expect(rootNodeInKinds?.type === 'entity' ? rootNodeInKinds.leafCount : -1).toBe(2);
+  });
+});

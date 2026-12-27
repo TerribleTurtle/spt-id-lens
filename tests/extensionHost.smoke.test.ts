@@ -907,6 +907,51 @@ async function runSptWorkspaceMatrix(
   const rawParentDoc = await vscode.workspace.openTextDocument(rawParentUri!);
   assert.ok(rawParentDoc.getText().includes('"Node_Category_Root"'));
 
+  // 6b2. Phase 4: Sidebar Browser TreeView modes (Nodes / Handbook / Kinds), filter, and Peek Descendants hover/command
+  const nodeBrowserSnap = api.getBrowserTreeSnapshot({ mode: 'nodes' });
+  assert.ok(
+    nodeBrowserSnap.roots.some((r) => r.id === '100000000000000000000001'),
+    `Expected Rifle Node root in nodes browser, got: ${JSON.stringify(nodeBrowserSnap.roots)}`
+  );
+  const hbBrowserSnap = api.getBrowserTreeSnapshot({ mode: 'handbook' });
+  assert.ok(
+    hbBrowserSnap.roots.some((r) => r.id === '200000000000000000000001'),
+    `Expected handbook category root in handbook browser, got: ${JSON.stringify(hbBrowserSnap.roots)}`
+  );
+  const kindsBrowserDefault = api.getBrowserTreeSnapshot({ mode: 'kinds' });
+  assert.equal(
+    kindsBrowserDefault.roots.some((r) => r.id === 'kind:itemSlot'),
+    false,
+    'Structural itemSlot kind must be hidden by default in kinds browser'
+  );
+  const filteredBrowser = api.getBrowserTreeSnapshot({ mode: 'nodes', filter: 'Carbines' });
+  assert.ok(
+    filteredBrowser.roots.some((r) => r.id === '100000000000000000000002'),
+    'Browser filter must find Test Carbines Mk1'
+  );
+
+  // Node hover must include Peek Descendants link with strictly scoped enabledCommands
+  const nodeHoverMds = await waitFor(async () => {
+    const mds = await getHoverMarkdowns(rawItemDoc.uri, new vscode.Position(parentLineIdx, parentCol));
+    return mds.some((m) => m.value.includes('Peek Descendants')) ? mds : null;
+  });
+  const nodeMd = nodeHoverMds.find((m) => m.value.includes('Peek Descendants'))!;
+  assert.notEqual(nodeMd.isTrusted, true);
+  assert.ok(typeof nodeMd.isTrusted === 'object' && nodeMd.isTrusted !== null);
+  assert.ok(nodeMd.isTrusted.enabledCommands.includes('sptIdLens.peekDescendants'));
+
+  // Programmatic Peek Descendants on both Node and Handbook Category resolves leaf item
+  const nodePeek = await vscode.commands.executeCommand<{ count: number; ids: string[] } | undefined>(
+    'sptIdLens.peekDescendants',
+    { id: '100000000000000000000001', mode: 'list' }
+  );
+  assert.deepEqual(nodePeek?.ids, ['100000000000000000000002']);
+  const hbPeek = await vscode.commands.executeCommand<{ count: number; ids: string[] } | undefined>(
+    'sptIdLens.peekDescendants',
+    { id: '200000000000000000000001', mode: 'list' }
+  );
+  assert.deepEqual(hbPeek?.ids, ['100000000000000000000002']);
+
   // 6c. Go-to-Definition & Inline Peek (vanilla -> spt-id-lens://, recursive virtual -> virtual, .sptids -> file://, self-ID -> file://)
   const extractDefUri = (
     item: vscode.Location | vscode.LocationLink

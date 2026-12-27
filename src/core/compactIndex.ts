@@ -63,6 +63,7 @@ export function formatInlineLabel(entity: CompactEntity): string {
 export interface HoverActionOptions {
   openRawJsonCommand?: string;
   copyIdCommand?: string;
+  peekDescendantsCommand?: string;
   parentEntity?: Pick<CompactEntity, 'id' | 'kind' | 'name'>;
 }
 
@@ -138,6 +139,13 @@ export function formatHoverMarkdown(
     if (options.actions.copyIdCommand) {
       actionLinks.push(
         `[Copy ID](${encodeCommandUri(options.actions.copyIdCommand, [entity.id])})`
+      );
+    }
+    if (options.actions.peekDescendantsCommand) {
+      actionLinks.push(
+        `[Peek Descendants](${encodeCommandUri(options.actions.peekDescendantsCommand, [
+          { id: entity.id },
+        ])})`
       );
     }
     const parent = options.actions.parentEntity;

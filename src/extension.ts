@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { annotateTextWithNames } from './core/annotateSelection.js';
+import { CMD_PEEK_DESCENDANTS, type BrowserMode, type BrowserNode } from './core/hierarchyBrowser.js';
 import type { InlineLabelDecoration } from './core/inlineLabelsCore.js';
 import { generateMongoId } from './core/mongoId.js';
 import {
@@ -9,6 +10,18 @@ import {
   RAW_ENTITY_SCHEME,
 } from './core/rawEntityExtractor.js';
 import type { CompactEntity, EntityKind, IndexSummary } from './core/types.js';
+import {
+  INTERNAL_CMD_BROWSER_SHOW_MORE,
+  runBrowserBulkInsert,
+  runBrowserCopyId,
+  runBrowserFilter,
+  runBrowserInsertId,
+  runBrowserSwitchMode,
+  runPeekDescendants,
+  SptBrowserViewProvider,
+  type BrowserTreeSnapshot,
+  type PeekDescendantsArgs,
+} from './vscode/browserView.js';
 import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
 import { SptCompletionProvider } from './vscode/completionProvider.js';
 import { SptDefinitionProvider } from './vscode/definitionProvider.js';
@@ -85,6 +98,12 @@ export interface SptIdLensApi {
   getWorkspaceState(): WorkspaceStateSnapshot;
   getInlineLabels(uri?: vscode.Uri): readonly InlineLabelDecoration[];
   getStatusViewItems(): readonly StatusViewItemSnapshot[];
+  getBrowserTreeSnapshot(options?: {
+    mode?: BrowserMode;
+    filter?: string;
+    showStructural?: boolean;
+    limit?: number;
+  }): BrowserTreeSnapshot;
   getLastWorkspaceScan(): WorkspaceScanSummary | null;
   hasCustomEntity(id: string): boolean;
   hasWorkspaceSelfId(id: string): boolean;
@@ -166,6 +185,11 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const inlineLabels = new InlineLabelsController(client, workspaceContext);
   const statusBar = new SptStatusBar(client, workspaceContext);
   const statusView = new SptStatusViewProvider(client, workspaceContext, diagnosticsProvider);
+  const browserView = new SptBrowserViewProvider(client, workspaceContext);
+  const browserTreeView = vscode.window.createTreeView('sptIdLens.browser', {
+    treeDataProvider: browserView,
+    showCollapseAll: true,
+  });
 
   const lookupEntity = (id: string): CompactEntity | undefined =>
     client.getIndex()?.get(id) ?? workspaceContext.getCustomEntity(id);
@@ -216,6 +240,8 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     inlineLabels,
     statusBar,
     statusView,
+    browserView,
+    browserTreeView,
     rawEntityProvider,
     vscode.workspace.registerTextDocumentContentProvider(
       RAW_ENTITY_SCHEME,
@@ -262,14 +288,58 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ),
     vscode.commands.registerCommand(
       CMD_OPEN_RAW_JSON,
-      (arg?: string | OpenRawJsonArgs, kindArg?: EntityKind) =>
-        runOpenRawJson(client, workspaceContext, arg, kindArg)
+      (arg?: string | OpenRawJsonArgs | BrowserNode, kindArg?: EntityKind) => {
+        if (arg && typeof arg === 'object' && 'type' in arg) {
+          if (arg.type === 'entity') {
+            return runOpenRawJson(client, workspaceContext, {
+              id: arg.entity.id,
+              kind: arg.entity.kind,
+            });
+          }
+          return undefined;
+        }
+        return runOpenRawJson(client, workspaceContext, arg, kindArg);
+      }
     ),
     vscode.commands.registerCommand(
       'sptIdLens.exportSptIdsFromMod',
       (arg?: ExportSptIdsFromModArgs) =>
         runExportSptIdsFromMod(client, workspaceContext, output, arg)
     ),
+    vscode.commands.registerCommand('sptIdLens.browseCategories', async (mode?: BrowserMode) => {
+      if (mode === 'nodes' || mode === 'handbook' || mode === 'kinds') {
+        browserView.setMode(mode);
+      }
+      await vscode.commands.executeCommand('sptIdLens.browser.focus');
+    }),
+    vscode.commands.registerCommand(
+      CMD_PEEK_DESCENDANTS,
+      (arg?: string | PeekDescendantsArgs | BrowserNode) =>
+        runPeekDescendants(browserView, arg)
+    ),
+    vscode.commands.registerCommand('sptIdLens.browserSwitchMode', (arg?: BrowserMode) =>
+      runBrowserSwitchMode(browserView, arg)
+    ),
+    vscode.commands.registerCommand('sptIdLens.browserFilter', (arg?: string) =>
+      runBrowserFilter(browserView, arg)
+    ),
+    vscode.commands.registerCommand('sptIdLens.browserClearFilter', () => {
+      browserView.setFilter('');
+    }),
+    vscode.commands.registerCommand('sptIdLens.browserInsertId', (node?: BrowserNode) =>
+      runBrowserInsertId(node)
+    ),
+    vscode.commands.registerCommand('sptIdLens.browserCopyId', (node?: BrowserNode) =>
+      runBrowserCopyId(node)
+    ),
+    vscode.commands.registerCommand('sptIdLens.browserBulkInsert', (node?: BrowserNode) =>
+      runBrowserBulkInsert(browserView, node)
+    ),
+    vscode.commands.registerCommand(INTERNAL_CMD_BROWSER_SHOW_MORE, (node?: BrowserNode) => {
+      if (node) {
+        browserView.expandMore(node);
+      }
+    }),
     vscode.commands.registerCommand(INTERNAL_CMD_COPY_ID, (rawId: unknown) =>
       runCopyId(rawId)
     ),
@@ -355,6 +425,12 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     },
     getInlineLabels: (uri?: vscode.Uri) => [...inlineLabels.getAppliedLabels(uri)],
     getStatusViewItems: () => mapStatusNodes(statusView.getChildren()),
+    getBrowserTreeSnapshot: (options?: {
+      mode?: BrowserMode;
+      filter?: string;
+      showStructural?: boolean;
+      limit?: number;
+    }) => browserView.getSnapshot(options),
     getLastWorkspaceScan: (): WorkspaceScanSummary | null => {
       const summary = diagnosticsProvider.getLastScanSummary();
       return summary ? { ...summary } : null;

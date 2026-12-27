@@ -16,7 +16,7 @@ export interface SearchResult {
   hasMore: boolean;
 }
 
-const STRUCTURAL_KINDS = new Set<EntityKind>([
+export const STRUCTURAL_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>([
   'itemSlot',
   'itemPrototype',
   'questCondition',
@@ -164,16 +164,28 @@ export function buildParentChildrenMap(
   entities: readonly CompactEntity[]
 ): Map<string, CompactEntity[]> {
   const map = new Map<string, CompactEntity[]>();
-  for (const entity of entities) {
-    if (!entity.parentId || STRUCTURAL_KINDS.has(entity.kind)) {
-      continue;
-    }
-    const parentKey = entity.parentId.toLowerCase();
+  const addChild = (parentKey: string, entity: CompactEntity): void => {
     const bucket = map.get(parentKey);
     if (bucket) {
       bucket.push(entity);
     } else {
       map.set(parentKey, [entity]);
+    }
+  };
+
+  for (const entity of entities) {
+    if (STRUCTURAL_KINDS.has(entity.kind)) {
+      continue;
+    }
+    const parentKey = entity.parentId?.toLowerCase();
+    if (parentKey) {
+      addChild(parentKey, entity);
+    }
+    // Dual-index items under their handbook.json category so handbookCategory
+    // roots resolve transitive leaf items cleanly alongside template Nodes.
+    const hbKey = entity.handbookCategoryId?.toLowerCase();
+    if (hbKey && hbKey !== parentKey) {
+      addChild(hbKey, entity);
     }
   }
   return map;

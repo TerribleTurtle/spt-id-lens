@@ -52,6 +52,7 @@
     "workspaceContains:**/*.csproj",
     "workspaceContains:**/package.json",
     "onView:sptIdLens.status",
+    "onView:sptIdLens.browser",
     "onCommand:sptIdLens.selectDataSource",
     "onCommand:sptIdLens.selectLocale",
     "onCommand:sptIdLens.reloadDatabase",
@@ -61,7 +62,9 @@
     "onCommand:sptIdLens.copySelectionWithNames",
     "onCommand:sptIdLens.scanWorkspace",
     "onCommand:sptIdLens.openRawJson",
-    "onCommand:sptIdLens.exportSptIdsFromMod"
+    "onCommand:sptIdLens.exportSptIdsFromMod",
+    "onCommand:sptIdLens.browseCategories",
+    "onCommand:sptIdLens.peekDescendants"
   ],
   "contributes": {
     "languages": [
@@ -168,13 +171,124 @@
       },
       {
         "command": "sptIdLens.openRawJson",
-        "title": "SPT ID Lens: Open Raw SPT JSON"
+        "title": "SPT ID Lens: Open Raw SPT JSON",
+        "icon": "$(json)"
       },
       {
         "command": "sptIdLens.exportSptIdsFromMod",
         "title": "SPT ID Lens: Export .sptids.jsonc from Mod"
+      },
+      {
+        "command": "sptIdLens.browseCategories",
+        "title": "SPT ID Lens: Browse Categories"
+      },
+      {
+        "command": "sptIdLens.peekDescendants",
+        "title": "SPT ID Lens: Peek Descendants"
+      },
+      {
+        "command": "sptIdLens.browserSwitchMode",
+        "title": "Switch Browser Mode",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "sptIdLens.browserFilter",
+        "title": "Filter Browser",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "sptIdLens.browserClearFilter",
+        "title": "Clear Browser Filter",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "sptIdLens.browserInsertId",
+        "title": "Insert ID",
+        "icon": "$(insert)"
+      },
+      {
+        "command": "sptIdLens.browserCopyId",
+        "title": "Copy ID",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "sptIdLens.browserBulkInsert",
+        "title": "Insert All Descendants",
+        "icon": "$(list-flat)"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "sptIdLens.browserSwitchMode",
+          "when": "false"
+        },
+        {
+          "command": "sptIdLens.browserFilter",
+          "when": "false"
+        },
+        {
+          "command": "sptIdLens.browserClearFilter",
+          "when": "false"
+        },
+        {
+          "command": "sptIdLens.browserInsertId",
+          "when": "false"
+        },
+        {
+          "command": "sptIdLens.browserCopyId",
+          "when": "false"
+        },
+        {
+          "command": "sptIdLens.browserBulkInsert",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "sptIdLens.browserSwitchMode",
+          "when": "view == sptIdLens.browser",
+          "group": "navigation@1"
+        },
+        {
+          "command": "sptIdLens.browserFilter",
+          "when": "view == sptIdLens.browser",
+          "group": "navigation@2"
+        },
+        {
+          "command": "sptIdLens.browserClearFilter",
+          "when": "view == sptIdLens.browser",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "sptIdLens.openRawJson",
+          "when": "view == sptIdLens.browser && (viewItem == sptBrowserItem || viewItem == sptBrowserContainer)",
+          "group": "inline@1"
+        },
+        {
+          "command": "sptIdLens.browserInsertId",
+          "when": "view == sptIdLens.browser && (viewItem == sptBrowserItem || viewItem == sptBrowserContainer)",
+          "group": "inline@2"
+        },
+        {
+          "command": "sptIdLens.browserCopyId",
+          "when": "view == sptIdLens.browser && (viewItem == sptBrowserItem || viewItem == sptBrowserContainer)",
+          "group": "inline@3"
+        },
+        {
+          "command": "sptIdLens.browserBulkInsert",
+          "when": "view == sptIdLens.browser && viewItem == sptBrowserContainer",
+          "group": "inline@4"
+        },
+        {
+          "command": "sptIdLens.peekDescendants",
+          "when": "view == sptIdLens.browser && viewItem == sptBrowserContainer",
+          "group": "navigation@1"
+        }
+      ]
+    },
     "viewsContainers": {
       "activitybar": [
         {
@@ -189,6 +303,10 @@
         {
           "id": "sptIdLens.status",
           "name": "Status"
+        },
+        {
+          "id": "sptIdLens.browser",
+          "name": "Browser"
         }
       ]
     },

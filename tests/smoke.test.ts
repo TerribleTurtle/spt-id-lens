@@ -71,6 +71,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       'workspaceContains:**/*.csproj',
       'workspaceContains:**/package.json',
       'onView:sptIdLens.status',
+      'onView:sptIdLens.browser',
       'onCommand:sptIdLens.selectDataSource',
       'onCommand:sptIdLens.selectLocale',
       'onCommand:sptIdLens.reloadDatabase',
@@ -81,6 +82,8 @@ describe('v0.1.0 locked public contract smoke', () => {
       'onCommand:sptIdLens.scanWorkspace',
       'onCommand:sptIdLens.openRawJson',
       'onCommand:sptIdLens.exportSptIdsFromMod',
+      'onCommand:sptIdLens.browseCategories',
+      'onCommand:sptIdLens.peekDescendants',
     ]);
 
     // Locked v0.1.0 commands
@@ -96,6 +99,14 @@ describe('v0.1.0 locked public contract smoke', () => {
       'sptIdLens.scanWorkspace',
       'sptIdLens.openRawJson',
       'sptIdLens.exportSptIdsFromMod',
+      'sptIdLens.browseCategories',
+      'sptIdLens.peekDescendants',
+      'sptIdLens.browserSwitchMode',
+      'sptIdLens.browserFilter',
+      'sptIdLens.browserClearFilter',
+      'sptIdLens.browserInsertId',
+      'sptIdLens.browserCopyId',
+      'sptIdLens.browserBulkInsert',
     ]);
 
     // Locked v0.1.0 settings (keys, types, defaults, and resource scopes)
@@ -159,7 +170,10 @@ describe('v0.1.0 locked public contract smoke', () => {
       },
     ]);
     expect(pkg.contributes.viewsContainers.activitybar.map((v) => v.id)).toEqual(['sptIdLens']);
-    expect(pkg.contributes.views['sptIdLens']?.map((v) => v.id)).toEqual(['sptIdLens.status']);
+    expect(pkg.contributes.views['sptIdLens']?.map((v) => v.id)).toEqual([
+      'sptIdLens.status',
+      'sptIdLens.browser',
+    ]);
     expect(pkg.contributes.viewsWelcome).toEqual([
       expect.objectContaining({
         view: 'sptIdLens.status',
