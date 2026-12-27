@@ -8,6 +8,7 @@ import {
   type InlineLabelDecoration,
   type LineRange,
 } from '../core/inlineLabelsCore.js';
+import { RAW_ENTITY_SCHEME } from '../core/rawEntityExtractor.js';
 import type { CompactEntity } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
 import {
@@ -44,6 +45,9 @@ const LANGUAGE_ID_TO_EXT: Readonly<Record<string, string>> = {
 };
 
 export function resolveDocumentScanExt(doc: vscode.TextDocument): string {
+  if (doc.uri.scheme === RAW_ENTITY_SCHEME) {
+    return '.jsonc';
+  }
   if (doc.uri.scheme === 'file') {
     return extname(doc.uri.fsPath);
   }
@@ -174,7 +178,11 @@ export class InlineLabelsController implements vscode.Disposable {
         continue;
       }
 
-      if (doc.uri.scheme !== 'file' && doc.uri.scheme !== 'untitled') {
+      if (
+        doc.uri.scheme !== 'file' &&
+        doc.uri.scheme !== 'untitled' &&
+        doc.uri.scheme !== RAW_ENTITY_SCHEME
+      ) {
         editor.setDecorations(this.decorationType, []);
         this.appliedLabelsByUri.delete(docKey);
         continue;

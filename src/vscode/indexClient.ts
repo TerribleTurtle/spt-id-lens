@@ -2,8 +2,12 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import * as vscode from 'vscode';
 import { CompactIndex } from '../core/compactIndex.js';
+import type { RawEntityExtractionResult } from '../core/rawEntityExtractor.js';
 import type {
   CollectSelfIdsRequest,
+  EntityKind,
+  ExtractRawEntityHint,
+  ExtractRawEntityRequest,
   LoadIndexRequest,
   ScanWorkspaceRequest,
   WorkerResponse,
@@ -20,6 +24,10 @@ export interface WorkspaceScanWorkerResult {
   filesScanned: number;
   totalDiagnostics: number;
   results: WorkspaceScanFileDiagnostics[];
+  elapsedMs: number;
+}
+
+export interface RawEntityWorkerResult extends RawEntityExtractionResult {
   elapsedMs: number;
 }
 
@@ -40,6 +48,12 @@ type PendingRequest =
       kind: 'scanWorkspace';
       requestId: number;
       resolve: (scan: WorkspaceScanWorkerResult) => void;
+      reject: (err: Error) => void;
+    }
+  | {
+      kind: 'extractRawEntity';
+      requestId: number;
+      resolve: (result: RawEntityWorkerResult) => void;
       reject: (err: Error) => void;
     };
 
@@ -165,6 +179,36 @@ export class IndexClient implements vscode.Disposable {
     });
   }
 
+  public async extractRawEntity(
+    id: string,
+    kind: EntityKind,
+    hint?: ExtractRawEntityHint
+  ): Promise<RawEntityWorkerResult> {
+    if (this.disposed) {
+      throw new Error('IndexClient has been disposed.');
+    }
+    const index = this.getIndex();
+    if (!index) {
+      throw new Error('No SPT index is currently loaded.');
+    }
+
+    const requestId = this.nextRequestId++;
+    const worker = this.ensureWorker();
+    const request: ExtractRawEntityRequest = {
+      type: 'extractRawEntity',
+      requestId,
+      sourcePath: index.summary.source.rootPath,
+      id,
+      kind,
+      hint,
+    };
+
+    return new Promise<RawEntityWorkerResult>((resolve, reject) => {
+      this.pending.set(requestId, { kind: 'extractRawEntity', requestId, resolve, reject });
+      worker.postMessage(request);
+    });
+  }
+
   public setUnconfigured(): void {
     this.activeLoadRequestId = 0;
     this.workerHasCatalog = false;
@@ -242,6 +286,20 @@ export class IndexClient implements vscode.Disposable {
           filesScanned: msg.filesScanned,
           totalDiagnostics: msg.totalDiagnostics,
           results: msg.results,
+          elapsedMs: msg.elapsedMs,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'rawEntity') {
+      if (req?.kind === 'extractRawEntity') {
+        req.resolve({
+          found: msg.found,
+          sourceKind: msg.sourceKind,
+          sourceRelPath: msg.sourceRelPath,
+          rawJson: msg.rawJson,
+          reason: msg.reason,
           elapsedMs: msg.elapsedMs,
         });
       }

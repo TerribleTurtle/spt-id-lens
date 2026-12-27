@@ -13,6 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   CompactIndex,
+  encodeCommandUri,
   extractMongoIdAtColumn,
   formatHoverMarkdown,
 } from '../src/core/compactIndex.js';
@@ -22,6 +23,16 @@ import {
   discoverSptInstalls,
   resolveSptDataPaths,
 } from '../src/core/paths.js';
+import {
+  buildRawEntityUriString,
+  CMD_OPEN_RAW_JSON,
+  extractRawEntity,
+  formatRawEntityDocument,
+  INTERNAL_CMD_COPY_ID,
+  parseRawEntityUriParts,
+  RAW_ENTITY_AUTHORITY,
+  SNAPSHOT_PRUNED_BANNER,
+} from '../src/core/rawEntityExtractor.js';
 import { loadFromSnapshot, SnapshotLoadError } from '../src/core/snapshotLoader.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
 import {
@@ -826,5 +837,380 @@ describe('Disk cache & worker handler + hover helpers', () => {
     expect(scan2.filesScanned).toBe(1);
     expect(scan2.totalDiagnostics).toBe(0);
     expect(scan2.results).toEqual([]);
+  });
+});
+
+describe('Kind-routed raw SPT JSON extraction, virtual URIs & scoped hover action links', () => {
+  it('builds and validates spt-id-lens://entity/<kind>/<id>.jsonc URIs strictly', () => {
+    expect(buildRawEntityUriString('item', '100000000000000000000002')).toBe(
+      'spt-id-lens://entity/item/100000000000000000000002.jsonc'
+    );
+    expect(buildRawEntityUriString('node', '10000000000000000000000A')).toBe(
+      'spt-id-lens://entity/node/10000000000000000000000a.jsonc'
+    );
+    expect(buildRawEntityUriString('custom', '100000000000000000000002')).toBeNull();
+    expect(buildRawEntityUriString('item', 'not-a-mongoid')).toBeNull();
+
+    expect(
+      parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/item/100000000000000000000002.jsonc')
+    ).toEqual({ kind: 'item', id: '100000000000000000000002' });
+    expect(
+      parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/hideoutRecipe/71000000000000000000000A.jsonc')
+    ).toEqual({ kind: 'hideoutRecipe', id: '71000000000000000000000a' });
+
+    // Reject malformed/traversal/custom URIs
+    expect(parseRawEntityUriParts('other', '/item/100000000000000000000002.jsonc')).toBeNull();
+    expect(parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/custom/100000000000000000000002.jsonc')).toBeNull();
+    expect(parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/unknownKind/100000000000000000000002.jsonc')).toBeNull();
+    expect(parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/../item/100000000000000000000002.jsonc')).toBeNull();
+    expect(parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/item/100000000000000000000002.json')).toBeNull();
+    expect(parseRawEntityUriParts(RAW_ENTITY_AUTHORITY, '/item/short.jsonc')).toBeNull();
+  });
+
+  it('routes raw extraction by entity.kind across all live SPT_Data domains without touching unrelated files', async () => {
+    const cases: Array<{
+      kind: import('../src/core/types.js').EntityKind;
+      id: string;
+      hint?: import('../src/core/types.js').ExtractRawEntityHint;
+      expectedPath: string;
+      expectedSubstring: string;
+    }> = [
+      {
+        kind: 'item',
+        id: '100000000000000000000002',
+        expectedPath: 'database/templates/items.json',
+        expectedSubstring: '"Synthetic_Rifle"',
+      },
+      {
+        kind: 'node',
+        id: '100000000000000000000001',
+        expectedPath: 'database/templates/items.json',
+        expectedSubstring: '"Node_Category_Root"',
+      },
+      {
+        kind: 'itemSlot',
+        id: '100000000000000000000003',
+        hint: { parentId: '100000000000000000000002' },
+        expectedPath: 'database/templates/items.json',
+        expectedSubstring: '"mod_barrel"',
+      },
+      {
+        kind: 'itemPrototype',
+        id: '100000000000000000000005',
+        hint: { parentId: '100000000000000000000002' },
+        expectedPath: 'database/templates/items.json',
+        expectedSubstring: '"100000000000000000000005"',
+      },
+      {
+        kind: 'itemPrototype',
+        id: '300000000000000000000003',
+        hint: { parentId: '300000000000000000000002' },
+        expectedPath: 'database/templates/customization.json',
+        expectedSubstring: '"300000000000000000000003"',
+      },
+      {
+        kind: 'quest',
+        id: '400000000000000000000001',
+        expectedPath: 'database/templates/quests.json',
+        expectedSubstring: '"Synthetic Task"',
+      },
+      {
+        kind: 'questCondition',
+        id: '400000000000000000000005',
+        hint: { parentId: '400000000000000000000001' },
+        expectedPath: 'database/templates/quests.json',
+        expectedSubstring: '"Kills"',
+      },
+      {
+        kind: 'questCondition',
+        id: '420000000000000000000002',
+        hint: { parentId: '420000000000000000000001' },
+        expectedPath: 'database/templates/achievements.json',
+        expectedSubstring: '"420000000000000000000002"',
+      },
+      {
+        kind: 'questVariable',
+        id: '400000000000000000000003',
+        hint: { parentId: '400000000000000000000001' },
+        expectedPath: 'database/templates/quests.json',
+        expectedSubstring: '"GlobalVariableValue"',
+      },
+      {
+        kind: 'storyChapter',
+        id: '410000000000000000000001',
+        expectedPath: 'database/templates/mainQuests.json',
+        expectedSubstring: '"410000000000000000000001"',
+      },
+      {
+        kind: 'trader',
+        id: '500000000000000000000001',
+        expectedPath: 'database/traders/500000000000000000000001/base.json',
+        expectedSubstring: '"500000000000000000000001"',
+      },
+      {
+        kind: 'suit',
+        id: '510000000000000000000001',
+        hint: { parentId: '500000000000000000000001' },
+        expectedPath: 'database/traders/500000000000000000000001/suits.json',
+        expectedSubstring: '"510000000000000000000001"',
+      },
+      {
+        kind: 'location',
+        id: '600000000000000000000001',
+        hint: { mapKey: 'zone_alpha' },
+        expectedPath: 'database/locations/zone_alpha/base.json',
+        expectedSubstring: '"600000000000000000000001"',
+      },
+      {
+        kind: 'handbookCategory',
+        id: '200000000000000000000001',
+        expectedPath: 'database/templates/handbook.json',
+        expectedSubstring: '"200000000000000000000001"',
+      },
+      {
+        kind: 'hideoutArea',
+        id: '700000000000000000000001',
+        expectedPath: 'database/hideout/areas.json',
+        expectedSubstring: '"700000000000000000000001"',
+      },
+      {
+        kind: 'hideoutRecipe',
+        id: '710000000000000000000001',
+        expectedPath: 'database/hideout/production.json',
+        expectedSubstring: '"710000000000000000000001"',
+      },
+      {
+        kind: 'hideoutRecipe',
+        id: '720000000000000000000001',
+        expectedPath: 'database/hideout/production.json',
+        expectedSubstring: '"720000000000000000000001"',
+      },
+      {
+        kind: 'hideoutCustomisation',
+        id: '730000000000000000000001',
+        expectedPath: 'database/hideout/customisation.json',
+        expectedSubstring: '"730000000000000000000001"',
+      },
+      {
+        kind: 'itemPreset',
+        id: '800000000000000000000001',
+        expectedPath: 'database/globals.json',
+        expectedSubstring: '"800000000000000000000001"',
+      },
+      {
+        kind: 'customization',
+        id: '300000000000000000000002',
+        expectedPath: 'database/templates/customization.json',
+        expectedSubstring: '"300000000000000000000002"',
+      },
+      {
+        kind: 'customizationNode',
+        id: '300000000000000000000001',
+        expectedPath: 'database/templates/customization.json',
+        expectedSubstring: '"300000000000000000000001"',
+      },
+      {
+        kind: 'achievement',
+        id: '420000000000000000000001',
+        expectedPath: 'database/templates/achievements.json',
+        expectedSubstring: '"Rare"',
+      },
+      {
+        kind: 'config',
+        id: '900000000000000000000001',
+        hint: { configFile: 'item.json' },
+        expectedPath: 'configs/item.json',
+        expectedSubstring: '"blacklist"',
+      },
+    ];
+
+    for (const tc of cases) {
+      const res = await extractRawEntity(FIXTURE_SPT50, tc.id, tc.kind, tc.hint);
+      expect(res.found, `expected ${tc.kind}/${tc.id} to resolve`).toBe(true);
+      expect(res.sourceKind).toBe('spt-data');
+      expect(res.sourceRelPath).toBe(tc.expectedPath);
+      expect(res.rawJson).toContain(tc.expectedSubstring);
+      // Must be valid JSON
+      expect(() => JSON.parse(res.rawJson!)).not.toThrow();
+    }
+
+    // Proof of kind routing: corrupting items.json MUST NOT break trader or location extraction
+    const isolated = makeTempDir('spt-raw-route-');
+    cpSync(FIXTURE_SPT50, isolated, { recursive: true });
+    writeFileSync(
+      join(isolated, 'SPT_Data', 'database', 'templates', 'items.json'),
+      '{ CORRUPT ITEMS JSON',
+      'utf8'
+    );
+    const traderRes = await extractRawEntity(isolated, '500000000000000000000001', 'trader');
+    expect(traderRes.found).toBe(true);
+    expect(traderRes.sourceRelPath).toBe('database/traders/500000000000000000000001/base.json');
+
+    // Traversal hint in mapKey / configFile must be ignored safely
+    const locRes = await extractRawEntity(isolated, '600000000000000000000001', 'location', {
+      mapKey: '../../evil',
+    });
+    expect(locRes.found).toBe(true);
+    expect(locRes.sourceRelPath).toBe('database/locations/zone_alpha/base.json');
+  });
+
+  it('extracts pruned snapshot entries with the required snapshot banner and handles worker requests', async () => {
+    const dir = makeTempDir('spt-raw-snap-');
+    const snapPath = join(dir, 'snap.v2.json.gz');
+    const snapObj = {
+      schemaVersion: 2,
+      locales: { '100000000000000000000002 Name': 'Snap Rifle' },
+      items: {
+        '100000000000000000000002': {
+          id: '100000000000000000000002',
+          name: 'Snap_Rifle',
+          type: 'Item',
+          width: 3,
+          height: 1,
+          props: {
+            Slots: [{ _id: '100000000000000000000003', _name: 'mod_scope' }],
+          },
+        },
+      },
+      economy: {
+        handbookCategories: { '200000000000000000000001': { id: '200000000000000000000001' } },
+      },
+      configs: { 'item.json': { blacklist: ['900000000000000000000001'] } },
+      locations: {
+        zone_a: {
+          mapKey: 'zone_a',
+          base: { baseId: '600000000000000000000001', id: 'zone_a', rawName: 'Zone A' },
+        },
+      },
+      quests: {
+        '400000000000000000000001': {
+          id: '400000000000000000000001',
+          rawQuestName: 'Snap Quest',
+          traderId: '500000000000000000000001',
+        },
+      },
+      traders: {
+        '500000000000000000000001': {
+          id: '500000000000000000000001',
+          base: { nickname: 'Snap Trader', currency: 'RUB' },
+          offers: [],
+          suits: [{ id: '510000000000000000000002', suiteId: '510000000000000000000001' }],
+          services: [],
+        },
+      },
+      hideout: {
+        areas: { '700000000000000000000001': { id: '700000000000000000000001', type: 10 } },
+        recipes: { '710000000000000000000001': { id: '710000000000000000000001', areaType: 10 } },
+        scavRecipes: {},
+        customisationGlobals: {},
+        customisationSlots: {},
+      },
+      globals: {
+        itemPresets: { '800000000000000000000001': { id: '800000000000000000000001', name: 'Snap Preset' } },
+      },
+    };
+    writeFileSync(snapPath, gzipSync(Buffer.from(JSON.stringify(snapObj), 'utf8')));
+
+    const workerRes = await handleWorkerRequest({
+      type: 'extractRawEntity',
+      requestId: 701,
+      sourcePath: snapPath,
+      id: '100000000000000000000002',
+      kind: 'item',
+    });
+    expect(workerRes.type).toBe('rawEntity');
+    if (workerRes.type !== 'rawEntity') {
+      return;
+    }
+    expect(workerRes.found).toBe(true);
+    expect(workerRes.sourceKind).toBe('snapshot');
+    expect(workerRes.rawJson).toContain('"Snap_Rifle"');
+
+    const docText = formatRawEntityDocument({
+      id: '100000000000000000000002',
+      kind: 'item',
+      entityName: 'Snap Rifle',
+      result: workerRes,
+    });
+    expect(docText.startsWith(SNAPSHOT_PRUNED_BANNER)).toBe(true);
+    expect(() => parseJsoncText(docText, 'virtual.jsonc')).not.toThrow();
+
+    // Achievements are live-only -> clear not-found message and valid fallback JSONC
+    const achRes = await handleWorkerRequest({
+      type: 'extractRawEntity',
+      requestId: 702,
+      sourcePath: snapPath,
+      id: '420000000000000000000001',
+      kind: 'achievement',
+    });
+    expect(achRes.type).toBe('rawEntity');
+    if (achRes.type !== 'rawEntity') {
+      return;
+    }
+    expect(achRes.found).toBe(false);
+    const missingDoc = formatRawEntityDocument({
+      id: '420000000000000000000001',
+      kind: 'achievement',
+      result: achRes,
+    });
+    expect(() => parseJsoncText(missingDoc, 'missing.jsonc')).not.toThrow();
+  });
+
+  it('formats scoped hover action links cleanly without leaking links into completion docs', () => {
+    const itemEntity = {
+      id: '100000000000000000000002',
+      kind: 'item' as const,
+      name: 'Test Carbines Mk1',
+      shortName: 'Mk1',
+      parentId: '100000000000000000000001',
+      parentName: 'Rifle Node',
+      source: 'vanilla' as const,
+    };
+
+    const withAllLinks = formatHoverMarkdown(itemEntity, {
+      isSnapshot: false,
+      locale: 'en',
+      actions: {
+        openRawJsonCommand: CMD_OPEN_RAW_JSON,
+        copyIdCommand: INTERNAL_CMD_COPY_ID,
+        parentEntity: {
+          id: '100000000000000000000001',
+          kind: 'node',
+          name: 'Rifle Node',
+        },
+      },
+    });
+    expect(withAllLinks).toContain(
+      `[Inspect Raw JSON](${encodeCommandUri(CMD_OPEN_RAW_JSON, [{ id: '100000000000000000000002', kind: 'item' }])})`
+    );
+    expect(withAllLinks).toContain(
+      `[Copy ID](${encodeCommandUri(INTERNAL_CMD_COPY_ID, ['100000000000000000000002'])})`
+    );
+    expect(withAllLinks).toContain(
+      `[Inspect Parent](${encodeCommandUri(CMD_OPEN_RAW_JSON, [{ id: '100000000000000000000001', kind: 'node' }])})`
+    );
+    expect(withAllLinks).toContain(' | ');
+
+    // Custom .sptids entity: Copy ID only, never Inspect Raw JSON
+    const customMd = formatHoverMarkdown(
+      {
+        id: 'cccccccccccc000000000001',
+        kind: 'item',
+        name: 'Custom Sight',
+        source: 'sptids',
+      },
+      {
+        actions: {
+          openRawJsonCommand: CMD_OPEN_RAW_JSON,
+          copyIdCommand: INTERNAL_CMD_COPY_ID,
+        },
+      }
+    );
+    expect(customMd).not.toContain('Inspect Raw JSON');
+    expect(customMd).toContain('[Copy ID](');
+
+    // Without actions option (e.g. completion item docs): zero command URIs
+    const plainMd = formatHoverMarkdown(itemEntity, { locale: 'en' });
+    expect(plainMd).not.toContain('command:');
   });
 });

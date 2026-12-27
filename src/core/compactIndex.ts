@@ -60,9 +60,22 @@ export function formatInlineLabel(entity: CompactEntity): string {
   return entity.name;
 }
 
+export interface HoverActionOptions {
+  openRawJsonCommand?: string;
+  copyIdCommand?: string;
+  parentEntity?: Pick<CompactEntity, 'id' | 'kind' | 'name'>;
+}
+
+export function encodeCommandUri(commandId: string, args: readonly unknown[]): string {
+  const encoded = encodeURIComponent(JSON.stringify(args))
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29');
+  return `command:${commandId}?${encoded}`;
+}
+
 export function formatHoverMarkdown(
   entity: CompactEntity,
-  options: { isSnapshot?: boolean; locale?: string } = {}
+  options: { isSnapshot?: boolean; locale?: string; actions?: HoverActionOptions } = {}
 ): string {
   const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
   const lines: string[] = [];
@@ -106,6 +119,42 @@ export function formatHoverMarkdown(
     const truncated = cleanDesc.length > 320 ? `${cleanDesc.slice(0, 317)}...` : cleanDesc;
     lines.push('');
     lines.push(escapeMd(truncated));
+  }
+
+  if (options.actions) {
+    const actionLinks: string[] = [];
+    if (
+      options.actions.openRawJsonCommand &&
+      entity.source !== 'sptids' &&
+      entity.kind !== 'custom'
+    ) {
+      actionLinks.push(
+        `[Inspect Raw JSON](${encodeCommandUri(options.actions.openRawJsonCommand, [
+          { id: entity.id, kind: entity.kind },
+        ])})`
+      );
+    }
+    if (options.actions.copyIdCommand) {
+      actionLinks.push(
+        `[Copy ID](${encodeCommandUri(options.actions.copyIdCommand, [entity.id])})`
+      );
+    }
+    const parent = options.actions.parentEntity;
+    if (
+      options.actions.openRawJsonCommand &&
+      parent &&
+      parent.kind !== 'custom'
+    ) {
+      actionLinks.push(
+        `[Inspect Parent](${encodeCommandUri(options.actions.openRawJsonCommand, [
+          { id: parent.id, kind: parent.kind },
+        ])})`
+      );
+    }
+    if (actionLinks.length > 0) {
+      lines.push('');
+      lines.push(actionLinks.join(' | '));
+    }
   }
 
   return lines.join('\n');

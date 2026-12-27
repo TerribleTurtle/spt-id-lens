@@ -48,7 +48,8 @@
     "onCommand:sptIdLens.quickSearch",
     "onCommand:sptIdLens.generateMongoId",
     "onCommand:sptIdLens.copySelectionWithNames",
-    "onCommand:sptIdLens.scanWorkspace"
+    "onCommand:sptIdLens.scanWorkspace",
+    "onCommand:sptIdLens.openRawJson"
   ],
   "contributes": {
     "languages": [
@@ -137,6 +138,10 @@
       {
         "command": "sptIdLens.scanWorkspace",
         "title": "SPT ID Lens: Scan Workspace for Unknown IDs"
+      },
+      {
+        "command": "sptIdLens.openRawJson",
+        "title": "SPT ID Lens: Open Raw SPT JSON"
       }
     ],
     "viewsContainers": {

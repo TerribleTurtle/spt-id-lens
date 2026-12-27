@@ -3,7 +3,12 @@ import * as vscode from 'vscode';
 import { annotateTextWithNames } from './core/annotateSelection.js';
 import type { InlineLabelDecoration } from './core/inlineLabelsCore.js';
 import { generateMongoId } from './core/mongoId.js';
-import type { CompactEntity, IndexSummary } from './core/types.js';
+import {
+  CMD_OPEN_RAW_JSON,
+  INTERNAL_CMD_COPY_ID,
+  RAW_ENTITY_SCHEME,
+} from './core/rawEntityExtractor.js';
+import type { CompactEntity, EntityKind, IndexSummary } from './core/types.js';
 import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
 import { SptCompletionProvider } from './vscode/completionProvider.js';
 import {
@@ -28,6 +33,12 @@ import {
   type SelectLocaleArgs,
 } from './vscode/onboarding.js';
 import { runQuickSearch, type QuickSearchArgs } from './vscode/quickSearch.js';
+import {
+  RawEntityContentProvider,
+  runCopyId,
+  runOpenRawJson,
+  type OpenRawJsonArgs,
+} from './vscode/rawEntityProvider.js';
 import { SptStatusBar } from './vscode/statusBar.js';
 import { SptStatusViewProvider } from './vscode/statusView.js';
 import { WorkspaceContext } from './vscode/workspaceContext.js';
@@ -177,7 +188,15 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const hoverProvider = new SptHoverProvider(lookup);
   const codeActionProvider = new SptCodeActionProvider(client, workspaceContext);
   const completionProvider = new SptCompletionProvider(client, workspaceContext);
-  const docSelector: vscode.DocumentSelector = [{ scheme: 'file' }, { scheme: 'untitled' }];
+  const rawEntityProvider = new RawEntityContentProvider(client);
+  const editableDocSelector: vscode.DocumentSelector = [
+    { scheme: 'file' },
+    { scheme: 'untitled' },
+  ];
+  const docSelector: vscode.DocumentSelector = [
+    ...editableDocSelector,
+    { scheme: RAW_ENTITY_SCHEME },
+  ];
 
   context.subscriptions.push(
     output,
@@ -187,13 +206,18 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     inlineLabels,
     statusBar,
     statusView,
+    rawEntityProvider,
+    vscode.workspace.registerTextDocumentContentProvider(
+      RAW_ENTITY_SCHEME,
+      rawEntityProvider
+    ),
     vscode.window.registerTreeDataProvider('sptIdLens.status', statusView),
     vscode.languages.registerHoverProvider(docSelector, hoverProvider),
     vscode.languages.registerCodeActionsProvider(docSelector, codeActionProvider, {
       providedCodeActionKinds: SptCodeActionProvider.providedCodeActionKinds,
     }),
     vscode.languages.registerCompletionItemProvider(
-      docSelector,
+      editableDocSelector,
       completionProvider,
       '"',
       "'"
@@ -224,6 +248,14 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ),
     vscode.commands.registerCommand('sptIdLens.scanWorkspace', () =>
       diagnosticsProvider.scanWorkspace({ output })
+    ),
+    vscode.commands.registerCommand(
+      CMD_OPEN_RAW_JSON,
+      (arg?: string | OpenRawJsonArgs, kindArg?: EntityKind) =>
+        runOpenRawJson(client, workspaceContext, arg, kindArg)
+    ),
+    vscode.commands.registerCommand(INTERNAL_CMD_COPY_ID, (rawId: unknown) =>
+      runCopyId(rawId)
     ),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (

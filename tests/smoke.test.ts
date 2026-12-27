@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stripCommentsPreservingPositions } from '../src/core/scanner.js';
 import type { CompactEntity } from '../src/core/types.js';
 
 describe('Wave 0 contract smoke', () => {
@@ -26,6 +27,7 @@ describe('Wave 0 contract smoke', () => {
     ).toBe(false);
     expect(pkg.activationEvents).toContain('workspaceContains:**/user/mods/**');
     expect(pkg.activationEvents).toContain('workspaceContains:**/BepInEx/plugins/spt*/**');
+    expect(pkg.activationEvents).toContain('onCommand:sptIdLens.openRawJson');
 
     const commandIds = pkg.contributes.commands.map((c) => c.command);
     expect(commandIds).toEqual([
@@ -37,6 +39,7 @@ describe('Wave 0 contract smoke', () => {
       'sptIdLens.generateMongoId',
       'sptIdLens.copySelectionWithNames',
       'sptIdLens.scanWorkspace',
+      'sptIdLens.openRawJson',
     ]);
 
     expect(Object.keys(pkg.contributes.configuration.properties)).toEqual([
@@ -70,5 +73,26 @@ describe('Wave 0 contract smoke', () => {
       shortName: 'RUB',
     };
     expect(entity.id).toHaveLength(24);
+  });
+
+  it('enforces hexagonal zero-vscode src/core boundary and forbids MarkdownString.isTrusted = true', () => {
+    const root = process.cwd();
+    const coreDir = join(root, 'src', 'core');
+    for (const file of readdirSync(coreDir).filter((f) => f.endsWith('.ts'))) {
+      const content = readFileSync(join(coreDir, file), 'utf8');
+      expect(content, `src/core/${file} must never import vscode`).not.toMatch(
+        /from\s+['"]vscode['"]/
+      );
+    }
+
+    const srcDirs = [join(root, 'src'), join(root, 'src', 'core'), join(root, 'src', 'vscode'), join(root, 'src', 'worker')];
+    for (const dir of srcDirs) {
+      for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+        const content = stripCommentsPreservingPositions(readFileSync(join(dir, file), 'utf8'), '.ts');
+        expect(content, `${file} must never set isTrusted = true`).not.toMatch(
+          /\bisTrusted\s*=\s*true\b/
+        );
+      }
+    }
   });
 });

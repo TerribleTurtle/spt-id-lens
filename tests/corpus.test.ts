@@ -20,6 +20,7 @@ import {
 } from '../src/core/paths.js';
 import { loadFromSnapshot } from '../src/core/snapshotLoader.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
+import { extractRawEntity } from '../src/core/rawEntityExtractor.js';
 import { loadWorkspaceSptIds } from '../src/core/sptidsLoader.js';
 import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 
@@ -284,6 +285,51 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
       `[corpus] 5.0.0 parity OK: snap=${snapIndex.getEntityCount()}, live=${liveIndex.getEntityCount()}, ` +
         `liveAchievements=${liveAchievements} (snap=${snapAchievements})`
     );
+
+    // Phase 6: Kind-routed raw JSON extraction across live SPT 5.0 & v2 snapshot
+    const sampleKinds = [
+      'item',
+      'node',
+      'quest',
+      'trader',
+      'location',
+      'handbookCategory',
+      'hideoutArea',
+      'hideoutRecipe',
+      'itemPreset',
+      'achievement',
+    ] as const;
+
+    for (const kind of sampleKinds) {
+      const sample = liveIndex.getAllEntities().find((e) => e.kind === kind);
+      expect(sample, `expected sample entity of kind ${kind} in live SPT 5.0`).toBeDefined();
+      if (!sample) {
+        continue;
+      }
+      const hint = {
+        parentId: sample.parentId,
+        mapKey: typeof sample.meta?.['MapKey'] === 'string' ? sample.meta['MapKey'] : undefined,
+        configFile: typeof sample.meta?.['Config'] === 'string' ? sample.meta['Config'] : undefined,
+      };
+      const t0 = performance.now();
+      const liveRaw = await extractRawEntity(live.dataRoot, sample.id, sample.kind, hint);
+      const elapsed = performance.now() - t0;
+      expect(liveRaw.found, `live raw extract failed for ${kind}/${sample.id}`).toBe(true);
+      expect(() => JSON.parse(liveRaw.rawJson!)).not.toThrow();
+
+      // Non-giant files (trader, handbookCategory, hideoutArea) must skip 30 MB items.json and stay fast
+      if (kind === 'trader' || kind === 'handbookCategory' || kind === 'hideoutArea') {
+        expect(elapsed, `kind-routed ${kind} extraction took ${elapsed.toFixed(1)}ms`).toBeLessThan(200);
+      }
+
+      const snapRaw = await extractRawEntity(snap50, sample.id, sample.kind, hint);
+      if (kind === 'achievement') {
+        expect(snapRaw.found).toBe(false);
+      } else if (snapIndex.get(sample.id)) {
+        expect(snapRaw.found, `snapshot raw extract failed for ${kind}/${sample.id}`).toBe(true);
+        expect(() => JSON.parse(snapRaw.rawJson!)).not.toThrow();
+      }
+    }
   });
 });
 

@@ -11,6 +11,7 @@ import {
 } from '../core/diagnosticsEngine.js';
 import { normalizeMongoId } from '../core/json.js';
 import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
+import { extractRawEntity } from '../core/rawEntityExtractor.js';
 import {
   formatSnapshotLocaleWarning,
   loadFromSnapshot,
@@ -132,6 +133,31 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         type: 'error',
         requestId: req.requestId,
         code: 'WORKSPACE_SCAN_FAILED',
+        message,
+      };
+    }
+  }
+
+  if (req.type === 'extractRawEntity') {
+    try {
+      const extracted = await extractRawEntity(req.sourcePath, req.id, req.kind, req.hint);
+      return {
+        type: 'rawEntity',
+        requestId: req.requestId,
+        found: extracted.found,
+        sourceKind: extracted.sourceKind,
+        sourceRelPath: extracted.sourceRelPath,
+        rawJson: extracted.rawJson,
+        reason: extracted.reason,
+        elapsedMs: Math.round(performance.now() - started),
+      };
+    } catch (err) {
+      const code = err instanceof SnapshotLoadError ? err.code : 'RAW_EXTRACT_FAILED';
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        type: 'error',
+        requestId: req.requestId,
+        code,
         message,
       };
     }

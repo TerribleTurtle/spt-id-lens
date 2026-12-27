@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { extractMongoIdAtColumn, formatHoverMarkdown } from '../core/compactIndex.js';
+import { CMD_OPEN_RAW_JSON, INTERNAL_CMD_COPY_ID } from '../core/rawEntityExtractor.js';
 import type { CompactEntity } from '../core/types.js';
 
 export type EntityLookup = (id: string) => {
@@ -30,13 +31,41 @@ export class SptHoverProvider implements vscode.HoverProvider {
       return null;
     }
 
+    const parentFound =
+      found.entity.parentId && found.entity.parentId !== found.entity.id
+        ? this.lookup(found.entity.parentId)
+        : null;
+    const parentVanilla =
+      parentFound &&
+      parentFound.entity.source !== 'sptids' &&
+      parentFound.entity.kind !== 'custom'
+        ? parentFound.entity
+        : undefined;
+
+    const canInspectRaw =
+      found.entity.source !== 'sptids' && found.entity.kind !== 'custom';
+    const canInspectParent = parentVanilla !== undefined;
+
+    const enabledCommands: string[] = [];
+    if (canInspectRaw || canInspectParent) {
+      enabledCommands.push(CMD_OPEN_RAW_JSON);
+    }
+    enabledCommands.push(INTERNAL_CMD_COPY_ID);
+
     const md = new vscode.MarkdownString(
       formatHoverMarkdown(found.entity, {
         isSnapshot: found.isSnapshot,
         locale: found.locale,
+        actions: {
+          openRawJsonCommand: canInspectRaw || canInspectParent ? CMD_OPEN_RAW_JSON : undefined,
+          copyIdCommand: INTERNAL_CMD_COPY_ID,
+          parentEntity: parentVanilla,
+        },
       })
     );
-    md.isTrusted = false;
+    // Scoped command allowlist only.
+    md.isTrusted = { enabledCommands };
+
     const range = new vscode.Range(
       position.line,
       token.startCol,

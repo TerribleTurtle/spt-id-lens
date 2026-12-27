@@ -8,6 +8,8 @@ const CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
 const CMD_IGNORE_WATCH = 'sptIdLens._addIgnoredIdToWatchProfile';
 const CMD_ADD_WATCHED_ID = 'sptIdLens._addWatchedIdToWatchProfile';
 const CMD_ADD_WATCHED_PARENT = 'sptIdLens._addWatchedParentToWatchProfile';
+const CMD_OPEN_RAW_JSON = 'sptIdLens.openRawJson';
+const CMD_COPY_ID = 'sptIdLens._copyId';
 
 async function waitFor<T>(
   fn: () => Promise<T | null | undefined> | T | null | undefined,
@@ -40,12 +42,35 @@ async function getHoverText(uri: vscode.Uri, pos: vscode.Position): Promise<stri
     .join('\n');
 }
 
+async function getHoverMarkdowns(
+  uri: vscode.Uri,
+  pos: vscode.Position
+): Promise<vscode.MarkdownString[]> {
+  const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+    'vscode.executeHoverProvider',
+    uri,
+    pos
+  );
+  if (!hovers || hovers.length === 0) {
+    return [];
+  }
+  const result: vscode.MarkdownString[] = [];
+  for (const h of hovers) {
+    for (const c of h.contents) {
+      if (c instanceof vscode.MarkdownString) {
+        result.push(c);
+      }
+    }
+  }
+  return result;
+}
+
 async function assertCoreSmoke(
   ext: vscode.Extension<SptIdLensApi>,
   api: SptIdLensApi,
   wsRoot: string
 ): Promise<vscode.TextDocument> {
-  // 1. Verify all 8 commands are registered
+  // 1. Verify all 9 commands are registered
   const commands = await vscode.commands.getCommands(true);
   const expectedCommands = [
     'sptIdLens.selectDataSource',
@@ -56,6 +81,7 @@ async function assertCoreSmoke(
     'sptIdLens.generateMongoId',
     'sptIdLens.copySelectionWithNames',
     'sptIdLens.scanWorkspace',
+    'sptIdLens.openRawJson',
   ];
   for (const cmd of expectedCommands) {
     assert.ok(commands.includes(cmd), `Command not registered: ${cmd}`);
@@ -75,6 +101,32 @@ async function assertCoreSmoke(
     hoverText.includes('Test Carbines Mk1'),
     `Expected hover to resolve fixture item "Test Carbines Mk1", got:\n${hoverText}`
   );
+  assert.ok(
+    hoverText.includes('[Inspect Raw JSON](command:sptIdLens.openRawJson?'),
+    `Expected Inspect Raw JSON hover link, got:\n${hoverText}`
+  );
+  assert.ok(
+    hoverText.includes('[Copy ID](command:sptIdLens._copyId?'),
+    `Expected Copy ID hover link, got:\n${hoverText}`
+  );
+  assert.ok(
+    hoverText.includes('[Inspect Parent](command:sptIdLens.openRawJson?'),
+    `Expected Inspect Parent hover link, got:\n${hoverText}`
+  );
+
+  // Scoped hover trust: NEVER boolean true — strictly enabledCommands allowlist
+  const hoverMds = await getHoverMarkdowns(doc.uri, new vscode.Position(1, 16));
+  assert.ok(hoverMds.length > 0, 'Expected MarkdownString hover content');
+  for (const md of hoverMds) {
+    assert.notEqual(md.isTrusted, true, 'MarkdownString.isTrusted must NEVER be true');
+    if (md.value.includes('Test Carbines Mk1')) {
+      assert.ok(
+        typeof md.isTrusted === 'object' && md.isTrusted !== null,
+        'Hover with links must use scoped isTrusted object'
+      );
+      assert.deepEqual(md.isTrusted.enabledCommands, [CMD_OPEN_RAW_JSON, CMD_COPY_ID]);
+    }
+  }
 
   // 3. Wait for diagnostics on the unknown 24-hex ID on line 2
   const diags = await waitFor(() => {
@@ -87,12 +139,15 @@ async function assertCoreSmoke(
   assert.equal(diags[0]?.code, 'sptIdLens.unknownId');
 
   // 4. Verify Quick Fix code actions are provided for the unknown ID diagnostic
-  const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
-    'vscode.executeCodeActionProvider',
-    doc.uri,
-    diags[0]!.range
-  );
-  const titles = (actions ?? []).map((a) => a.title);
+  const actions = await waitFor(async () => {
+    const list = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+      'vscode.executeCodeActionProvider',
+      doc.uri,
+      diags[0]!.range
+    );
+    return list?.some((a) => a.title.includes('.sptids.jsonc')) ? list : null;
+  });
+  const titles = actions.map((a) => a.title);
   assert.ok(
     titles.some((t) => t.includes('.sptids.jsonc')),
     `Expected .sptids Quick Fix, got: ${titles.join(', ')}`
@@ -145,6 +200,16 @@ async function runSptWorkspaceMatrix(
   wsRoot: string
 ): Promise<void> {
   const sampleDoc = await assertCoreSmoke(ext, api, wsRoot);
+
+  // Verify virtual spt-id-lens:// raw JSON viewer works inside the packaged .vsix
+  const vsixRawUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON,
+    { id: '100000000000000000000002', kind: 'item' }
+  );
+  assert.equal(vsixRawUri?.toString(), 'spt-id-lens://entity/item/100000000000000000000002.jsonc');
+  const vsixRawDoc = await vscode.workspace.openTextDocument(vsixRawUri!);
+  assert.ok(vsixRawDoc.getText().includes('"Synthetic_Rifle"'));
+  await vscode.window.showTextDocument(sampleDoc);
 
   // Built-in vscode.json-language-features must be available (proves isolated extensions-dir, not --disable-extensions)
   const jsonLangExt = vscode.extensions.getExtension('vscode.json-language-features');
@@ -720,6 +785,98 @@ async function runSptWorkspaceMatrix(
     return st.state === 'ready' && st.summary.locale === 'en' ? st : null;
   });
 
+  // 6b. Phase 6: Virtual spt-id-lens:// raw JSON viewer, hover/labels inside virtual tab, and hover actions
+  // Copy ID command copies validated 24-hex ID to clipboard
+  await vscode.commands.executeCommand(CMD_COPY_ID, '100000000000000000000002');
+  assert.equal(await vscode.env.clipboard.readText(), '100000000000000000000002');
+
+  // Custom .sptids hover offers Copy ID only (never Inspect Raw JSON) with scoped enabledCommands
+  const customHoverDoc = await vscode.workspace.openTextDocument({
+    language: 'jsonc',
+    content: '{ "custom": "cccccccccccc000000000001" }\n',
+  });
+  await vscode.window.showTextDocument(customHoverDoc);
+  const customHoverMds = await waitFor(async () => {
+    const mds = await getHoverMarkdowns(customHoverDoc.uri, new vscode.Position(0, 16));
+    return mds.some((m) => m.value.includes('Host Smoke Custom Item')) ? mds : null;
+  });
+  const customMd = customHoverMds.find((m) => m.value.includes('Host Smoke Custom Item'))!;
+  assert.ok(customMd.value.includes('[Copy ID](command:sptIdLens._copyId?'));
+  assert.equal(customMd.value.includes('Inspect Raw JSON'), false);
+  assert.notEqual(customMd.isTrusted, true);
+  assert.ok(
+    typeof customMd.isTrusted === 'object' && customMd.isTrusted !== null,
+    'Custom hover with Copy ID link must use scoped isTrusted object'
+  );
+  assert.deepEqual(customMd.isTrusted.enabledCommands, [CMD_COPY_ID]);
+
+  // Open Raw SPT JSON from active cursor on sample.jsonc (no args)
+  const sampleEditorForRaw = await vscode.window.showTextDocument(sampleDoc);
+  sampleEditorForRaw.selection = new vscode.Selection(1, 16, 1, 16);
+  const rawItemUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON
+  );
+  assert.ok(rawItemUri, 'openRawJson must open a virtual URI for the ID at cursor');
+  assert.equal(rawItemUri.scheme, 'spt-id-lens');
+  assert.equal(rawItemUri.authority, 'entity');
+  assert.equal(rawItemUri.path, '/item/100000000000000000000002.jsonc');
+
+  const rawItemDoc = await vscode.workspace.openTextDocument(rawItemUri);
+  assert.equal(rawItemDoc.languageId, 'jsonc');
+  const rawItemText = rawItemDoc.getText();
+  assert.ok(rawItemText.includes('// SPT_Data: database/templates/items.json'));
+  assert.ok(rawItemText.includes('"Synthetic_Rifle"'));
+  assert.ok(rawItemText.includes('"100000000000000000000001"'));
+
+  // Inline labels and hover MUST work inside the read-only spt-id-lens:// tab
+  const rawLabels = await waitFor(() => {
+    const applied = api.getInlineLabels(rawItemDoc.uri);
+    return applied.some((l) => l.id === '100000000000000000000001') ? applied : null;
+  });
+  assert.ok(
+    rawLabels.some((l) => l.id === '100000000000000000000001' && l.label === 'Rifle Node'),
+    `Expected inline label for _parent inside virtual raw JSON tab, got: ${JSON.stringify(rawLabels)}`
+  );
+
+  const parentLineIdx = rawItemText
+    .split(/\r?\n/)
+    .findIndex((line) => line.includes('100000000000000000000001'));
+  assert.ok(parentLineIdx >= 0, 'Virtual item JSON must contain _parent ID line');
+  const parentCol = rawItemDoc.lineAt(parentLineIdx).text.indexOf('100000000000000000000001') + 4;
+  const virtualHover = await waitFor(async () => {
+    const text = await getHoverText(rawItemDoc.uri, new vscode.Position(parentLineIdx, parentCol));
+    return text.includes('Rifle Node') ? text : null;
+  });
+  assert.ok(virtualHover.includes('Rifle Node'));
+
+  // Read-only virtual tab must emit 0 SPT diagnostics and must NOT offer inline // comment edit
+  assert.deepEqual(
+    vscode.languages.getDiagnostics(rawItemDoc.uri).filter((d) => d.source === 'SPT ID Lens'),
+    []
+  );
+  const virtualActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    rawItemDoc.uri,
+    new vscode.Range(parentLineIdx, parentCol, parentLineIdx, parentCol)
+  );
+  assert.equal(
+    (virtualActions ?? []).some((a) => a.title.includes('Annotate ID with inline comment')),
+    false,
+    'Read-only virtual tab must not offer inline comment edit action'
+  );
+
+  // Inspect Parent via openRawJson({ id, kind })
+  const rawParentUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON,
+    { id: '100000000000000000000001', kind: 'node' }
+  );
+  assert.equal(rawParentUri?.toString(), 'spt-id-lens://entity/node/100000000000000000000001.jsonc');
+  const rawParentDoc = await vscode.workspace.openTextDocument(rawParentUri!);
+  assert.ok(rawParentDoc.getText().includes('"Node_Category_Root"'));
+
+  // Re-focus rawItemDoc so we can verify live refresh when switching to snapshot mode below
+  await vscode.window.showTextDocument(rawItemDoc);
+
   // 7. Snapshot switching (live SPT_Data -> .json.gz snapshot -> back)
   const snapshotPath = process.env['SPT_ID_LENS_TEST_SNAPSHOT'];
   if (snapshotPath) {
@@ -731,6 +888,16 @@ async function runSptWorkspaceMatrix(
       return st.state === 'ready' && st.summary.source.kind === 'snapshot' ? st : null;
     });
 
+    // Already-open spt-id-lens:// tab must automatically refresh with the snapshot banner
+    await waitFor(() => {
+      const txt = rawItemDoc.getText();
+      return txt.includes('// Pruned snapshot entry — switch to live SPT_Data for full raw JSON') &&
+        txt.includes('"Snap_Rifle"')
+        ? txt
+        : null;
+    });
+
+    await vscode.window.showTextDocument(sampleDoc);
     const snapHover = await waitFor(async () => {
       const text = await getHoverText(sampleDoc.uri, new vscode.Position(1, 16));
       return text.includes('Snap Rifle') && text.includes('Snapshot (English display names)')
@@ -839,6 +1006,16 @@ async function runVsixBlackboxScenario(
   );
 
   const sampleDoc = await assertCoreSmoke(ext, api, wsRoot);
+
+  // Verify virtual spt-id-lens:// raw JSON viewer works inside the packaged .vsix
+  const vsixRawUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON,
+    { id: '100000000000000000000002', kind: 'item' }
+  );
+  assert.equal(vsixRawUri?.toString(), 'spt-id-lens://entity/item/100000000000000000000002.jsonc');
+  const vsixRawDoc = await vscode.workspace.openTextDocument(vsixRawUri!);
+  assert.ok(vsixRawDoc.getText().includes('"Synthetic_Rifle"'));
+  await vscode.window.showTextDocument(sampleDoc);
 
   // Execute Quick Fix in black-box VSIX and verify 0 JSON schema warnings via bundled schema
   await vscode.commands.executeCommand(

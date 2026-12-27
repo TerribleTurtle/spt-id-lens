@@ -97,29 +97,33 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
         const entity = vanilla ?? this.workspaceContext.getCustomEntity(token.id);
 
         if (entity) {
-          const ext = document.uri.scheme === 'file' ? extname(document.uri.fsPath) : '';
-          const commentEdit = buildInlineCommentAnnotation({
-            lineText,
-            tokenStartCol: token.startCol,
-            tokenEndCol: token.endCol,
-            ext,
-            languageId: document.languageId,
-            entity,
-          });
-          if (commentEdit) {
-            const annotateAction = new vscode.CodeAction(
-              `SPT ID Lens: Annotate ID with inline comment (// ${commentEdit.commentLabel})`,
-              vscode.CodeActionKind.Refactor
-            );
-            annotateAction.isPreferred = false;
-            const wsEdit = new vscode.WorkspaceEdit();
-            wsEdit.insert(
-              document.uri,
-              new vscode.Position(range.start.line, commentEdit.insertCol),
-              commentEdit.text
-            );
-            annotateAction.edit = wsEdit;
-            actions.push(annotateAction);
+          const isEditableDoc =
+            document.uri.scheme === 'file' || document.uri.scheme === 'untitled';
+          if (isEditableDoc) {
+            const ext = document.uri.scheme === 'file' ? extname(document.uri.fsPath) : '';
+            const commentEdit = buildInlineCommentAnnotation({
+              lineText,
+              tokenStartCol: token.startCol,
+              tokenEndCol: token.endCol,
+              ext,
+              languageId: document.languageId,
+              entity,
+            });
+            if (commentEdit) {
+              const annotateAction = new vscode.CodeAction(
+                `SPT ID Lens: Annotate ID with inline comment (// ${commentEdit.commentLabel})`,
+                vscode.CodeActionKind.Refactor
+              );
+              annotateAction.isPreferred = false;
+              const wsEdit = new vscode.WorkspaceEdit();
+              wsEdit.insert(
+                document.uri,
+                new vscode.Position(range.start.line, commentEdit.insertCol),
+                commentEdit.text
+              );
+              annotateAction.edit = wsEdit;
+              actions.push(annotateAction);
+            }
           }
 
           // Strictly in-memory watch profile gate (zero existsSync in provideCodeActions)

@@ -108,10 +108,26 @@ export interface ScanWorkspaceRequest {
   includeTests?: boolean;
 }
 
+export interface ExtractRawEntityHint {
+  parentId?: string;
+  mapKey?: string;
+  configFile?: string;
+}
+
+export interface ExtractRawEntityRequest {
+  type: 'extractRawEntity';
+  requestId: number;
+  sourcePath: string;
+  id: string;
+  kind: EntityKind;
+  hint?: ExtractRawEntityHint;
+}
+
 export type WorkerRequest =
   | LoadIndexRequest
   | CollectSelfIdsRequest
-  | ScanWorkspaceRequest;
+  | ScanWorkspaceRequest
+  | ExtractRawEntityRequest;
 
 export interface WorkerSuccessResponse {
   type: 'loaded';
@@ -135,6 +151,17 @@ export interface WorkerWorkspaceScanResponse {
   elapsedMs: number;
 }
 
+export interface WorkerRawEntityResponse {
+  type: 'rawEntity';
+  requestId: number;
+  found: boolean;
+  sourceKind: DataSourceKind;
+  sourceRelPath?: string;
+  rawJson?: string;
+  reason?: string;
+  elapsedMs: number;
+}
+
 export interface WorkerErrorResponse {
   type: 'error';
   requestId: number;
@@ -146,6 +173,7 @@ export type WorkerResponse =
   | WorkerSuccessResponse
   | WorkerSelfIdsResponse
   | WorkerWorkspaceScanResponse
+  | WorkerRawEntityResponse
   | WorkerErrorResponse;
 
 export const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
