@@ -20,6 +20,12 @@ describe('Wave 0 contract smoke', () => {
     expect(pkg.publisher).toBe('terribleturtle');
     expect(pkg.activationEvents).not.toContain('*');
     expect(pkg.activationEvents).not.toContain('onStartupFinished');
+    expect(pkg.activationEvents).not.toContain('workspaceContains:**/*.json');
+    expect(
+      pkg.activationEvents.some((ev) => /workspaceContains:.*BepInEx(?:\/\*\*|\/?$)/i.test(ev))
+    ).toBe(false);
+    expect(pkg.activationEvents).toContain('workspaceContains:**/user/mods/**');
+    expect(pkg.activationEvents).toContain('workspaceContains:**/BepInEx/plugins/spt*/**');
 
     const commandIds = pkg.contributes.commands.map((c) => c.command);
     expect(commandIds).toEqual([
@@ -29,6 +35,8 @@ describe('Wave 0 contract smoke', () => {
       'sptIdLens.toggleInlineLabels',
       'sptIdLens.quickSearch',
       'sptIdLens.generateMongoId',
+      'sptIdLens.copySelectionWithNames',
+      'sptIdLens.scanWorkspace',
     ]);
 
     expect(Object.keys(pkg.contributes.configuration.properties)).toEqual([

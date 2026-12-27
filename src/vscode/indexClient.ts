@@ -5,7 +5,9 @@ import { CompactIndex } from '../core/compactIndex.js';
 import type {
   CollectSelfIdsRequest,
   LoadIndexRequest,
+  ScanWorkspaceRequest,
   WorkerResponse,
+  WorkspaceScanFileDiagnostics,
 } from '../core/types.js';
 
 export type IndexStatus =
@@ -13,6 +15,13 @@ export type IndexStatus =
   | { state: 'loading'; sourcePath: string }
   | { state: 'ready'; index: CompactIndex }
   | { state: 'error'; sourcePath: string; message: string; code?: string };
+
+export interface WorkspaceScanWorkerResult {
+  filesScanned: number;
+  totalDiagnostics: number;
+  results: WorkspaceScanFileDiagnostics[];
+  elapsedMs: number;
+}
 
 type PendingRequest =
   | {
@@ -26,12 +35,19 @@ type PendingRequest =
       requestId: number;
       resolve: (selfIds: Set<string>) => void;
       reject: (err: Error) => void;
+    }
+  | {
+      kind: 'scanWorkspace';
+      requestId: number;
+      resolve: (scan: WorkspaceScanWorkerResult) => void;
+      reject: (err: Error) => void;
     };
 
 export class IndexClient implements vscode.Disposable {
   private readonly workerScriptPath: string;
   private readonly cacheDir: string;
   private worker: Worker | null = null;
+  private workerHasCatalog = false;
   private nextRequestId = 1;
   private activeLoadRequestId = 0;
   private pending = new Map<number, PendingRequest>();
@@ -109,8 +125,49 @@ export class IndexClient implements vscode.Disposable {
     });
   }
 
+  public async scanWorkspace(
+    workspaceFolders: readonly string[],
+    options: {
+      openFileOverrides?: Array<{ filePath: string; text: string }>;
+      includeTests?: boolean;
+    } = {}
+  ): Promise<WorkspaceScanWorkerResult> {
+    if (this.disposed) {
+      throw new Error('IndexClient has been disposed.');
+    }
+    const index = this.getIndex();
+    if (!index) {
+      throw new Error('No SPT index is currently loaded.');
+    }
+    if (workspaceFolders.length === 0) {
+      return {
+        filesScanned: 0,
+        totalDiagnostics: 0,
+        results: [],
+        elapsedMs: 0,
+      };
+    }
+
+    const requestId = this.nextRequestId++;
+    const worker = this.ensureWorker();
+    const request: ScanWorkspaceRequest = {
+      type: 'scanWorkspace',
+      requestId,
+      workspaceFolders: [...workspaceFolders],
+      openFileOverrides: options.openFileOverrides,
+      catalogIds: this.workerHasCatalog ? undefined : index.getCatalogIds(),
+      includeTests: options.includeTests,
+    };
+
+    return new Promise<WorkspaceScanWorkerResult>((resolve, reject) => {
+      this.pending.set(requestId, { kind: 'scanWorkspace', requestId, resolve, reject });
+      worker.postMessage(request);
+    });
+  }
+
   public setUnconfigured(): void {
     this.activeLoadRequestId = 0;
+    this.workerHasCatalog = false;
     this.setStatus({ state: 'unconfigured' });
   }
 
@@ -118,6 +175,7 @@ export class IndexClient implements vscode.Disposable {
     if (this.worker) {
       return this.worker;
     }
+    this.workerHasCatalog = false;
     const worker = new Worker(this.workerScriptPath);
     worker.on('message', (msg: WorkerResponse) => {
       this.handleWorkerMessage(msg);
@@ -125,6 +183,7 @@ export class IndexClient implements vscode.Disposable {
     worker.on('error', (err) => {
       this.rejectAllPending(err);
       this.worker = null;
+      this.workerHasCatalog = false;
       if (this.status.state === 'loading') {
         this.setStatus({
           state: 'error',
@@ -136,6 +195,7 @@ export class IndexClient implements vscode.Disposable {
     });
     worker.on('exit', (code) => {
       this.worker = null;
+      this.workerHasCatalog = false;
       if (!this.disposed && code !== 0) {
         const err = new Error(`Indexer worker exited unexpectedly with code ${code}.`);
         this.rejectAllPending(err);
@@ -160,6 +220,7 @@ export class IndexClient implements vscode.Disposable {
     if (msg.type === 'loaded') {
       const index = new CompactIndex(msg.payload);
       if (msg.requestId === this.activeLoadRequestId) {
+        this.workerHasCatalog = true;
         this.setStatus({ state: 'ready', index });
       }
       if (req?.kind === 'load') {
@@ -175,8 +236,21 @@ export class IndexClient implements vscode.Disposable {
       return;
     }
 
+    if (msg.type === 'workspaceScan') {
+      if (req?.kind === 'scanWorkspace') {
+        req.resolve({
+          filesScanned: msg.filesScanned,
+          totalDiagnostics: msg.totalDiagnostics,
+          results: msg.results,
+          elapsedMs: msg.elapsedMs,
+        });
+      }
+      return;
+    }
+
     const err = new Error(msg.message);
     if (req?.kind === 'load' && msg.requestId === this.activeLoadRequestId) {
+      this.workerHasCatalog = false;
       const sourcePath =
         this.status.state === 'loading' || this.status.state === 'error'
           ? this.status.sourcePath
@@ -205,6 +279,7 @@ export class IndexClient implements vscode.Disposable {
 
   public dispose(): void {
     this.disposed = true;
+    this.workerHasCatalog = false;
     this.rejectAllPending(new Error('Extension deactivated.'));
     if (this.worker) {
       void this.worker.terminate();

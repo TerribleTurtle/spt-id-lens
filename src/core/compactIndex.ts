@@ -47,6 +47,10 @@ export class CompactIndex {
   public getCatalogIdCount(): number {
     return this.catalogIds.size;
   }
+
+  public getCatalogIds(): string[] {
+    return Array.from(this.catalogIds);
+  }
 }
 
 export function formatInlineLabel(entity: CompactEntity): string {

@@ -87,6 +87,9 @@ try {
   mkdirSync(join(sptWs, '.vscode'), { recursive: true });
   mkdirSync(join(sptWs, 'Server'), { recursive: true });
   mkdirSync(join(sptWs, 'src'), { recursive: true });
+  mkdirSync(join(sptWs, 'logs'), { recursive: true });
+  mkdirSync(join(sptWs, 'user', 'profiles'), { recursive: true });
+  mkdirSync(join(sptWs, 'SPT_Data', 'database'), { recursive: true });
   mkdirSync(sptExtDir, { recursive: true });
   mkdirSync(sptUserDataDir, { recursive: true });
 
@@ -153,6 +156,30 @@ try {
     'utf8'
   );
   writeFileSync(join(sptWs, 'src', 'provider.cs'), 'public class Provider {}\n', 'utf8');
+  writeFileSync(
+    join(sptWs, 'src', 'unopened.ts'),
+    'export const brokenClosedFile = "eeee00000000000000000001";\n',
+    'utf8'
+  );
+  writeFileSync(
+    join(sptWs, 'logs', 'server.log'),
+    [
+      '[2026-12-27] [ERROR] http://127.0.0.1:6969/item/100000000000000000000002 failed',
+      '// trace cccccccccccc000000000001 unknown deadbeefdeadbeefdeadbeef',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+  writeFileSync(
+    join(sptWs, 'user', 'profiles', 'profile.json'),
+    JSON.stringify({ _tpl: 'eeee00000000000000000099' }),
+    'utf8'
+  );
+  writeFileSync(
+    join(sptWs, 'SPT_Data', 'database', 'fake.json'),
+    JSON.stringify({ _tpl: 'eeee00000000000000000098' }),
+    'utf8'
+  );
 
   const sptSentinel = join(tempRoot, 'sentinel-spt.json');
   console.log('[test:host] Running Scenario A: SPT workspace E2E matrix...');

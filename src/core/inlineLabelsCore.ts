@@ -8,6 +8,33 @@ import type { CompactEntity } from './types.js';
 
 export const MAX_INLINE_LABELS_PER_VIEWPORT = 200;
 
+export const PLAIN_TEXT_LABEL_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.log',
+  '.txt',
+  '.md',
+  '.markdown',
+]);
+
+export const PLAIN_TEXT_LANGUAGE_IDS: ReadonlySet<string> = new Set([
+  'plaintext',
+  'log',
+  'markdown',
+]);
+
+export function shouldStripCommentsForInlineLabels(
+  ext: string,
+  languageId?: string
+): boolean {
+  const lowerExt = ext.toLowerCase();
+  if (PLAIN_TEXT_LABEL_EXTENSIONS.has(lowerExt)) {
+    return false;
+  }
+  if (languageId && PLAIN_TEXT_LANGUAGE_IDS.has(languageId.toLowerCase())) {
+    return false;
+  }
+  return true;
+}
+
 export interface LineRange {
   startLine: number;
   endLine: number;
@@ -23,6 +50,8 @@ export interface InlineLabelDecoration {
 
 interface ComputeInlineLabelsBase {
   ext: string;
+  languageId?: string;
+  stripComments?: boolean;
   visibleRanges: readonly LineRange[];
   lookup: (id: string) => CompactEntity | undefined;
   maxLabels?: number;
@@ -34,17 +63,20 @@ export type ComputeInlineLabelsInput =
   | (ComputeInlineLabelsBase & { text?: string; strippedLines: readonly string[] });
 
 /**
- * Splits and comment-strips a document once so viewport scrolls can slice lines
- * without re-scanning or re-allocating the full buffer.
+ * Splits and optionally comment-strips a document once so viewport scrolls can
+ * slice lines without re-scanning or re-allocating the full buffer.
  */
 export function prepareInlineLabelLines(
   text: string,
   ext: string,
-  maxLineLength = MAX_SCAN_LINE_LENGTH
+  maxLineLength = MAX_SCAN_LINE_LENGTH,
+  options: { stripComments?: boolean; languageId?: string } = {}
 ): readonly string[] {
+  const stripComments =
+    options.stripComments ?? shouldStripCommentsForInlineLabels(ext, options.languageId);
   return prepareScanLines(text, ext, {
     maxLineLength,
-    stripComments: true,
+    stripComments,
   });
 }
 
@@ -65,9 +97,11 @@ export function computeViewportInlineLabels(
         maxEndLine = range.endLine;
       }
     }
+    const stripComments =
+      input.stripComments ?? shouldStripCommentsForInlineLabels(input.ext, input.languageId);
     strippedLines = prepareScanLines(input.text ?? '', input.ext, {
       maxLineLength,
-      stripComments: true,
+      stripComments,
       maxEndLine,
     });
   }

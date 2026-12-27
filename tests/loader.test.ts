@@ -24,7 +24,10 @@ import {
 } from '../src/core/paths.js';
 import { loadFromSnapshot, SnapshotLoadError } from '../src/core/snapshotLoader.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
-import { handleWorkerRequest } from '../src/worker/indexer.worker.js';
+import {
+  handleWorkerRequest,
+  resetWorkerCatalogCacheForTest,
+} from '../src/worker/indexer.worker.js';
 
 const FIXTURE_SPT50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
 const tempDirs: string[] = [];
@@ -723,5 +726,105 @@ describe('Disk cache & worker handler + hover helpers', () => {
     expect(new Set(second.selfIds)).toEqual(
       new Set(['abababababab000000000001', 'abababababab000000000002'])
     );
+  });
+
+  it('runs workspace diagnostic scans in the worker, skips runtime dirs, and honors open dirty overrides', async () => {
+    resetWorkerCatalogCacheForTest();
+    const ws = makeTempDir('spt-worker-scan-');
+    mkdirSync(join(ws, 'src'), { recursive: true });
+    mkdirSync(join(ws, 'SPT_Data', 'database'), { recursive: true });
+    mkdirSync(join(ws, 'user', 'profiles'), { recursive: true });
+    mkdirSync(join(ws, 'user', 'logs'), { recursive: true });
+    mkdirSync(join(ws, 'BepInEx', 'core'), { recursive: true });
+
+    const brokenFile = join(ws, 'src', 'broken.ts');
+    writeFileSync(
+      brokenFile,
+      [
+        'export const known = "100000000000000000000002";',
+        'export const brokenA = "edededededed000000000001";',
+        'export const brokenB = "edededededed000000000002";',
+      ].join('\n'),
+      'utf8'
+    );
+    // Files inside skipped runtime/log/profile dirs must be excluded from workspace scan
+    writeFileSync(
+      join(ws, 'SPT_Data', 'database', 'fake.json'),
+      JSON.stringify({ bad: 'edededededed000000000099' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(ws, 'user', 'profiles', 'save.json'),
+      JSON.stringify({ bad: 'edededededed000000000098' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(ws, 'user', 'logs', 'server.json'),
+      JSON.stringify({ bad: 'edededededed000000000097' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(ws, 'BepInEx', 'core', 'skip.json'),
+      JSON.stringify({ bad: 'edededededed000000000096' }),
+      'utf8'
+    );
+
+    // Cold worker with no catalog loaded returns explicit NO_INDEX_LOADED error
+    const coldErr = await handleWorkerRequest({
+      type: 'scanWorkspace',
+      requestId: 600,
+      workspaceFolders: [ws],
+    });
+    expect(coldErr.type).toBe('error');
+    if (coldErr.type === 'error') {
+      expect(coldErr.code).toBe('NO_INDEX_LOADED');
+    }
+
+    // Load fixture index into worker cache
+    const loaded = await handleWorkerRequest({
+      type: 'load',
+      requestId: 601,
+      sourcePath: FIXTURE_SPT50,
+      locale: 'en',
+    });
+    expect(loaded.type).toBe('loaded');
+
+    // Scan workspace using worker's cached catalog
+    const scan1 = await handleWorkerRequest({
+      type: 'scanWorkspace',
+      requestId: 602,
+      workspaceFolders: [ws],
+    });
+    expect(scan1.type).toBe('workspaceScan');
+    if (scan1.type !== 'workspaceScan') {
+      return;
+    }
+    expect(scan1.filesScanned).toBe(1);
+    expect(scan1.totalDiagnostics).toBe(2);
+    expect(scan1.results[0]?.filePath).toBe(brokenFile);
+    expect(scan1.results[0]?.diagnostics.map((d) => d.id)).toEqual([
+      'edededededed000000000001',
+      'edededededed000000000002',
+    ]);
+
+    // Dirty openFileOverrides suppress fixed IDs without writing to disk
+    const scan2 = await handleWorkerRequest({
+      type: 'scanWorkspace',
+      requestId: 603,
+      workspaceFolders: [ws],
+      openFileOverrides: [
+        {
+          filePath: brokenFile,
+          text: 'export const known = "100000000000000000000002";\n',
+        },
+      ],
+    });
+    expect(scan2.type).toBe('workspaceScan');
+    if (scan2.type !== 'workspaceScan') {
+      return;
+    }
+    expect(scan2.filesScanned).toBe(1);
+    expect(scan2.totalDiagnostics).toBe(0);
+    expect(scan2.results).toEqual([]);
   });
 });

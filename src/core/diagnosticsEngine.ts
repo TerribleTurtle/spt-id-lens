@@ -24,12 +24,14 @@ export interface UnknownIdDiagnostic {
   message: string;
 }
 
+export type CatalogIdLookup = Pick<CompactIndex, 'hasCatalogId'>;
+
 export interface EvaluateDiagnosticsInput {
   filePath: string;
   workspaceRoot?: string;
   text: string;
   isSptWorkspace: boolean;
-  index: CompactIndex;
+  index: CatalogIdLookup;
   customEntities?: ReadonlyMap<string, CompactEntity>;
   ignoredIds?: ReadonlySet<string>;
   watchedIds?: ReadonlySet<string>;
@@ -172,32 +174,64 @@ export function discoverScannableWorkspaceFiles(
   return files;
 }
 
+function normalizeOverrideKey(filePath: string): string {
+  return process.platform === 'win32' ? filePath.toLowerCase() : filePath;
+}
+
+export interface WorkspaceScanOptions {
+  includeTests?: boolean;
+  openFileOverrides?: ReadonlyMap<string, string>;
+}
+
 /**
- * Full workspace diagnostic scan (mirrors spt-data-diff mod scan semantics).
+ * Full workspace diagnostic scan across one or more workspace folders
+ * (mirrors spt-data-diff mod scan semantics while honoring optional unsaved open buffers).
  */
-export function scanWorkspaceForDiagnostics(
-  workspaceDir: string,
-  index: CompactIndex,
-  options: { includeTests?: boolean } = {}
+export function scanWorkspaceFoldersForDiagnostics(
+  workspaceFolders: readonly string[],
+  index: CatalogIdLookup,
+  options: WorkspaceScanOptions = {}
 ): {
   filesScanned: number;
   totalDiagnostics: number;
   results: WorkspaceScanFileResult[];
 } {
-  const sptids = loadWorkspaceSptIds([workspaceDir]);
-  const watch = loadWorkspaceWatchProfiles([workspaceDir]);
-  const files = discoverScannableWorkspaceFiles(workspaceDir, options);
+  let normalizedOverrides: Map<string, string> | undefined;
+  if (options.openFileOverrides && options.openFileOverrides.size > 0) {
+    normalizedOverrides = new Map<string, string>();
+    for (const [filePath, text] of options.openFileOverrides.entries()) {
+      normalizedOverrides.set(normalizeOverrideKey(filePath), text);
+    }
+  }
 
-  // Pass 1: read files & collect workspace-wide self-IDs
-  const loadedFiles: Array<{ filePath: string; text: string }> = [];
+  const sptids = loadWorkspaceSptIds(workspaceFolders, normalizedOverrides);
+  const watch = loadWorkspaceWatchProfiles(workspaceFolders, normalizedOverrides);
+
+  const seenPaths = new Set<string>();
+  const discovered: Array<{ filePath: string; workspaceRoot: string }> = [];
+  for (const folder of workspaceFolders) {
+    const files = discoverScannableWorkspaceFiles(folder, options);
+    for (const filePath of files) {
+      const key = normalizeOverrideKey(filePath);
+      if (seenPaths.has(key)) {
+        continue;
+      }
+      seenPaths.add(key);
+      discovered.push({ filePath, workspaceRoot: folder });
+    }
+  }
+
+  // Pass 1: read files (honoring open dirty overrides) & collect workspace-wide self-IDs
+  const loadedFiles: Array<{ filePath: string; workspaceRoot: string; text: string }> = [];
   const workspaceSelfIds = new Set<string>();
-  for (const filePath of files) {
+  for (const { filePath, workspaceRoot } of discovered) {
     try {
-      const text = readFileSync(filePath, 'utf8');
+      const override = normalizedOverrides?.get(normalizeOverrideKey(filePath));
+      const text = override ?? readFileSync(filePath, 'utf8');
       if (isGeneratedSptDataDiffArtifact(filePath, text)) {
         continue;
       }
-      loadedFiles.push({ filePath, text });
+      loadedFiles.push({ filePath, workspaceRoot, text });
       for (const id of extractSelfIdsFromFile(filePath, text)) {
         workspaceSelfIds.add(id);
       }
@@ -209,10 +243,10 @@ export function scanWorkspaceForDiagnostics(
   // Pass 2: evaluate diagnostics
   const results: WorkspaceScanFileResult[] = [];
   let totalDiagnostics = 0;
-  for (const { filePath, text } of loadedFiles) {
+  for (const { filePath, workspaceRoot, text } of loadedFiles) {
     const diagnostics = evaluateFileDiagnostics({
       filePath,
-      workspaceRoot: workspaceDir,
+      workspaceRoot,
       text,
       isSptWorkspace: true,
       index,
@@ -232,4 +266,19 @@ export function scanWorkspaceForDiagnostics(
     totalDiagnostics,
     results,
   };
+}
+
+/**
+ * Full workspace diagnostic scan (mirrors spt-data-diff mod scan semantics).
+ */
+export function scanWorkspaceForDiagnostics(
+  workspaceDir: string,
+  index: CatalogIdLookup,
+  options: WorkspaceScanOptions = {}
+): {
+  filesScanned: number;
+  totalDiagnostics: number;
+  results: WorkspaceScanFileResult[];
+} {
+  return scanWorkspaceFoldersForDiagnostics([workspaceDir], index, options);
 }

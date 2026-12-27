@@ -84,7 +84,34 @@ export interface CollectSelfIdsRequest {
   includeTests?: boolean;
 }
 
-export type WorkerRequest = LoadIndexRequest | CollectSelfIdsRequest;
+export interface WorkspaceDiagnosticItem {
+  code: string;
+  id: string;
+  raw: string;
+  line: number;
+  startCol: number;
+  endCol: number;
+  message: string;
+}
+
+export interface WorkspaceScanFileDiagnostics {
+  filePath: string;
+  diagnostics: WorkspaceDiagnosticItem[];
+}
+
+export interface ScanWorkspaceRequest {
+  type: 'scanWorkspace';
+  requestId: number;
+  workspaceFolders: string[];
+  openFileOverrides?: Array<{ filePath: string; text: string }>;
+  catalogIds?: string[];
+  includeTests?: boolean;
+}
+
+export type WorkerRequest =
+  | LoadIndexRequest
+  | CollectSelfIdsRequest
+  | ScanWorkspaceRequest;
 
 export interface WorkerSuccessResponse {
   type: 'loaded';
@@ -99,6 +126,15 @@ export interface WorkerSelfIdsResponse {
   elapsedMs: number;
 }
 
+export interface WorkerWorkspaceScanResponse {
+  type: 'workspaceScan';
+  requestId: number;
+  filesScanned: number;
+  totalDiagnostics: number;
+  results: WorkspaceScanFileDiagnostics[];
+  elapsedMs: number;
+}
+
 export interface WorkerErrorResponse {
   type: 'error';
   requestId: number;
@@ -109,6 +145,7 @@ export interface WorkerErrorResponse {
 export type WorkerResponse =
   | WorkerSuccessResponse
   | WorkerSelfIdsResponse
+  | WorkerWorkspaceScanResponse
   | WorkerErrorResponse;
 
 export const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {

@@ -36,6 +36,8 @@
     "workspaceContains:**/mod.watch.jsonc",
     "workspaceContains:**/.sptids*",
     "workspaceContains:**/SPT_Data/**",
+    "workspaceContains:**/user/mods/**",
+    "workspaceContains:**/BepInEx/plugins/spt*/**",
     "workspaceContains:**/*.csproj",
     "workspaceContains:**/package.json",
     "onView:sptIdLens.status",
@@ -44,7 +46,9 @@
     "onCommand:sptIdLens.reloadDatabase",
     "onCommand:sptIdLens.toggleInlineLabels",
     "onCommand:sptIdLens.quickSearch",
-    "onCommand:sptIdLens.generateMongoId"
+    "onCommand:sptIdLens.generateMongoId",
+    "onCommand:sptIdLens.copySelectionWithNames",
+    "onCommand:sptIdLens.scanWorkspace"
   ],
   "contributes": {
     "languages": [
@@ -125,6 +129,14 @@
       {
         "command": "sptIdLens.generateMongoId",
         "title": "SPT ID Lens: Generate MongoId"
+      },
+      {
+        "command": "sptIdLens.copySelectionWithNames",
+        "title": "SPT ID Lens: Copy Selection with Resolved Names"
+      },
+      {
+        "command": "sptIdLens.scanWorkspace",
+        "title": "SPT ID Lens: Scan Workspace for Unknown IDs"
       }
     ],
     "viewsContainers": {

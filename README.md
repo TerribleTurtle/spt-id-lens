@@ -6,8 +6,8 @@ Offline VS Code extension providing hover tooltips, inline labels, quiet diagnos
 
 - **100% Offline, Zero Bundled Game Data:** Reads directly from your local SPT installation (`SPT_Data`) or a portable `spt-data-diff` `.json.gz` v2 snapshot.
 - **Non-Blocking Worker Indexing & Disk Cache:** Parses SPT JSON/JSONC and `.json.gz` snapshots inside a Node `worker_threads` worker and caches the compact index in VS Code global storage keyed by file mtimes and sizes.
-- **Hover Tooltips & Viewport Inline Labels:** Resolves items, quests, traders, locations, hideout areas/recipes, presets, customizations, suits, handbook categories, achievements, slots, prototypes, quest conditions/variables, and config IDs.
-- **Quiet Outside SPT:** Diagnostics activate only in workspaces with a positive workspace-scoped SPT signal (workspace/folder `sptIdLens.dataSource`, `.sptids*`, `mod.watch.jsonc`, SPT `.csproj`, `@spt/*` `package.json`, or `user/mods/`).
+- **Hover Tooltips, Log Labels & Copy with Names:** Resolves items, quests, traders, locations, hideout areas/recipes, presets, customizations, suits, handbook categories, achievements, slots, prototypes, quest conditions/variables, and config IDs — including plain-text inline labels in `.log`, `.txt`, `.md`, and untitled log pastes (`[Name]`), plus **Copy Selection with Resolved Names** (`/* Name */` in code/JSONC, `[Name]` in logs/plain text).
+- **Quiet Outside SPT & Workspace Scan:** Diagnostics activate only in workspaces with a positive workspace-scoped SPT signal (workspace/folder `sptIdLens.dataSource`, `.sptids*`, `mod.watch.jsonc`, SPT `.csproj`, `@spt/*` `package.json`, `user/mods/`, or SPT-verified `BepInEx/config` / `BepInEx/plugins/{spt,sptushonka}` — never bare `BepInEx` or `user/profiles`). Run **Scan Workspace for Unknown IDs** (or click **Scan Workspace** in the Status Sidebar) to scan all mod files off-thread and keep results in the Problems panel across closed tabs.
 - **Comment-Safe Quick Fixes:** Add unrecognized IDs directly to the nearest `.sptids.jsonc` or `mod.watch.jsonc` (`ignoredIds`) while preserving JSONC comments and schema compliance.
 - **Quick Search, Context-Gated Autocomplete & MongoId Generator:** Search and insert IDs with `@item`, `@quest`, `@trader`, `@location` (`@map`), `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, and `@custom` (`@sptids`) filters; trigger quote autocomplete on SPT JSON keys and `new MongoId("...")` (plus `Ctrl+Space` anywhere); and generate fresh 24-hex MongoIds.
 - **Status Sidebar & Status Bar:** Inspect the active data source, locale, indexed entity breakdown, custom `.sptids` count, and diagnostics state from the Activity Bar view or status bar indicator.
@@ -30,6 +30,8 @@ Offline VS Code extension providing hover tooltips, inline labels, quiet diagnos
 - **SPT ID Lens: Toggle Inline Labels** (`sptIdLens.toggleInlineLabels`)
 - **SPT ID Lens: Search & Insert ID** (`sptIdLens.quickSearch`)
 - **SPT ID Lens: Generate MongoId** (`sptIdLens.generateMongoId`)
+- **SPT ID Lens: Copy Selection with Resolved Names** (`sptIdLens.copySelectionWithNames`)
+- **SPT ID Lens: Scan Workspace for Unknown IDs** (`sptIdLens.scanWorkspace`)
 
 ## Custom IDs (`.sptids.jsonc`)
 

@@ -1,14 +1,22 @@
 import { join } from 'node:path';
 import * as vscode from 'vscode';
+import { annotateTextWithNames } from './core/annotateSelection.js';
 import type { InlineLabelDecoration } from './core/inlineLabelsCore.js';
 import { generateMongoId } from './core/mongoId.js';
-import type { IndexSummary } from './core/types.js';
+import type { CompactEntity, IndexSummary } from './core/types.js';
 import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
 import { SptCompletionProvider } from './vscode/completionProvider.js';
-import { SptDiagnosticsProvider } from './vscode/diagnosticsProvider.js';
+import {
+  SptDiagnosticsProvider,
+  type WorkspaceScanSummary,
+} from './vscode/diagnosticsProvider.js';
 import { SptHoverProvider, type EntityLookup } from './vscode/hoverProvider.js';
 import { IndexClient } from './vscode/indexClient.js';
-import { InlineLabelsController, runToggleInlineLabels } from './vscode/inlineLabels.js';
+import {
+  InlineLabelsController,
+  resolveDocumentScanExt,
+  runToggleInlineLabels,
+} from './vscode/inlineLabels.js';
 import {
   initializeDataSource,
   loadAndReport,
@@ -58,6 +66,7 @@ export interface SptIdLensApi {
   getWorkspaceState(): WorkspaceStateSnapshot;
   getInlineLabels(uri?: vscode.Uri): readonly InlineLabelDecoration[];
   getStatusViewItems(): readonly StatusViewItemSnapshot[];
+  getLastWorkspaceScan(): WorkspaceScanSummary | null;
   hasCustomEntity(id: string): boolean;
   hasWorkspaceSelfId(id: string): boolean;
 }
@@ -87,6 +96,44 @@ async function runGenerateMongoId(): Promise<void> {
   );
 }
 
+async function runCopySelectionWithNames(
+  lookupEntity: (id: string) => CompactEntity | undefined
+): Promise<string | undefined> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) {
+    void vscode.window.showInformationMessage(
+      'SPT ID Lens: Open an editor to copy with resolved names.'
+    );
+    return undefined;
+  }
+
+  const nonEmptySelections = editor.selections.filter((sel) => !sel.isEmpty);
+  const rawText =
+    nonEmptySelections.length > 0
+      ? nonEmptySelections.map((sel) => editor.document.getText(sel)).join('\n')
+      : editor.document.lineAt(editor.selection.active.line).text;
+
+  const ext = resolveDocumentScanExt(editor.document);
+  const annotated = annotateTextWithNames({
+    text: rawText,
+    ext,
+    languageId: editor.document.languageId,
+    lookup: lookupEntity,
+  });
+
+  await vscode.env.clipboard.writeText(annotated.text);
+  if (annotated.annotatedCount > 0) {
+    void vscode.window.showInformationMessage(
+      `SPT ID Lens: Copied selection with ${annotated.annotatedCount} resolved ID name(s).`
+    );
+  } else {
+    void vscode.window.showInformationMessage(
+      'SPT ID Lens: Copied selection (no recognized SPT IDs found).'
+    );
+  }
+  return annotated.text;
+}
+
 export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const output = vscode.window.createOutputChannel('SPT ID Lens');
   const cacheDir = join(context.globalStorageUri.fsPath, 'index-cache');
@@ -97,7 +144,10 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const diagnosticsProvider = new SptDiagnosticsProvider(client, workspaceContext);
   const inlineLabels = new InlineLabelsController(client, workspaceContext);
   const statusBar = new SptStatusBar(client, workspaceContext);
-  const statusView = new SptStatusViewProvider(client, workspaceContext);
+  const statusView = new SptStatusViewProvider(client, workspaceContext, diagnosticsProvider);
+
+  const lookupEntity = (id: string): CompactEntity | undefined =>
+    client.getIndex()?.get(id) ?? workspaceContext.getCustomEntity(id);
 
   // Precedence: vanilla DB -> .sptids custom definitions
   const lookup: EntityLookup = (id: string) => {
@@ -167,6 +217,12 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ),
     vscode.commands.registerCommand('sptIdLens.generateMongoId', () =>
       runGenerateMongoId()
+    ),
+    vscode.commands.registerCommand('sptIdLens.copySelectionWithNames', () =>
+      runCopySelectionWithNames(lookupEntity)
+    ),
+    vscode.commands.registerCommand('sptIdLens.scanWorkspace', () =>
+      diagnosticsProvider.scanWorkspace({ output })
     ),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (
@@ -239,6 +295,10 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     },
     getInlineLabels: (uri?: vscode.Uri) => [...inlineLabels.getAppliedLabels(uri)],
     getStatusViewItems: () => mapStatusNodes(statusView.getChildren()),
+    getLastWorkspaceScan: (): WorkspaceScanSummary | null => {
+      const summary = diagnosticsProvider.getLastScanSummary();
+      return summary ? { ...summary } : null;
+    },
     hasCustomEntity: (id: string) => workspaceContext.getCustomEntity(id) !== undefined,
     hasWorkspaceSelfId: (id: string) => workspaceContext.getWorkspaceSelfIds().has(id.toLowerCase()),
   });

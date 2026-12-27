@@ -1,15 +1,49 @@
+import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { evaluateFileDiagnostics } from '../core/diagnosticsEngine.js';
+import type { WorkspaceDiagnosticItem } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
-import { readSettings } from './onboarding.js';
+import { resolveDocumentScanExt } from './inlineLabels.js';
+import { getWorkspaceFolderPaths, readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 const DEBOUNCE_MS = 200;
 
+export interface WorkspaceScanSummary {
+  readonly filesScanned: number;
+  readonly totalDiagnostics: number;
+  readonly filesWithDiagnostics: number;
+  readonly elapsedMs: number;
+  readonly completedAtMs: number;
+}
+
+function toVsDiagnostics(items: readonly WorkspaceDiagnosticItem[]): vscode.Diagnostic[] {
+  return items.map((d) => {
+    const range = new vscode.Range(d.line, d.startCol, d.line, d.endCol);
+    const diag = new vscode.Diagnostic(range, d.message, vscode.DiagnosticSeverity.Warning);
+    diag.source = 'SPT ID Lens';
+    diag.code = d.code;
+    return diag;
+  });
+}
+
+function normalizeFsPrefix(fsPath: string): string {
+  const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
+
 export class SptDiagnosticsProvider implements vscode.Disposable {
   private readonly collection: vscode.DiagnosticCollection;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly workspaceScanUris = new Map<string, vscode.Uri>();
   private readonly disposables: vscode.Disposable[] = [];
+  private readonly scanSummaryEmitter = new vscode.EventEmitter<WorkspaceScanSummary | null>();
+  public readonly onDidChangeScanSummary: vscode.Event<WorkspaceScanSummary | null> =
+    this.scanSummaryEmitter.event;
+
+  private lastScanSummary: WorkspaceScanSummary | null = null;
+  private scanGeneration = 0;
+  private disposed = false;
 
   public constructor(
     private readonly client: IndexClient,
@@ -19,13 +53,32 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
 
     this.disposables.push(
       this.collection,
+      this.scanSummaryEmitter,
       this.client.onDidChangeStatus(() => this.refreshAllOpenDocuments()),
       this.workspaceContext.onDidChange(() => this.refreshAllOpenDocuments()),
       vscode.workspace.onDidOpenTextDocument((doc) => this.evaluateDocument(doc)),
       vscode.workspace.onDidChangeTextDocument((e) => this.scheduleEvaluate(e.document)),
       vscode.workspace.onDidCloseTextDocument((doc) => {
-        this.clearTimer(doc.uri.toString());
+        const key = doc.uri.toString();
+        this.clearTimer(key);
+        if (this.workspaceScanUris.has(key)) {
+          if (doc.uri.scheme === 'file' && !existsSync(doc.uri.fsPath)) {
+            this.collection.delete(doc.uri);
+            this.workspaceScanUris.delete(key);
+          }
+          return;
+        }
         this.collection.delete(doc.uri);
+      }),
+      vscode.workspace.onDidDeleteFiles((e) => {
+        for (const deletedUri of e.files) {
+          this.removeDiagnosticsUnderUri(deletedUri);
+        }
+      }),
+      vscode.workspace.onDidRenameFiles((e) => {
+        for (const { oldUri } of e.files) {
+          this.removeDiagnosticsUnderUri(oldUri);
+        }
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('sptIdLens.diagnostics.enabled')) {
@@ -37,14 +90,214 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     this.refreshAllOpenDocuments();
   }
 
+  public getLastScanSummary(): WorkspaceScanSummary | null {
+    return this.lastScanSummary;
+  }
+
   public refreshAllOpenDocuments(): void {
     if (!this.workspaceContext.isSptWorkspace() || !this.client.getIndex()) {
+      this.scanGeneration++;
       this.collection.clear();
+      this.workspaceScanUris.clear();
+      this.setLastScanSummary(null);
       return;
     }
 
     for (const doc of vscode.workspace.textDocuments) {
       this.evaluateDocument(doc);
+    }
+
+    if (this.workspaceScanUris.size > 0) {
+      let anyEnabled = false;
+      for (const [key, uri] of [...this.workspaceScanUris.entries()]) {
+        const settings = readSettings(uri.scheme === 'file' ? uri : undefined);
+        if (!settings.diagnosticsEnabled) {
+          this.collection.delete(uri);
+          this.workspaceScanUris.delete(key);
+        } else {
+          anyEnabled = true;
+        }
+      }
+      if (!anyEnabled) {
+        this.setLastScanSummary(null);
+      } else {
+        void this.scanWorkspace({ silent: true });
+      }
+    }
+  }
+
+  public async scanWorkspace(
+    options: { silent?: boolean; output?: vscode.OutputChannel } = {}
+  ): Promise<WorkspaceScanSummary | null> {
+    if (this.disposed) {
+      return null;
+    }
+
+    const index = this.client.getIndex();
+    if (!index) {
+      if (!options.silent) {
+        void vscode.window.showInformationMessage(
+          'SPT ID Lens: Select a data source first to scan the workspace.'
+        );
+      }
+      return null;
+    }
+
+    const folders = getWorkspaceFolderPaths();
+    if (folders.length === 0) {
+      if (!options.silent) {
+        void vscode.window.showInformationMessage(
+          'SPT ID Lens: Open a workspace folder to scan.'
+        );
+      }
+      return null;
+    }
+
+    if (!this.workspaceContext.isSptWorkspace()) {
+      if (!options.silent) {
+        void vscode.window.showInformationMessage(
+          'SPT ID Lens: No SPT workspace signal detected. Configure a workspace sptIdLens.dataSource or add .sptids.jsonc / mod.watch.jsonc to scan this workspace.'
+        );
+      }
+      return null;
+    }
+
+    const enabledFolders = folders.filter(
+      (folder) => readSettings(vscode.Uri.file(folder)).diagnosticsEnabled
+    );
+    if (enabledFolders.length === 0) {
+      this.scanGeneration++;
+      this.collection.clear();
+      this.workspaceScanUris.clear();
+      this.setLastScanSummary(null);
+      if (!options.silent) {
+        void vscode.window.showInformationMessage(
+          'SPT ID Lens: Diagnostics are disabled in settings (sptIdLens.diagnostics.enabled).'
+        );
+      }
+      return null;
+    }
+
+    const openFileOverrides: Array<{ filePath: string; text: string }> = [];
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.uri.scheme === 'file' && doc.isDirty) {
+        openFileOverrides.push({ filePath: doc.uri.fsPath, text: doc.getText() });
+      }
+    }
+
+    const gen = ++this.scanGeneration;
+
+    const executeScan = () =>
+      this.client.scanWorkspace(enabledFolders, {
+        openFileOverrides: openFileOverrides.length > 0 ? openFileOverrides : undefined,
+      });
+
+    try {
+      const result = options.silent
+        ? await executeScan()
+        : await vscode.window.withProgress(
+            {
+              location: vscode.ProgressLocation.Notification,
+              title: 'SPT ID Lens: Scanning workspace for unknown IDs...',
+              cancellable: false,
+            },
+            executeScan
+          );
+
+      if (
+        this.disposed ||
+        gen !== this.scanGeneration ||
+        !this.workspaceContext.isSptWorkspace() ||
+        !this.client.getIndex()
+      ) {
+        return null;
+      }
+
+      this.collection.clear();
+      this.workspaceScanUris.clear();
+
+      for (const fileResult of result.results) {
+        if (fileResult.diagnostics.length === 0) {
+          continue;
+        }
+        const uri = vscode.Uri.file(fileResult.filePath);
+        this.collection.set(uri, toVsDiagnostics(fileResult.diagnostics));
+        this.workspaceScanUris.set(uri.toString(), uri);
+      }
+
+      // Re-evaluate open dirty or untitled documents so edits made during the worker scan stay fresh
+      for (const doc of vscode.workspace.textDocuments) {
+        if (doc.isDirty || doc.uri.scheme === 'untitled') {
+          this.evaluateDocument(doc);
+        }
+      }
+
+      const summary: WorkspaceScanSummary = {
+        filesScanned: result.filesScanned,
+        totalDiagnostics: result.totalDiagnostics,
+        filesWithDiagnostics: result.results.length,
+        elapsedMs: result.elapsedMs,
+        completedAtMs: Date.now(),
+      };
+      this.setLastScanSummary(summary);
+
+      if (!options.silent) {
+        options.output?.appendLine(
+          `[SPT ID Lens] Workspace scan finished: ${summary.filesScanned} file(s) scanned, ${summary.totalDiagnostics} unknown ID(s) across ${summary.filesWithDiagnostics} file(s) in ${summary.elapsedMs} ms.`
+        );
+        if (summary.totalDiagnostics === 0) {
+          void vscode.window.showInformationMessage(
+            `SPT ID Lens: Scanned ${summary.filesScanned} file(s) — no unknown SPT IDs found.`
+          );
+        } else {
+          void vscode.window
+            .showInformationMessage(
+              `SPT ID Lens: Found ${summary.totalDiagnostics} unknown SPT ID(s) across ${summary.filesWithDiagnostics} file(s) (${summary.filesScanned} scanned).`,
+              'Show Problems'
+            )
+            .then((choice) => {
+              if (choice === 'Show Problems') {
+                void vscode.commands.executeCommand('workbench.actions.view.problems');
+              }
+            });
+        }
+      }
+
+      return summary;
+    } catch (err) {
+      if (this.disposed || gen !== this.scanGeneration) {
+        return null;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      options.output?.appendLine(`[SPT ID Lens] Workspace scan error: ${msg}`);
+      if (!options.silent) {
+        void vscode.window.showErrorMessage(`SPT ID Lens: Workspace scan failed: ${msg}`);
+      }
+      return null;
+    }
+  }
+
+  private removeDiagnosticsUnderUri(targetUri: vscode.Uri): void {
+    const exactKey = targetUri.toString();
+    this.collection.delete(targetUri);
+    this.workspaceScanUris.delete(exactKey);
+
+    if (targetUri.scheme !== 'file') {
+      return;
+    }
+    const prefix = `${normalizeFsPrefix(targetUri.fsPath)}/`;
+    for (const [key, uri] of [...this.workspaceScanUris.entries()]) {
+      if (uri.scheme === 'file' && normalizeFsPrefix(uri.fsPath).startsWith(prefix)) {
+        this.collection.delete(uri);
+        this.workspaceScanUris.delete(key);
+      }
+    }
+  }
+
+  private setLastScanSummary(next: WorkspaceScanSummary | null): void {
+    this.lastScanSummary = next;
+    if (!this.disposed) {
+      this.scanSummaryEmitter.fire(next);
     }
   }
 
@@ -72,12 +325,17 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     }
     const settings = readSettings(doc.uri.scheme === 'file' ? doc.uri : undefined);
     const index = this.client.getIndex();
+    const key = doc.uri.toString();
     if (!settings.diagnosticsEnabled || !this.workspaceContext.isSptWorkspace() || !index) {
       this.collection.delete(doc.uri);
+      this.workspaceScanUris.delete(key);
       return;
     }
 
-    const filePath = doc.uri.scheme === 'file' ? doc.uri.fsPath : `${doc.fileName}.jsonc`;
+    const filePath =
+      doc.uri.scheme === 'file'
+        ? doc.uri.fsPath
+        : `${doc.fileName}${resolveDocumentScanExt(doc)}`;
     const workspaceRoot =
       doc.uri.scheme === 'file'
         ? vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath
@@ -96,24 +354,21 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
 
     if (rawDiags.length === 0) {
       this.collection.delete(doc.uri);
+      this.workspaceScanUris.delete(key);
       return;
     }
 
-    const vsDiags = rawDiags.map((d) => {
-      const range = new vscode.Range(d.line, d.startCol, d.line, d.endCol);
-      const diag = new vscode.Diagnostic(range, d.message, vscode.DiagnosticSeverity.Warning);
-      diag.source = 'SPT ID Lens';
-      diag.code = d.code;
-      return diag;
-    });
-    this.collection.set(doc.uri, vsDiags);
+    this.collection.set(doc.uri, toVsDiagnostics(rawDiags));
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.scanGeneration++;
     for (const timer of this.timers.values()) {
       clearTimeout(timer);
     }
     this.timers.clear();
+    this.workspaceScanUris.clear();
     for (const d of this.disposables) {
       d.dispose();
     }

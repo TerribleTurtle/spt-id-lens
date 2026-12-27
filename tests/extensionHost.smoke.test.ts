@@ -43,7 +43,7 @@ async function assertCoreSmoke(
   api: SptIdLensApi,
   wsRoot: string
 ): Promise<vscode.TextDocument> {
-  // 1. Verify all 6 commands are registered
+  // 1. Verify all 8 commands are registered
   const commands = await vscode.commands.getCommands(true);
   const expectedCommands = [
     'sptIdLens.selectDataSource',
@@ -52,6 +52,8 @@ async function assertCoreSmoke(
     'sptIdLens.toggleInlineLabels',
     'sptIdLens.quickSearch',
     'sptIdLens.generateMongoId',
+    'sptIdLens.copySelectionWithNames',
+    'sptIdLens.scanWorkspace',
   ];
   for (const cmd of expectedCommands) {
     assert.ok(commands.includes(cmd), `Command not registered: ${cmd}`);
@@ -169,6 +171,7 @@ async function runSptWorkspaceMatrix(
     `Expected active diagnostics in SPT workspace, got: ${byId.get('diagnostics')?.description}`
   );
   assert.equal(byId.get('inline-labels')?.description, 'Enabled');
+  assert.ok(byId.get('action-scan-workspace'), 'Status view must include Scan Workspace row');
 
   // 3. Nested + dirty buffer Quick Fixes + JSON schema validation (0 schema warnings)
   const nestedSptIdsPath = join(wsRoot, 'Server', '.sptids.jsonc');
@@ -333,6 +336,164 @@ async function runSptWorkspaceMatrix(
   assert.equal(insertedId, '100000000000000000000002');
   assert.equal(qsDoc.getText().trim(), '100000000000000000000002');
 
+  // 5b. Plain-text .log inline labels (stripComments: false) + Copy Selection with Resolved Names
+  const logPath = join(wsRoot, 'logs', 'server.log');
+  const logDoc = await vscode.workspace.openTextDocument(logPath);
+  const logEditor = await vscode.window.showTextDocument(logDoc);
+  const logLabels = await waitFor(() => {
+    const applied = api.getInlineLabels(logDoc.uri);
+    return applied.length >= 2 ? applied : null;
+  });
+  assert.ok(
+    logLabels.some((l) => l.id === '100000000000000000000002' && l.label === 'Mk1'),
+    `Expected .log inline label for URL ID, got: ${JSON.stringify(logLabels)}`
+  );
+  assert.ok(
+    logLabels.some((l) => l.id === 'cccccccccccc000000000001' && l.label === 'Host Smoke Custom Item'),
+    `Expected .log inline label after // prefix, got: ${JSON.stringify(logLabels)}`
+  );
+  const logDiags = vscode.languages
+    .getDiagnostics(logDoc.uri)
+    .filter((d) => d.source === 'SPT ID Lens');
+  assert.deepEqual(logDiags, [], 'Log files must never emit diagnostics');
+
+  // Copy selection from .log -> [Name] format
+  logEditor.selection = new vscode.Selection(0, 0, 1, logDoc.lineAt(1).text.length);
+  const copiedLog = await vscode.commands.executeCommand<string | undefined>(
+    'sptIdLens.copySelectionWithNames'
+  );
+  assert.ok(
+    copiedLog?.includes('100000000000000000000002 [Test Carbines Mk1]'),
+    `Expected [Name] annotation in log copy, got:\n${copiedLog}`
+  );
+  assert.ok(
+    copiedLog?.includes('cccccccccccc000000000001 [Host Smoke Custom Item]'),
+    `Expected custom [Name] annotation in log copy, got:\n${copiedLog}`
+  );
+  assert.equal(await vscode.env.clipboard.readText(), copiedLog);
+
+  // Copy selection from sample.jsonc -> /* Name */ format
+  const sampleEditor = await vscode.window.showTextDocument(sampleDoc);
+  sampleEditor.selection = new vscode.Selection(1, 0, 1, sampleDoc.lineAt(1).text.length);
+  const copiedCode = await vscode.commands.executeCommand<string | undefined>(
+    'sptIdLens.copySelectionWithNames'
+  );
+  assert.ok(
+    copiedCode?.includes('"100000000000000000000002" /* Test Carbines Mk1 */'),
+    `Expected /* Name */ annotation in JSONC copy, got:\n${copiedCode}`
+  );
+  assert.equal(await vscode.env.clipboard.readText(), copiedCode);
+
+  // Untitled plaintext log paste also labels after // without comment stripping and emits 0 diagnostics
+  const untitledLogDoc = await vscode.workspace.openTextDocument({
+    language: 'plaintext',
+    content: '// error on 100000000000000000000002\n[ERROR] unknown deadbeefdeadbeefdeadbeef\n',
+  });
+  await vscode.window.showTextDocument(untitledLogDoc);
+  const untitledLogLabels = await waitFor(() => {
+    const applied = api.getInlineLabels(untitledLogDoc.uri);
+    return applied.length > 0 ? applied : null;
+  });
+  assert.equal(untitledLogLabels[0]?.id, '100000000000000000000002');
+  await new Promise((r) => setTimeout(r, 350));
+  const untitledLogDiags = vscode.languages
+    .getDiagnostics(untitledLogDoc.uri)
+    .filter((d) => d.source === 'SPT ID Lens');
+  assert.deepEqual(
+    untitledLogDiags,
+    [],
+    'Untitled plaintext log paste must never emit unknown-ID diagnostics'
+  );
+
+  // 5c. Worker-backed Scan Workspace + persistent Problems diagnostics across tab close
+  const unopenedUri = vscode.Uri.file(join(wsRoot, 'src', 'unopened.ts'));
+  const profileUri = vscode.Uri.file(join(wsRoot, 'user', 'profiles', 'profile.json'));
+  const sptDataUri = vscode.Uri.file(join(wsRoot, 'SPT_Data', 'database', 'fake.json'));
+  assert.deepEqual(
+    vscode.languages.getDiagnostics(unopenedUri).filter((d) => d.source === 'SPT ID Lens'),
+    [],
+    'Unopened file should have 0 diagnostics before Scan Workspace'
+  );
+
+  const scanSummary = await vscode.commands.executeCommand<{
+    filesScanned: number;
+    totalDiagnostics: number;
+    filesWithDiagnostics: number;
+  } | null>('sptIdLens.scanWorkspace');
+  assert.ok(scanSummary, 'Scan Workspace must return a summary in SPT workspace');
+  assert.ok(scanSummary.filesScanned >= 4, `Expected >= 4 scanned files, got ${scanSummary.filesScanned}`);
+  assert.equal(scanSummary.totalDiagnostics, 1, `Expected 1 unknown ID (unopened.ts), got ${scanSummary.totalDiagnostics}`);
+  assert.equal(api.getLastWorkspaceScan()?.totalDiagnostics, 1);
+
+  const scanStatusRow = new Map(api.getStatusViewItems().map((i) => [i.id, i])).get(
+    'action-scan-workspace'
+  );
+  assert.ok(
+    scanStatusRow?.description?.includes('1 unknown'),
+    `Expected Scan Workspace sidebar row to show 1 unknown, got: ${scanStatusRow?.description}`
+  );
+
+  // Runtime/profile dirs must remain completely skipped
+  assert.deepEqual(
+    vscode.languages.getDiagnostics(profileUri).filter((d) => d.source === 'SPT ID Lens'),
+    []
+  );
+  assert.deepEqual(
+    vscode.languages.getDiagnostics(sptDataUri).filter((d) => d.source === 'SPT ID Lens'),
+    []
+  );
+
+  // Unopened file diagnostic must exist in Problems and PERSIST after opening & closing its tab
+  const unopenedDiags = vscode.languages
+    .getDiagnostics(unopenedUri)
+    .filter((d) => d.source === 'SPT ID Lens');
+  assert.equal(unopenedDiags.length, 1);
+  assert.ok(unopenedDiags[0]?.message.includes('eeee00000000000000000001'));
+
+  const unopenedDoc = await vscode.workspace.openTextDocument(unopenedUri);
+  await vscode.window.showTextDocument(unopenedDoc);
+  await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  await new Promise((r) => setTimeout(r, 300));
+  const persistedAfterClose = vscode.languages
+    .getDiagnostics(unopenedUri)
+    .filter((d) => d.source === 'SPT ID Lens');
+  assert.equal(
+    persistedAfterClose.length,
+    1,
+    'Workspace-scan diagnostics must persist in Problems after closing the tab'
+  );
+
+  // Editing the file to fix the unknown ID clears the diagnostic live and after re-scan
+  const reopenedDoc = await vscode.workspace.openTextDocument(unopenedUri);
+  await vscode.window.showTextDocument(reopenedDoc);
+  const fixEdit = new vscode.WorkspaceEdit();
+  fixEdit.replace(
+    reopenedDoc.uri,
+    new vscode.Range(0, 0, reopenedDoc.lineCount, 0),
+    'export const fixedClosedFile = "100000000000000000000002";\n'
+  );
+  await vscode.workspace.applyEdit(fixEdit);
+  await reopenedDoc.save();
+  await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(unopenedUri)
+      .filter((d) => d.source === 'SPT ID Lens');
+    return ours.length === 0 ? true : null;
+  });
+
+  const cleanScan = await vscode.commands.executeCommand<{
+    filesScanned: number;
+    totalDiagnostics: number;
+  } | null>('sptIdLens.scanWorkspace');
+  assert.equal(cleanScan?.totalDiagnostics, 0);
+  const cleanRow = new Map(api.getStatusViewItems().map((i) => [i.id, i])).get(
+    'action-scan-workspace'
+  );
+  assert.ok(
+    cleanRow?.description?.startsWith('Clean'),
+    `Expected Clean status in sidebar after re-scan, got: ${cleanRow?.description}`
+  );
+
   // 6. Locale switching (en -> fr -> en)
   await vscode.window.showTextDocument(sampleDoc);
   await vscode.commands.executeCommand('sptIdLens.selectLocale', { locale: 'fr' });
@@ -429,6 +590,14 @@ async function runNonSptGlobalScenario(
 
   const statusItems = new Map(api.getStatusViewItems().map((i) => [i.id, i]));
   assert.equal(statusItems.get('diagnostics')?.description, 'Quiet (non-SPT workspace)');
+
+  // Scan Workspace in a non-SPT workspace stays quiet and returns null
+  const nonSptScan = await vscode.commands.executeCommand('sptIdLens.scanWorkspace');
+  assert.equal(nonSptScan, null);
+  assert.deepEqual(
+    vscode.languages.getDiagnostics(appDoc.uri).filter((d) => d.source === 'SPT ID Lens'),
+    []
+  );
 }
 
 async function runVsixBlackboxScenario(

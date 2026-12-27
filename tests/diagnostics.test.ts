@@ -216,6 +216,75 @@ describe('Quiet-outside-SPT workspace signal', () => {
     expect(loadWorkspaceWatchProfiles([gameRoot]).filesLoaded).toEqual([]);
     expect(detectSptWorkspaceSignal({ workspaceFolders: [gameRoot] }).isSptWorkspace).toBe(false);
   });
+
+  it('recognizes SPT-verified BepInEx config/plugin folders while rejecting bare BepInEx and user/profiles', () => {
+    // 1. SPT install with BepInEx/plugins/spt, BepInEx/config, SPT_Data, and user/profiles
+    const sptRoot = makeTempDir('spt-bepinex-');
+    const sptPluginsDir = join(sptRoot, 'BepInEx', 'plugins', 'spt');
+    const sptConfigDir = join(sptRoot, 'BepInEx', 'config');
+    const sptProfilesDir = join(sptRoot, 'user', 'profiles');
+    mkdirSync(sptPluginsDir, { recursive: true });
+    mkdirSync(sptConfigDir, { recursive: true });
+    mkdirSync(join(sptRoot, 'SPT_Data', 'database'), { recursive: true });
+    mkdirSync(sptProfilesDir, { recursive: true });
+
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [sptPluginsDir] }).isSptWorkspace).toBe(true);
+    expect(
+      detectSptWorkspaceSignal({ workspaceFolders: [join(sptRoot, 'BepInEx', 'plugins')] }).isSptWorkspace
+    ).toBe(true);
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [sptConfigDir] }).isSptWorkspace).toBe(true);
+    expect(
+      detectSptWorkspaceSignal({ workspaceFolders: [join(sptRoot, 'BepInEx')] }).isSptWorkspace
+    ).toBe(true);
+
+    // user/profiles MUST NEVER trigger SPT diagnostic signals even inside a full SPT install
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [sptProfilesDir] }).isSptWorkspace).toBe(false);
+
+    // 2. SPT 5.0 SPTushonka plugins folder + SPT_Runtime/SPT_Data sibling check
+    const spt5Root = makeTempDir('spt5-bepinex-');
+    const sptushonkaDir = join(spt5Root, 'BepInEx', 'plugins', 'sptushonka');
+    const spt5ConfigDir = join(spt5Root, 'BepInEx', 'config');
+    mkdirSync(sptushonkaDir, { recursive: true });
+    mkdirSync(spt5ConfigDir, { recursive: true });
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [sptushonkaDir] }).isSptWorkspace).toBe(true);
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [spt5ConfigDir] }).isSptWorkspace).toBe(true);
+
+    // 3. SPT BepInEx/config verified via sibling SPT_Runtime/SPT_Data without plugins/spt
+    const runtimeOnlyRoot = makeTempDir('spt-runtime-cfg-');
+    const runtimeCfgDir = join(runtimeOnlyRoot, 'BepInEx', 'config', 'nested');
+    mkdirSync(runtimeCfgDir, { recursive: true });
+    mkdirSync(join(runtimeOnlyRoot, 'SPT_Runtime', 'SPT_Data', 'database'), { recursive: true });
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [runtimeCfgDir] }).isSptWorkspace).toBe(true);
+
+    // 4. Non-SPT Unity BepInEx game (Valheim / RoR2 / Lethal Company) MUST stay completely quiet
+    const unityRoot = makeTempDir('non-spt-unity-bepinex-');
+    const unityConfigDir = join(unityRoot, 'BepInEx', 'config');
+    const unityPluginsDir = join(unityRoot, 'BepInEx', 'plugins');
+    mkdirSync(unityConfigDir, { recursive: true });
+    mkdirSync(unityPluginsDir, { recursive: true });
+    writeFileSync(join(unityPluginsDir, 'ValheimPlus.dll'), '', 'utf8');
+    writeFileSync(join(unityConfigDir, 'valheim_plus.cfg'), '[General]\nenabled = true\n', 'utf8');
+
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [unityRoot] }).isSptWorkspace).toBe(false);
+    expect(
+      detectSptWorkspaceSignal({ workspaceFolders: [join(unityRoot, 'BepInEx')] }).isSptWorkspace
+    ).toBe(false);
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [unityConfigDir] }).isSptWorkspace).toBe(false);
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [unityPluginsDir] }).isSptWorkspace).toBe(false);
+
+    // 5. Log/plain-text files never produce diagnostics even in an SPT workspace
+    const index = loadFixtureIndex();
+    for (const ext of ['.log', '.txt', '.md']) {
+      const diags = evaluateFileDiagnostics({
+        filePath: join(sptConfigDir, `server${ext}`),
+        workspaceRoot: sptConfigDir,
+        text: 'Unknown ID deadbeefdeadbeefdeadbeef in log output',
+        isSptWorkspace: true,
+        index,
+      });
+      expect(diags, `expected 0 diagnostics for ${ext}`).toEqual([]);
+    }
+  });
 });
 
 describe('False-positive guards, self-IDs, and precedence', () => {

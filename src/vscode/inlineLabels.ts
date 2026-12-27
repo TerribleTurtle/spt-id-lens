@@ -2,7 +2,9 @@ import { extname } from 'node:path';
 import * as vscode from 'vscode';
 import {
   computeViewportInlineLabels,
+  PLAIN_TEXT_LANGUAGE_IDS,
   prepareInlineLabelLines,
+  shouldStripCommentsForInlineLabels,
   type InlineLabelDecoration,
   type LineRange,
 } from '../core/inlineLabelsCore.js';
@@ -21,7 +23,35 @@ const MAX_CACHED_DOCS = 16;
 interface CachedStrippedDoc {
   version: number;
   ext: string;
+  stripComments: boolean;
   strippedLines: readonly string[];
+}
+
+const LANGUAGE_ID_TO_EXT: Readonly<Record<string, string>> = {
+  csharp: '.cs',
+  typescript: '.ts',
+  javascript: '.js',
+  json: '.json',
+  jsonc: '.jsonc',
+  yaml: '.yaml',
+  xml: '.xml',
+  ini: '.cfg',
+  properties: '.cfg',
+  toml: '.toml',
+  markdown: '.md',
+  log: '.log',
+  plaintext: '.txt',
+};
+
+export function resolveDocumentScanExt(doc: vscode.TextDocument): string {
+  if (doc.uri.scheme === 'file') {
+    return extname(doc.uri.fsPath);
+  }
+  const lowerLang = doc.languageId.toLowerCase();
+  if (PLAIN_TEXT_LANGUAGE_IDS.has(lowerLang)) {
+    return LANGUAGE_ID_TO_EXT[lowerLang] ?? '.txt';
+  }
+  return LANGUAGE_ID_TO_EXT[lowerLang] ?? '.jsonc';
 }
 
 export class InlineLabelsController implements vscode.Disposable {
@@ -50,6 +80,11 @@ export class InlineLabelsController implements vscode.Disposable {
       this.workspaceContext.onDidChange(() => this.scheduleUpdateAll()),
       vscode.window.onDidChangeActiveTextEditor(() => this.scheduleUpdateAll()),
       vscode.window.onDidChangeTextEditorVisibleRanges(() => this.scheduleUpdateAll()),
+      vscode.workspace.onDidOpenTextDocument((doc) => {
+        if (vscode.window.visibleTextEditors.some((ed) => ed.document === doc)) {
+          this.scheduleUpdateAll();
+        }
+      }),
       vscode.workspace.onDidChangeTextDocument((e) => {
         this.strippedDocCache.delete(e.document.uri.toString());
         if (vscode.window.visibleTextEditors.some((ed) => ed.document === e.document)) {
@@ -81,18 +116,31 @@ export class InlineLabelsController implements vscode.Disposable {
     }, INLINE_DEBOUNCE_MS);
   }
 
-  private getStrippedLinesForDocument(doc: vscode.TextDocument, ext: string): readonly string[] {
+  private getStrippedLinesForDocument(
+    doc: vscode.TextDocument,
+    ext: string,
+    stripComments: boolean
+  ): readonly string[] {
     const key = doc.uri.toString();
     const cached = this.strippedDocCache.get(key);
-    if (cached && cached.version === doc.version && cached.ext === ext) {
+    if (
+      cached &&
+      cached.version === doc.version &&
+      cached.ext === ext &&
+      cached.stripComments === stripComments
+    ) {
       return cached.strippedLines;
     }
 
-    const strippedLines = prepareInlineLabelLines(doc.getText(), ext);
+    const strippedLines = prepareInlineLabelLines(doc.getText(), ext, undefined, {
+      stripComments,
+      languageId: doc.languageId,
+    });
     this.strippedDocCache.delete(key);
     this.strippedDocCache.set(key, {
       version: doc.version,
       ext,
+      stripComments,
       strippedLines,
     });
 
@@ -140,11 +188,14 @@ export class InlineLabelsController implements vscode.Disposable {
       const lookup = (id: string): CompactEntity | undefined =>
         index?.get(id) ?? this.workspaceContext.getCustomEntity(id);
 
-      const ext = doc.uri.scheme === 'file' ? extname(doc.uri.fsPath) : '.jsonc';
-      const strippedLines = this.getStrippedLinesForDocument(doc, ext);
+      const ext = resolveDocumentScanExt(doc);
+      const stripComments = shouldStripCommentsForInlineLabels(ext, doc.languageId);
+      const strippedLines = this.getStrippedLinesForDocument(doc, ext, stripComments);
       const labels = computeViewportInlineLabels({
         strippedLines,
         ext,
+        languageId: doc.languageId,
+        stripComments,
         visibleRanges,
         lookup,
       });
@@ -153,7 +204,7 @@ export class InlineLabelsController implements vscode.Disposable {
         range: new vscode.Range(item.line, item.startCol, item.line, item.endCol),
         renderOptions: {
           after: {
-            contentText: `/* ${item.label} */`,
+            contentText: stripComments ? `/* ${item.label} */` : `[${item.label}]`,
           },
         },
       }));

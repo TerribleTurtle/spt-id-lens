@@ -10,6 +10,10 @@
 - Quiet-outside-SPT diagnostics with false-positive guards (GUID/SHA boundary checks, comment stripping, `*.d.ts`/vendor/lockfile/`spt-data-diff` artifact exclusion, `ModDeclaredIds` self-ID suppression, and > 2,000-char minified line skipping).
 - Comment-safe Quick Fixes for `.sptids.jsonc` and `mod.watch.jsonc` (`watch-profile.v2.schema.json` compliant via `jsonc-parser`).
 - Quick Search & Insert (`@item`, `@quest`, `@trader`, `@location`, `@custom` filters), context-gated quote autocomplete (top 50 ranked matches with `isIncomplete: true`), and monotonic BSON MongoId generator.
+- Bounded activation events (`user/mods/**`, `BepInEx/plugins/spt*/**`) and SPT-verified `BepInEx/config` / `BepInEx/plugins/{spt,sptushonka}` workspace signals (while keeping bare Unity `BepInEx` and `user/profiles` quiet).
+- Plain-text inline labels (`stripComments: false`, `[Name]` rendering) for `.log`, `.txt`, `.md`, and untitled plain-text log pastes without emitting diagnostics on log/note files.
+- **Copy Selection with Resolved Names** (`sptIdLens.copySelectionWithNames`) using auto-by-file-type formatting (`/* Name */` in code/JSONC; `[Name]` in logs/plain text).
+- Worker-backed **Scan Workspace for Unknown IDs** (`sptIdLens.scanWorkspace` + Status Sidebar row) that skips SPT runtime/log/profile/cache directories, honors dirty open buffers, persists Problems diagnostics when tabs close, and updates or clears cleanly on edits and re-scans.
 - 6-layer verification & dogfooding harness: `fast-check` parser/scanner property fuzzing, `ajv` draft-07/2020-12 schema validation for `.sptids*` and `mod.watch.jsonc`, V8 coverage (`test:coverage`), skip-if-absent multi-snapshot & `spt-data-diff` differential corpus suite (`test:corpus`), read-only `SptIdLensApi` + optional programmatic command args, isolated Extension Host E2E matrix (`test:host`), black-box installed `.vsix` smoke (`test:vsix`), and `F5` / `install:local` local dogfooding.
 
 ### Fixed

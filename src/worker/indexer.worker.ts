@@ -5,7 +5,11 @@ import {
   readCachedIndex,
   writeCachedIndex,
 } from '../core/cache.js';
-import { collectWorkspaceSelfIds } from '../core/diagnosticsEngine.js';
+import {
+  collectWorkspaceSelfIds,
+  scanWorkspaceFoldersForDiagnostics,
+} from '../core/diagnosticsEngine.js';
+import { normalizeMongoId } from '../core/json.js';
 import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
 import {
   formatSnapshotLocaleWarning,
@@ -13,7 +17,31 @@ import {
   SnapshotLoadError,
 } from '../core/snapshotLoader.js';
 import { loadFromSptData } from '../core/sptLoader.js';
-import type { WorkerRequest, WorkerResponse } from '../core/types.js';
+import type {
+  SerializedIndexPayload,
+  WorkerRequest,
+  WorkerResponse,
+} from '../core/types.js';
+
+let cachedCatalogIds: ReadonlySet<string> | null = null;
+let lastLoadedRequestId = -1;
+
+function recordLoadedCatalog(requestId: number, payload: SerializedIndexPayload): void {
+  if (requestId < lastLoadedRequestId) {
+    return;
+  }
+  const next = new Set<string>(payload.catalogIds);
+  for (const entity of payload.entities) {
+    next.add(entity.id);
+  }
+  cachedCatalogIds = next;
+  lastLoadedRequestId = requestId;
+}
+
+export function resetWorkerCatalogCacheForTest(): void {
+  cachedCatalogIds = null;
+  lastLoadedRequestId = -1;
+}
 
 export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerResponse> {
   const started = performance.now();
@@ -42,6 +70,73 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
     }
   }
 
+  if (req.type === 'scanWorkspace') {
+    try {
+      let catalogSet: ReadonlySet<string> | null = null;
+      if (req.catalogIds !== undefined) {
+        const next = new Set<string>();
+        for (const rawId of req.catalogIds) {
+          const normalized = normalizeMongoId(rawId);
+          if (normalized) {
+            next.add(normalized);
+          }
+        }
+        catalogSet = next;
+      } else {
+        catalogSet = cachedCatalogIds;
+      }
+
+      if (!catalogSet) {
+        return {
+          type: 'error',
+          requestId: req.requestId,
+          code: 'NO_INDEX_LOADED',
+          message: 'No SPT index is loaded in the background worker.',
+        };
+      }
+
+      let openFileOverrides: Map<string, string> | undefined;
+      if (req.openFileOverrides && req.openFileOverrides.length > 0) {
+        openFileOverrides = new Map<string, string>();
+        for (const entry of req.openFileOverrides) {
+          openFileOverrides.set(entry.filePath, entry.text);
+        }
+      }
+
+      const activeCatalog = catalogSet;
+      const scan = scanWorkspaceFoldersForDiagnostics(
+        req.workspaceFolders,
+        {
+          hasCatalogId(id: string): boolean {
+            const normalized = normalizeMongoId(id);
+            return normalized ? activeCatalog.has(normalized) : false;
+          },
+        },
+        {
+          includeTests: req.includeTests,
+          openFileOverrides,
+        }
+      );
+
+      return {
+        type: 'workspaceScan',
+        requestId: req.requestId,
+        filesScanned: scan.filesScanned,
+        totalDiagnostics: scan.totalDiagnostics,
+        results: scan.results,
+        elapsedMs: Math.round(performance.now() - started),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        type: 'error',
+        requestId: req.requestId,
+        code: 'WORKSPACE_SCAN_FAILED',
+        message,
+      };
+    }
+  }
+
   try {
     const source = detectDataSource(req.sourcePath);
     const requestedLocale = req.locale.trim() || 'en';
@@ -53,6 +148,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
       if (req.cacheDir && !req.bypassCache) {
         const cached = readCachedIndex(req.cacheDir, source.rootPath, 'en', fingerprint);
         if (cached) {
+          recordLoadedCatalog(req.requestId, cached);
           const warnings = localeWarning
             ? [...cached.summary.warnings, localeWarning]
             : [...cached.summary.warnings];
@@ -83,6 +179,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         }
       }
 
+      recordLoadedCatalog(req.requestId, basePayload);
       const payload = localeWarning
         ? {
             ...basePayload,
@@ -120,6 +217,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         fingerprint
       );
       if (cached) {
+        recordLoadedCatalog(req.requestId, cached);
         return {
           type: 'loaded',
           requestId: req.requestId,
@@ -152,6 +250,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
       }
     }
 
+    recordLoadedCatalog(req.requestId, payload);
     return {
       type: 'loaded',
       requestId: req.requestId,

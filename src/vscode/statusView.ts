@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import { ENTITY_KIND_LABELS } from '../core/types.js';
+import type { SptDiagnosticsProvider } from './diagnosticsProvider.js';
 import type { IndexClient } from './indexClient.js';
 import { readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
@@ -26,12 +27,14 @@ export class SptStatusViewProvider
 
   public constructor(
     private readonly client: IndexClient,
-    private readonly workspaceContext: WorkspaceContext
+    private readonly workspaceContext: WorkspaceContext,
+    private readonly diagnosticsProvider: SptDiagnosticsProvider
   ) {
     this.disposables.push(
       this.emitter,
       this.client.onDidChangeStatus(() => this.refresh()),
       this.workspaceContext.onDidChange(() => this.refresh()),
+      this.diagnosticsProvider.onDidChangeScanSummary(() => this.refresh()),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('sptIdLens')) {
           this.refresh();
@@ -130,6 +133,7 @@ export class SptStatusViewProvider
       });
 
     const isSnapshot = s.source.kind === 'snapshot';
+    const lastScan = this.diagnosticsProvider.getLastScanSummary();
 
     return [
       {
@@ -216,6 +220,23 @@ export class SptStatusViewProvider
         command: {
           command: 'sptIdLens.generateMongoId',
           title: 'Generate MongoId',
+        },
+      },
+      {
+        id: 'action-scan-workspace',
+        label: 'Scan Workspace',
+        description: lastScan
+          ? lastScan.totalDiagnostics === 0
+            ? `Clean (${lastScan.filesScanned} files)`
+            : `${lastScan.totalDiagnostics} unknown (${lastScan.filesScanned} files)`
+          : undefined,
+        tooltip: lastScan
+          ? `Last scan: ${lastScan.filesScanned} files, ${lastScan.totalDiagnostics} unknown ID(s) in ${lastScan.elapsedMs} ms. Click to scan again.`
+          : 'Scan all mod files in the workspace for unrecognized 24-hex SPT IDs',
+        iconId: 'checklist',
+        command: {
+          command: 'sptIdLens.scanWorkspace',
+          title: 'Scan Workspace for Unknown IDs',
         },
       },
       {
