@@ -8,6 +8,10 @@
 
 ## What It Looks Like in Your Editor
 
+![SPT ID Lens workbench showing Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, and rich CPC MOD.1 armor hover card](assets/preview-workbench.png)
+
+![SPT ID Lens Peek Descendants picker listing all 196 weapons from the Handbook Category Browser with one-click bulk insert](assets/preview-descendants.png)
+
 ### Inline Labels & Plain-Text Log Labels
 Recognized 24-hex IDs get non-intrusive inline labels in your editor viewport without modifying your files:
 
