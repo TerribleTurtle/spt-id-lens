@@ -148,6 +148,7 @@ describe('Quiet-outside-SPT workspace signal', () => {
       join(gameRoot, 'SPT_Data', 'database', 'templates', 'items.json'),
       join(gameRoot, 'Aki_Data', 'Server', 'database', 'items.json'),
       join(gameRoot, 'SPT_Runtime', 'SPT_Data', 'database', 'items.json'),
+      join(gameRoot, 'EscapeFromTarkov_Data', 'StreamingAssets', 'config.json'),
       join(gameRoot, 'BepInEx', 'core', 'config.json'),
       join(gameRoot, 'BepInEx', 'cache', 'cached.json'),
       join(gameRoot, 'BepInEx', 'patchers', 'patch.json'),

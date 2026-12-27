@@ -4,8 +4,36 @@ import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
+export interface QuickSearchArgs {
+  query?: string;
+  selectId?: string;
+  selectFirst?: boolean;
+}
+
 interface EntityQuickPickItem extends vscode.QuickPickItem {
   entity: CompactEntity;
+}
+
+async function insertOrCopyEntityId(entity: CompactEntity): Promise<void> {
+  const id = entity.id;
+  const editor = vscode.window.activeTextEditor;
+  if (editor) {
+    await editor.edit((editBuilder) => {
+      for (const sel of editor.selections) {
+        if (sel.isEmpty) {
+          editBuilder.insert(sel.active, id);
+        } else {
+          editBuilder.replace(sel, id);
+        }
+      }
+    });
+    return;
+  }
+
+  await vscode.env.clipboard.writeText(id);
+  void vscode.window.showInformationMessage(
+    `SPT ID Lens: Copied ${id} (${entity.name}) to clipboard.`
+  );
 }
 
 function toQuickPickItem(entity: CompactEntity): EntityQuickPickItem {
@@ -36,13 +64,17 @@ function toQuickPickItem(entity: CompactEntity): EntityQuickPickItem {
 
 export async function runQuickSearch(
   client: IndexClient,
-  workspaceContext: WorkspaceContext
-): Promise<void> {
+  workspaceContext: WorkspaceContext,
+  arg?: QuickSearchArgs
+): Promise<string | undefined> {
   const index = client.getIndex();
   const customEntities = workspaceContext.getCustomEntities();
   const allEntities = collectCombinedEntities(index, customEntities);
 
   if (allEntities.length === 0) {
+    if (arg && (arg.selectFirst || typeof arg.selectId === 'string')) {
+      return undefined;
+    }
     const choice = await vscode.window.showInformationMessage(
       'SPT ID Lens has no indexed entities yet. Select an SPT data source first.',
       'Select Data Source'
@@ -50,7 +82,19 @@ export async function runQuickSearch(
     if (choice === 'Select Data Source') {
       await vscode.commands.executeCommand('sptIdLens.selectDataSource');
     }
-    return;
+    return undefined;
+  }
+
+  if (arg && (arg.selectFirst || typeof arg.selectId === 'string')) {
+    const query = arg.query ?? arg.selectId ?? '';
+    const { hits } = searchEntities(allEntities, query, { limit: DEFAULT_SEARCH_LIMIT });
+    const targetId = arg.selectId?.trim().toLowerCase();
+    const chosen = targetId ? hits.find((e) => e.id === targetId) : hits[0];
+    if (!chosen) {
+      return undefined;
+    }
+    await insertOrCopyEntityId(chosen);
+    return chosen.id;
   }
 
   const qp = vscode.window.createQuickPick<EntityQuickPickItem>();
@@ -59,13 +103,16 @@ export async function runQuickSearch(
     'Type name, shortName, hex ID, or filter (@item, @quest, @trader, @location, @custom)...';
   qp.matchOnDescription = false;
   qp.matchOnDetail = false;
+  if (arg?.query) {
+    qp.value = arg.query;
+  }
 
   const updateItems = (query: string): void => {
     const { hits } = searchEntities(allEntities, query, { limit: DEFAULT_SEARCH_LIMIT });
     qp.items = hits.map(toQuickPickItem);
   };
 
-  updateItems('');
+  updateItems(arg?.query ?? '');
 
   const disposables: vscode.Disposable[] = [];
   disposables.push(
@@ -78,24 +125,7 @@ export async function runQuickSearch(
       if (!selected) {
         return;
       }
-      const id = selected.entity.id;
-      const editor = vscode.window.activeTextEditor;
-      if (editor) {
-        await editor.edit((editBuilder) => {
-          for (const sel of editor.selections) {
-            if (sel.isEmpty) {
-              editBuilder.insert(sel.active, id);
-            } else {
-              editBuilder.replace(sel, id);
-            }
-          }
-        });
-      } else {
-        await vscode.env.clipboard.writeText(id);
-        void vscode.window.showInformationMessage(
-          `SPT ID Lens: Copied ${id} (${selected.entity.name}) to clipboard.`
-        );
-      }
+      await insertOrCopyEntityId(selected.entity);
     }),
     qp.onDidHide(() => {
       for (const d of disposables) {
@@ -106,4 +136,5 @@ export async function runQuickSearch(
   );
 
   qp.show();
+  return undefined;
 }

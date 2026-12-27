@@ -44,6 +44,7 @@ export const SHARED_SKIP_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   'spt_data',
   'aki_data',
   'spt_runtime',
+  'escapefromtarkov_data',
 ]);
 
 const SKIPPED_NESTED_RUNTIME_DIRS: Readonly<Record<string, ReadonlySet<string>>> = {

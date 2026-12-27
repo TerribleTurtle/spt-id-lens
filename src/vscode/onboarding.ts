@@ -13,6 +13,14 @@ export interface ExtensionSettings {
   diagnosticsEnabled: boolean;
 }
 
+export interface SelectDataSourceArgs {
+  sourcePath?: string;
+}
+
+export interface SelectLocaleArgs {
+  locale?: string;
+}
+
 export function getActiveConfigResource(): vscode.Uri | undefined {
   const activeUri = vscode.window.activeTextEditor?.document.uri;
   if (activeUri) {
@@ -157,68 +165,101 @@ export async function loadAndReport(
   }
 }
 
+function extractExplicitSourcePath(
+  arg?: string | SelectDataSourceArgs
+): string | undefined {
+  if (typeof arg === 'string') {
+    const trimmed = arg.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (arg && typeof arg === 'object' && typeof arg.sourcePath === 'string') {
+    const trimmed = arg.sourcePath.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
+}
+
+function extractExplicitLocale(arg?: string | SelectLocaleArgs): string | undefined {
+  if (typeof arg === 'string') {
+    const trimmed = arg.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (arg && typeof arg === 'object' && typeof arg.locale === 'string') {
+    const trimmed = arg.locale.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
+}
+
 export async function runSelectDataSource(
   client: IndexClient,
   output: vscode.OutputChannel,
-  preDiscovered?: readonly string[]
+  preDiscovered?: readonly string[],
+  arg?: string | SelectDataSourceArgs
 ): Promise<void> {
-  const discovered =
-    preDiscovered ??
-    discoverSptInstalls({
-      workspaceFolders: getWorkspaceFolderPaths(),
-    });
+  let selectedPath = extractExplicitSourcePath(arg);
 
-  type PickItem = vscode.QuickPickItem & { action: 'folder' | 'snapshot' | 'path'; path?: string };
-  const items: PickItem[] = [
-    {
-      label: '$(folder-opened) Browse for SPT / SPT_Data folder...',
-      description: 'Live SPT installation or SPT_Data directory',
-      action: 'folder',
-    },
-    {
-      label: '$(file-zip) Browse for spt-data-diff .json.gz snapshot...',
-      description: 'Portable compressed v2 snapshot (English display names)',
-      action: 'snapshot',
-    },
-  ];
+  if (!selectedPath) {
+    const discovered =
+      preDiscovered ??
+      discoverSptInstalls({
+        workspaceFolders: getWorkspaceFolderPaths(),
+      });
 
-  for (const path of discovered) {
-    items.push({
-      label: `$(database) ${path}`,
-      description: 'Auto-detected local SPT installation',
-      action: 'path',
-      path,
-    });
-  }
+    type PickItem = vscode.QuickPickItem & {
+      action: 'folder' | 'snapshot' | 'path';
+      path?: string;
+    };
+    const items: PickItem[] = [
+      {
+        label: '$(folder-opened) Browse for SPT / SPT_Data folder...',
+        description: 'Live SPT installation or SPT_Data directory',
+        action: 'folder',
+      },
+      {
+        label: '$(file-zip) Browse for spt-data-diff .json.gz snapshot...',
+        description: 'Portable compressed v2 snapshot (English display names)',
+        action: 'snapshot',
+      },
+    ];
 
-  const picked = await vscode.window.showQuickPick(items, {
-    title: 'SPT ID Lens: Select Data Source',
-    placeHolder: 'Choose an SPT installation folder, SPT_Data directory, or .json.gz snapshot',
-  });
-  if (!picked) {
-    return;
-  }
+    for (const path of discovered) {
+      items.push({
+        label: `$(database) ${path}`,
+        description: 'Auto-detected local SPT installation',
+        action: 'path',
+        path,
+      });
+    }
 
-  let selectedPath: string | undefined;
-  if (picked.action === 'path' && picked.path) {
-    selectedPath = picked.path;
-  } else if (picked.action === 'folder') {
-    const uris = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-      openLabel: 'Select SPT Folder',
+    const picked = await vscode.window.showQuickPick(items, {
+      title: 'SPT ID Lens: Select Data Source',
+      placeHolder: 'Choose an SPT installation folder, SPT_Data directory, or .json.gz snapshot',
     });
-    selectedPath = uris?.[0]?.fsPath;
-  } else if (picked.action === 'snapshot') {
-    const uris = await vscode.window.showOpenDialog({
-      canSelectFiles: true,
-      canSelectFolders: false,
-      canSelectMany: false,
-      filters: { 'SPT Snapshot (.json.gz)': ['gz'] },
-      openLabel: 'Select Snapshot',
-    });
-    selectedPath = uris?.[0]?.fsPath;
+    if (!picked) {
+      return;
+    }
+
+    if (picked.action === 'path' && picked.path) {
+      selectedPath = picked.path;
+    } else if (picked.action === 'folder') {
+      const uris = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        openLabel: 'Select SPT Folder',
+      });
+      selectedPath = uris?.[0]?.fsPath;
+    } else if (picked.action === 'snapshot') {
+      const uris = await vscode.window.showOpenDialog({
+        canSelectFiles: true,
+        canSelectFolders: false,
+        canSelectMany: false,
+        filters: { 'SPT Snapshot (.json.gz)': ['gz'] },
+        openLabel: 'Select Snapshot',
+      });
+      selectedPath = uris?.[0]?.fsPath;
+    }
   }
 
   if (!selectedPath) {
@@ -244,7 +285,8 @@ export async function runSelectDataSource(
 
 export async function runSelectLocale(
   client: IndexClient,
-  output: vscode.OutputChannel
+  output: vscode.OutputChannel,
+  arg?: string | SelectLocaleArgs
 ): Promise<void> {
   const index = client.getIndex();
   if (!index) {
@@ -254,7 +296,15 @@ export async function runSelectLocale(
     return;
   }
 
+  const explicitLocale = extractExplicitLocale(arg);
+
   if (index.summary.source.kind === 'snapshot') {
+    if (explicitLocale) {
+      output.appendLine(
+        `[SPT ID Lens] Ignored programmatic locale "${explicitLocale}" because active source is a snapshot (English only).`
+      );
+      return;
+    }
     const action = await vscode.window.showInformationMessage(
       'Snapshots store English display names only. Switch to a live SPT_Data folder to use other locales.',
       'Select SPT_Data Folder'
@@ -274,17 +324,31 @@ export async function runSelectLocale(
   }
 
   const currentLocale = index.summary.locale;
-  const picked = await vscode.window.showQuickPick(
-    locales.map((loc) => ({
-      label: loc,
-      description: loc === currentLocale ? '(active)' : undefined,
-    })),
-    {
-      title: 'SPT ID Lens: Select Locale',
-      placeHolder: `Current locale: ${currentLocale}`,
+  let chosenLocale: string | undefined;
+
+  if (explicitLocale) {
+    chosenLocale = locales.find((loc) => loc.toLowerCase() === explicitLocale.toLowerCase());
+    if (!chosenLocale) {
+      output.appendLine(
+        `[SPT ID Lens] Locale "${explicitLocale}" is not available (available: ${locales.join(', ')}).`
+      );
+      return;
     }
-  );
-  if (!picked) {
+  } else {
+    const picked = await vscode.window.showQuickPick(
+      locales.map((loc) => ({
+        label: loc,
+        description: loc === currentLocale ? '(active)' : undefined,
+      })),
+      {
+        title: 'SPT ID Lens: Select Locale',
+        placeHolder: `Current locale: ${currentLocale}`,
+      }
+    );
+    chosenLocale = picked?.label;
+  }
+
+  if (!chosenLocale) {
     return;
   }
 
@@ -292,11 +356,11 @@ export async function runSelectLocale(
   const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const prevLocale = cfg.get<string>('locale', 'en').trim() || 'en';
   const target = resolveSettingUpdateTarget(cfg, 'locale', { resource });
-  await cfg.update('locale', picked.label, target);
+  await cfg.update('locale', chosenLocale, target);
 
   // `onDidChangeConfiguration` triggers the reload when the locale changes.
-  if (prevLocale === picked.label) {
-    await loadAndReport(client, index.summary.source.rootPath, picked.label, output);
+  if (prevLocale === chosenLocale) {
+    await loadAndReport(client, index.summary.source.rootPath, chosenLocale, output);
   }
 }
 

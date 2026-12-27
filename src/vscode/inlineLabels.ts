@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import {
   computeViewportInlineLabels,
   prepareInlineLabelLines,
+  type InlineLabelDecoration,
   type LineRange,
 } from '../core/inlineLabelsCore.js';
 import type { CompactEntity } from '../core/types.js';
@@ -27,6 +28,7 @@ export class InlineLabelsController implements vscode.Disposable {
   private readonly decorationType: vscode.TextEditorDecorationType;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly strippedDocCache = new Map<string, CachedStrippedDoc>();
+  private readonly appliedLabelsByUri = new Map<string, readonly InlineLabelDecoration[]>();
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
   public constructor(
@@ -55,7 +57,9 @@ export class InlineLabelsController implements vscode.Disposable {
         }
       }),
       vscode.workspace.onDidCloseTextDocument((doc) => {
-        this.strippedDocCache.delete(doc.uri.toString());
+        const key = doc.uri.toString();
+        this.strippedDocCache.delete(key);
+        this.appliedLabelsByUri.delete(key);
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('sptIdLens.inlineLabels.enabled')) {
@@ -105,21 +109,26 @@ export class InlineLabelsController implements vscode.Disposable {
   public updateVisibleEditors(): void {
     const index = this.client.getIndex();
     const hasCustom = this.workspaceContext.getCustomEntities().size > 0;
+    const visibleKeys = new Set<string>();
     let anyEnabled = false;
 
     for (const editor of vscode.window.visibleTextEditors) {
       const doc = editor.document;
+      const docKey = doc.uri.toString();
+      visibleKeys.add(docKey);
       const settings = readSettings(doc.uri.scheme === 'file' ? doc.uri : undefined);
       if (settings.inlineLabelsEnabled) {
         anyEnabled = true;
       }
       if (!settings.inlineLabelsEnabled || (!index && !hasCustom)) {
         editor.setDecorations(this.decorationType, []);
+        this.appliedLabelsByUri.delete(docKey);
         continue;
       }
 
       if (doc.uri.scheme !== 'file' && doc.uri.scheme !== 'untitled') {
         editor.setDecorations(this.decorationType, []);
+        this.appliedLabelsByUri.delete(docKey);
         continue;
       }
 
@@ -149,11 +158,27 @@ export class InlineLabelsController implements vscode.Disposable {
         },
       }));
       editor.setDecorations(this.decorationType, options);
+      this.appliedLabelsByUri.set(docKey, labels);
+    }
+
+    for (const key of this.appliedLabelsByUri.keys()) {
+      if (!visibleKeys.has(key)) {
+        this.appliedLabelsByUri.delete(key);
+      }
     }
 
     if (!anyEnabled) {
       this.strippedDocCache.clear();
+      this.appliedLabelsByUri.clear();
     }
+  }
+
+  public getAppliedLabels(uri?: vscode.Uri): readonly InlineLabelDecoration[] {
+    const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (!target) {
+      return [];
+    }
+    return this.appliedLabelsByUri.get(target.toString()) ?? [];
   }
 
   public dispose(): void {
@@ -162,6 +187,7 @@ export class InlineLabelsController implements vscode.Disposable {
       this.debounceTimer = undefined;
     }
     this.strippedDocCache.clear();
+    this.appliedLabelsByUri.clear();
     for (const d of this.disposables) {
       d.dispose();
     }

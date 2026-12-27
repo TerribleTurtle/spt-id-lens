@@ -1,6 +1,8 @@
 import { join } from 'node:path';
 import * as vscode from 'vscode';
+import type { InlineLabelDecoration } from './core/inlineLabelsCore.js';
 import { generateMongoId } from './core/mongoId.js';
+import type { IndexSummary } from './core/types.js';
 import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
 import { SptCompletionProvider } from './vscode/completionProvider.js';
 import { SptDiagnosticsProvider } from './vscode/diagnosticsProvider.js';
@@ -14,11 +16,51 @@ import {
   runReloadDatabase,
   runSelectDataSource,
   runSelectLocale,
+  type SelectDataSourceArgs,
+  type SelectLocaleArgs,
 } from './vscode/onboarding.js';
-import { runQuickSearch } from './vscode/quickSearch.js';
+import { runQuickSearch, type QuickSearchArgs } from './vscode/quickSearch.js';
 import { SptStatusBar } from './vscode/statusBar.js';
 import { SptStatusViewProvider } from './vscode/statusView.js';
 import { WorkspaceContext } from './vscode/workspaceContext.js';
+
+export interface StatusViewItemSnapshot {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly children?: readonly StatusViewItemSnapshot[];
+}
+
+export interface WorkspaceStateSnapshot {
+  readonly isSptWorkspace: boolean;
+  readonly reasons: readonly string[];
+  readonly customEntityCount: number;
+  readonly ignoredIdCount: number;
+  readonly watchedIdCount: number;
+  readonly workspaceSelfIdCount: number;
+  readonly loadedSptIdsFiles: readonly string[];
+  readonly loadedWatchProfileFiles: readonly string[];
+}
+
+export type IndexStatusSnapshot =
+  | { readonly state: 'unconfigured' }
+  | { readonly state: 'loading'; readonly sourcePath: string }
+  | { readonly state: 'ready'; readonly summary: IndexSummary }
+  | {
+      readonly state: 'error';
+      readonly sourcePath: string;
+      readonly message: string;
+      readonly code?: string;
+    };
+
+export interface SptIdLensApi {
+  getIndexStatus(): IndexStatusSnapshot;
+  getWorkspaceState(): WorkspaceStateSnapshot;
+  getInlineLabels(uri?: vscode.Uri): readonly InlineLabelDecoration[];
+  getStatusViewItems(): readonly StatusViewItemSnapshot[];
+  hasCustomEntity(id: string): boolean;
+  hasWorkspaceSelfId(id: string): boolean;
+}
 
 let activeClient: IndexClient | undefined;
 
@@ -45,7 +87,7 @@ async function runGenerateMongoId(): Promise<void> {
   );
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const output = vscode.window.createOutputChannel('SPT ID Lens');
   const cacheDir = join(context.globalStorageUri.fsPath, 'index-cache');
   const client = new IndexClient(context.extensionPath, cacheDir);
@@ -106,11 +148,13 @@ export function activate(context: vscode.ExtensionContext): void {
       "'"
     ),
     ...registerQuickFixCommands(workspaceContext),
-    vscode.commands.registerCommand('sptIdLens.selectDataSource', () =>
-      runSelectDataSource(client, output)
+    vscode.commands.registerCommand(
+      'sptIdLens.selectDataSource',
+      (arg?: string | SelectDataSourceArgs) => runSelectDataSource(client, output, undefined, arg)
     ),
-    vscode.commands.registerCommand('sptIdLens.selectLocale', () =>
-      runSelectLocale(client, output)
+    vscode.commands.registerCommand(
+      'sptIdLens.selectLocale',
+      (arg?: string | SelectLocaleArgs) => runSelectLocale(client, output, arg)
     ),
     vscode.commands.registerCommand('sptIdLens.reloadDatabase', () =>
       runReloadDatabase(client, output, workspaceContext)
@@ -118,8 +162,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('sptIdLens.toggleInlineLabels', () =>
       runToggleInlineLabels()
     ),
-    vscode.commands.registerCommand('sptIdLens.quickSearch', () =>
-      runQuickSearch(client, workspaceContext)
+    vscode.commands.registerCommand('sptIdLens.quickSearch', (arg?: QuickSearchArgs) =>
+      runQuickSearch(client, workspaceContext, arg)
     ),
     vscode.commands.registerCommand('sptIdLens.generateMongoId', () =>
       runGenerateMongoId()
@@ -140,6 +184,64 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   void initializeDataSource(context, client, output);
+
+  const mapStatusNodes = (
+    nodes: ReturnType<SptStatusViewProvider['getChildren']>
+  ): StatusViewItemSnapshot[] =>
+    nodes.map((node) => ({
+      id: node.id,
+      label: node.label,
+      description: node.description,
+      children: node.children ? mapStatusNodes(node.children) : undefined,
+    }));
+
+  return Object.freeze({
+    getIndexStatus: (): IndexStatusSnapshot => {
+      const status = client.getStatus();
+      if (status.state === 'unconfigured') {
+        return { state: 'unconfigured' };
+      }
+      if (status.state === 'loading') {
+        return { state: 'loading', sourcePath: status.sourcePath };
+      }
+      if (status.state === 'error') {
+        return {
+          state: 'error',
+          sourcePath: status.sourcePath,
+          message: status.message,
+          code: status.code,
+        };
+      }
+      const s = status.index.summary;
+      return {
+        state: 'ready',
+        summary: {
+          ...s,
+          source: { ...s.source },
+          availableLocales: [...s.availableLocales],
+          countsByKind: { ...s.countsByKind },
+          warnings: [...s.warnings],
+        },
+      };
+    },
+    getWorkspaceState: (): WorkspaceStateSnapshot => {
+      const sig = workspaceContext.getSignal();
+      return {
+        isSptWorkspace: sig.isSptWorkspace,
+        reasons: [...sig.reasons],
+        customEntityCount: workspaceContext.getCustomEntities().size,
+        ignoredIdCount: workspaceContext.getIgnoredIds().size,
+        watchedIdCount: workspaceContext.getWatchedIds().size,
+        workspaceSelfIdCount: workspaceContext.getWorkspaceSelfIds().size,
+        loadedSptIdsFiles: [...workspaceContext.getLoadedSptIdsFiles()],
+        loadedWatchProfileFiles: [...workspaceContext.getLoadedWatchProfileFiles()],
+      };
+    },
+    getInlineLabels: (uri?: vscode.Uri) => [...inlineLabels.getAppliedLabels(uri)],
+    getStatusViewItems: () => mapStatusNodes(statusView.getChildren()),
+    hasCustomEntity: (id: string) => workspaceContext.getCustomEntity(id) !== undefined,
+    hasWorkspaceSelfId: (id: string) => workspaceContext.getWorkspaceSelfIds().has(id.toLowerCase()),
+  });
 }
 
 export function deactivate(): void {

@@ -7,3 +7,7 @@ coverage/
 .env
 .env.local
 *.log
+!.vscode/
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json

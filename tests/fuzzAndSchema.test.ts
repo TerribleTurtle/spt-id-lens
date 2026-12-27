@@ -1,0 +1,372 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import Ajv from 'ajv';
+import Ajv2020 from 'ajv/dist/2020.js';
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { extractMongoIdAtColumn } from '../src/core/compactIndex.js';
+import {
+  analyzeCompletionContext,
+  buildCompletionCandidates,
+} from '../src/core/completionEngine.js';
+import {
+  computeViewportInlineLabels,
+  prepareInlineLabelLines,
+} from '../src/core/inlineLabelsCore.js';
+import { parseJsoncText } from '../src/core/json.js';
+import {
+  prepareScanLines,
+  scanMongoIdOccurrences,
+  scanPreparedLines,
+  stripCommentsPreservingPositions,
+} from '../src/core/scanner.js';
+import { upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
+import type { CompactEntity } from '../src/core/types.js';
+import { addIgnoredIdToWatchProfile } from '../src/core/watchProfile.js';
+
+const HEX_CHARS = '0123456789abcdefABCDEF';
+const HEX_CHAR_RE = /^[0-9a-fA-F]$/;
+
+const SUPPORTED_EXTS = [
+  '.cs',
+  '.ts',
+  '.js',
+  '.json',
+  '.jsonc',
+  '.cfg',
+  '.ini',
+  '.yml',
+  '.yaml',
+  '.toml',
+  '.xml',
+] as const;
+
+const mongoIdArb = fc
+  .array(fc.integer({ min: 0, max: HEX_CHARS.length - 1 }), { minLength: 24, maxLength: 24 })
+  .map((indices) => indices.map((i) => HEX_CHARS.charAt(i)).join(''));
+
+const adversarialChunkArb = fc.oneof(
+  fc.constantFrom(
+    '// ',
+    '/* ',
+    ' */',
+    '# ',
+    '; ',
+    '<!-- ',
+    ' -->',
+    '<![CDATA[',
+    ']]>',
+    '"""',
+    "'''",
+    '@$"',
+    '$@"',
+    '@"',
+    '/"',
+    '/\\//g',
+    '/`/g',
+    '\\"',
+    "\\'",
+    '"',
+    "'",
+    '`',
+    '\n',
+    '\r\n',
+    ' ',
+    '\t',
+    '{',
+    '}',
+    '[',
+    ']',
+    ':',
+    ',',
+    '=',
+    "Player's ",
+    '🔫',
+    '🎯',
+    '\"_tpl\": ',
+    'new MongoId(',
+    'deadbeefdeadbeefdeadbeef12345678'
+  ),
+  mongoIdArb,
+  fc.string({ minLength: 0, maxLength: 16 })
+);
+
+const adversarialDocArb = fc
+  .array(adversarialChunkArb, { minLength: 1, maxLength: 28 })
+  .map((parts) => parts.join(''));
+
+const safeLabelArb = fc
+  .string({ minLength: 1, maxLength: 40 })
+  .map((s) => s.replace(/[\r\n\u0000-\u001f]/g, ' ').trim())
+  .filter((s) => s.length > 0);
+
+describe('Layer 1: Property-based parser, scanner, and completion invariants', () => {
+  it('preserves exact UTF-16 length and newline positions in stripCommentsPreservingPositions across all supported extensions', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...SUPPORTED_EXTS),
+        adversarialDocArb,
+        (ext, input) => {
+          const stripped = stripCommentsPreservingPositions(input, ext);
+          expect(stripped.length).toBe(input.length);
+
+          for (let i = 0; i < input.length; i++) {
+            const orig = input.charCodeAt(i);
+            const out = stripped.charCodeAt(i);
+            if (orig === 10 || orig === 13) {
+              expect(out).toBe(orig);
+            } else {
+              expect(out).not.toBe(10);
+              expect(out).not.toBe(13);
+            }
+          }
+        }
+      ),
+      { numRuns: 140 }
+    );
+  });
+
+  it('maintains exact UTF-16 slice, hex boundary, and prepared-line parity in scanMongoIdOccurrences', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...SUPPORTED_EXTS),
+        adversarialDocArb,
+        (ext, input) => {
+          const direct = scanMongoIdOccurrences(input, ext);
+          const prepared = scanPreparedLines(prepareScanLines(input, ext));
+          expect(prepared).toEqual(direct);
+
+          const lines = input.split(/\r?\n/);
+          for (const occ of direct) {
+            const lineText = lines[occ.line] ?? '';
+            expect(occ.endCol - occ.startCol).toBe(24);
+            expect(lineText.slice(occ.startCol, occ.endCol)).toBe(occ.raw);
+            expect(occ.id).toBe(occ.raw.toLowerCase());
+            expect(occ.id).toMatch(/^[0-9a-f]{24}$/);
+
+            if (occ.startCol > 0) {
+              expect(HEX_CHAR_RE.test(lineText.charAt(occ.startCol - 1))).toBe(false);
+            }
+            if (occ.endCol < lineText.length) {
+              expect(HEX_CHAR_RE.test(lineText.charAt(occ.endCol))).toBe(false);
+            }
+          }
+        }
+      ),
+      { numRuns: 120 }
+    );
+  });
+
+  it('enforces viewport bounds, slice accuracy, and label caps in computeViewportInlineLabels', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('.cs', '.ts', '.jsonc', '.cfg'),
+        adversarialDocArb,
+        fc.integer({ min: 0, max: 6 }),
+        fc.integer({ min: 0, max: 8 }),
+        fc.integer({ min: 1, max: 12 }),
+        (ext, input, startLine, span, maxLabels) => {
+          const lines = input.split(/\r?\n/);
+          const endLine = startLine + span;
+          const strippedLines = prepareInlineLabelLines(input, ext);
+          const lookup = (id: string): CompactEntity => ({
+            id,
+            kind: 'item',
+            name: `Item ${id.slice(0, 6)}`,
+            shortName: id.slice(0, 4),
+          });
+
+          const labels = computeViewportInlineLabels({
+            strippedLines,
+            ext,
+            visibleRanges: [{ startLine, endLine }],
+            lookup,
+            maxLabels,
+          });
+
+          expect(labels.length).toBeLessThanOrEqual(maxLabels);
+          for (const item of labels) {
+            expect(item.line).toBeGreaterThanOrEqual(startLine);
+            expect(item.line).toBeLessThanOrEqual(endLine);
+            const lineText = lines[item.line] ?? '';
+            expect(lineText.slice(item.startCol, item.endCol).toLowerCase()).toBe(item.id);
+          }
+        }
+      ),
+      { numRuns: 100 }
+    );
+  });
+
+  it('extracts exact boundary-checked tokens in extractMongoIdAtColumn and keeps completion ranges valid', () => {
+    const sampleEntities: CompactEntity[] = [
+      { id: '100000000000000000000002', kind: 'item', name: 'Test Carbine', shortName: 'Mk1' },
+      { id: '500000000000000000000001', kind: 'trader', name: 'Quartermaster' },
+    ];
+
+    fc.assert(
+      fc.property(
+        fc.array(adversarialChunkArb, { minLength: 1, maxLength: 12 }).map((p) => p.join('').replace(/[\r\n]/g, ' ')),
+        fc.integer({ min: 0, max: 120 }),
+        fc.boolean(),
+        (line, rawCol, triggeredByQuote) => {
+          const col = Math.min(rawCol, line.length);
+          const tok = extractMongoIdAtColumn(line, col);
+          if (tok) {
+            expect(tok.endCol - tok.startCol).toBe(24);
+            expect(line.slice(tok.startCol, tok.endCol).toLowerCase()).toBe(tok.id);
+            expect(col).toBeGreaterThanOrEqual(tok.startCol);
+            expect(col).toBeLessThanOrEqual(tok.endCol);
+            if (tok.startCol > 0) {
+              expect(HEX_CHAR_RE.test(line.charAt(tok.startCol - 1))).toBe(false);
+            }
+            if (tok.endCol < line.length) {
+              expect(HEX_CHAR_RE.test(line.charAt(tok.endCol))).toBe(false);
+            }
+          }
+
+          const ctx = analyzeCompletionContext([], line, col, '.jsonc');
+          expect(ctx.replaceStartCol).toBeGreaterThanOrEqual(0);
+          expect(ctx.replaceEndCol).toBeGreaterThanOrEqual(ctx.replaceStartCol);
+          expect(ctx.replaceEndCol).toBeLessThanOrEqual(line.length);
+
+          const result = buildCompletionCandidates({
+            entities: sampleEntities,
+            linesBefore: [],
+            currentLine: line,
+            col,
+            triggeredByQuote,
+            ext: '.jsonc',
+            context: ctx,
+          });
+          if (result) {
+            expect(result.isIncomplete).toBe(true);
+            expect(result.items.length).toBeLessThanOrEqual(sampleEntities.length);
+          }
+        }
+      ),
+      { numRuns: 100 }
+    );
+  });
+});
+
+describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 mod.watch.jsonc)', () => {
+  const sptIdsSchema = JSON.parse(
+    readFileSync(join(process.cwd(), 'schemas', 'sptids.v1.schema.json'), 'utf8')
+  ) as Record<string, unknown>;
+  const watchProfileSchema = JSON.parse(
+    readFileSync(join(process.cwd(), 'tests', 'schemas', 'watch-profile.v2.schema.json'), 'utf8')
+  ) as Record<string, unknown>;
+
+  const ajvDraft07 = new Ajv({ allErrors: true, strict: false });
+  const validateSptIds = ajvDraft07.compile(sptIdsSchema);
+
+  const ajvDraft2020 = new Ajv2020({ allErrors: true, strict: false });
+  const validateWatchProfile = ajvDraft2020.compile(watchProfileSchema);
+
+  it('validates all fresh and comment-preserving upsertSptIdsEntry mutations against sptids.v1.schema.json', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(mongoIdArb, safeLabelArb), { minLength: 1, maxLength: 6 }),
+        (entries) => {
+          // 1. Fresh creation path (must omit remote $schema)
+          const [firstId, firstLabel] = entries[0]!;
+          let text = upsertSptIdsEntry(null, firstId, firstLabel);
+          const freshObj = parseJsoncText(text, '.sptids.jsonc') as Record<string, unknown>;
+          expect(freshObj['$schema']).toBeUndefined();
+          expect(validateSptIds(freshObj), JSON.stringify(validateSptIds.errors)).toBe(true);
+
+          // 2. Subsequent comment-preserving mutations
+          let commented = `{\n  // preserve user comment\n  "schemaVersion": 1\n}\n`;
+          for (const [id, label] of entries) {
+            commented = upsertSptIdsEntry(commented, id, label);
+            expect(commented).toContain('// preserve user comment');
+            const parsed = parseJsoncText(commented, '.sptids.jsonc');
+            expect(validateSptIds(parsed), JSON.stringify(validateSptIds.errors)).toBe(true);
+          }
+
+          for (const [id, label] of entries.slice(1)) {
+            text = upsertSptIdsEntry(text, id, label);
+          }
+          const finalObj = parseJsoncText(text, '.sptids.jsonc');
+          expect(validateSptIds(finalObj), JSON.stringify(validateSptIds.errors)).toBe(true);
+        }
+      ),
+      { numRuns: 50 }
+    );
+
+    // Rich object entry validates; malformed entries fail schema validation
+    expect(
+      validateSptIds({
+        schemaVersion: 1,
+        '66f000000000000000000001': {
+          name: 'Custom Keycard',
+          shortName: 'CKey',
+          kind: 'item',
+          description: 'Opens test room.',
+        },
+      })
+    ).toBe(true);
+    expect(validateSptIds({ schemaVersion: 2 })).toBe(false);
+    expect(validateSptIds({ schemaVersion: 1, notAnId: 'Bad Key' })).toBe(false);
+    expect(validateSptIds({ schemaVersion: 1, '66f000000000000000000001': '' })).toBe(false);
+    expect(
+      validateSptIds({ schemaVersion: 1, '66f000000000000000000001': { shortName: 'MissingName' } })
+    ).toBe(false);
+  });
+
+  it('validates all fresh and comment-preserving addIgnoredIdToWatchProfile mutations against watch-profile.v2.schema.json', () => {
+    fc.assert(
+      fc.property(
+        fc.array(mongoIdArb, { minLength: 1, maxLength: 6 }),
+        (ids) => {
+          // 1. Fresh creation path
+          const fresh = addIgnoredIdToWatchProfile(null, ids[0]!);
+          expect(fresh.alreadyPresent).toBe(false);
+          let text = fresh.updatedText;
+          expect(
+            validateWatchProfile(parseJsoncText(text, 'mod.watch.jsonc')),
+            JSON.stringify(validateWatchProfile.errors)
+          ).toBe(true);
+
+          // 2. Subsequent mutations + duplicate idempotency
+          for (const id of ids.slice(1)) {
+            const next = addIgnoredIdToWatchProfile(text, id);
+            text = next.updatedText;
+            expect(
+              validateWatchProfile(parseJsoncText(text, 'mod.watch.jsonc')),
+              JSON.stringify(validateWatchProfile.errors)
+            ).toBe(true);
+          }
+          const dup = addIgnoredIdToWatchProfile(text, ids[0]!);
+          expect(dup.alreadyPresent).toBe(true);
+          expect(dup.updatedText).toBe(text);
+
+          // 3. Existing commented profile without ignoredIds
+          let commented = [
+            '{',
+            '  // keep header comment',
+            '  "schemaVersion": 2,',
+            '  "scanDirs": ["."],',
+            '  "watchedIds": ["100000000000000000000002"]',
+            '}',
+            '',
+          ].join('\n');
+          for (const id of ids) {
+            commented = addIgnoredIdToWatchProfile(commented, id).updatedText;
+            expect(commented).toContain('// keep header comment');
+            expect(
+              validateWatchProfile(parseJsoncText(commented, 'mod.watch.jsonc')),
+              JSON.stringify(validateWatchProfile.errors)
+            ).toBe(true);
+          }
+        }
+      ),
+      { numRuns: 50 }
+    );
+
+    // Negative cases fail draft-2020-12 schema
+    expect(validateWatchProfile({ schemaVersion: 1 })).toBe(false);
+    expect(validateWatchProfile({ schemaVersion: 2, ignoredIds: ['not-24-hex'] })).toBe(false);
+    expect(validateWatchProfile({ schemaVersion: 2, unknownField: true })).toBe(false);
+  });
+});

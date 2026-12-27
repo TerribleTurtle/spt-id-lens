@@ -571,8 +571,19 @@ export function loadFromSptData(
             if (!isRecord(rew)) {
               continue;
             }
-            if (getNonEmptyString(rew, 'type') === 'GlobalVariable') {
+            const rewType = getNonEmptyString(rew, 'type');
+            if (rewType === 'GlobalVariable') {
               recordQuestVariableTargets(rew['target'], questId, questName, builder);
+            } else if (rewType === 'Achievement') {
+              const achId = normalizeMongoId(rew['target']);
+              if (achId) {
+                builder.tryAdd({
+                  id: achId,
+                  kind: 'achievement',
+                  name: resolveLocaleText(localeMap, `${achId} name`, `${achId} Name`) ?? achId,
+                  source: 'vanilla',
+                });
+              }
             }
           }
         }

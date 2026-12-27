@@ -70,6 +70,14 @@ Verify locally:
 npm run typecheck && npm run build && npm test && npm run package:check
 ```
 
+Extended verification and local dogfooding:
+
+- `npm run test:coverage` — V8 coverage report for `src/core/**` and `src/worker/**`
+- `npm run test:corpus` — skip-if-absent local multi-snapshot, live `SPT_Data`, and differential `spt-data-diff` mod corpus parity
+- `npm run test:host` — isolated VS Code Extension Host E2E matrix (with built-in `vscode.json-language-features` enabled)
+- `npm run test:vsix` — black-box Extension Host smoke test against the installed `.vsix` package
+- `npm run install:local` — build, verify, package, and install the `.vsix` into your local VS Code (`F5` also launches the Extension Development Host via `.vscode/launch.json`)
+
 Triaged pre-v1 and post-v1 feature ideas, user perspectives, and disposition notes are tracked in [docs/IDEAS.md](docs/IDEAS.md).
 
 ## License

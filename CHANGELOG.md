@@ -10,8 +10,10 @@
 - Quiet-outside-SPT diagnostics with false-positive guards (GUID/SHA boundary checks, comment stripping, `*.d.ts`/vendor/lockfile/`spt-data-diff` artifact exclusion, `ModDeclaredIds` self-ID suppression, and > 2,000-char minified line skipping).
 - Comment-safe Quick Fixes for `.sptids.jsonc` and `mod.watch.jsonc` (`watch-profile.v2.schema.json` compliant via `jsonc-parser`).
 - Quick Search & Insert (`@item`, `@quest`, `@trader`, `@location`, `@custom` filters), context-gated quote autocomplete (top 50 ranked matches with `isIncomplete: true`), and monotonic BSON MongoId generator.
+- 6-layer verification & dogfooding harness: `fast-check` parser/scanner property fuzzing, `ajv` draft-07/2020-12 schema validation for `.sptids*` and `mod.watch.jsonc`, V8 coverage (`test:coverage`), skip-if-absent multi-snapshot & `spt-data-diff` differential corpus suite (`test:corpus`), read-only `SptIdLensApi` + optional programmatic command args, isolated Extension Host E2E matrix (`test:host`), black-box installed `.vsix` smoke (`test:vsix`), and `F5` / `install:local` local dogfooding.
 
 ### Fixed
+- Index `Achievement` quest rewards in live `SPT_Data` loading (matching `.json.gz` v2 snapshots) and skip `EscapeFromTarkov_Data` in game-root scans so full-install walks stay fast.
 - Fail `parseJsoncText` on any JSONC syntax or truncation error so malformed files never produce partial cached indexes.
 - Keep non-English snapshot locale warnings outside the cached English snapshot index payload so warnings are never duplicated or leaked across locale switches.
 - Omit the remote `$schema` URL when creating fresh `.sptids.jsonc` files so VS Code validates offline via the bundled schema without HTTP 404 warnings.

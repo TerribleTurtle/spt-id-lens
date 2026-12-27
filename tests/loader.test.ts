@@ -310,6 +310,14 @@ describe('Live SPT_Data loader (all 16+ domains, achievements, BOM/JSONC, 1-loca
               },
             ],
           },
+          rewards: {
+            Success: [
+              {
+                type: 'Achievement',
+                target: '440000000000000000000006',
+              },
+            ],
+          },
         },
       }),
       'utf8'
@@ -327,6 +335,7 @@ describe('Live SPT_Data loader (all 16+ domains, achievements, BOM/JSONC, 1-loca
     expect(index.get('440000000000000000000003')?.kind).toBe('questVariable');
     expect(index.get('440000000000000000000004')?.kind).toBe('questCondition');
     expect(index.get('440000000000000000000005')?.kind).toBe('questCondition');
+    expect(index.get('440000000000000000000006')?.kind).toBe('achievement');
   });
 });
 

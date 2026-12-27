@@ -1,11 +1,16 @@
 import * as assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, normalize } from 'node:path';
 import * as vscode from 'vscode';
+import type { SptIdLensApi } from '../src/extension.js';
+
+const CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
+const CMD_IGNORE_WATCH = 'sptIdLens._addIgnoredIdToWatchProfile';
 
 async function waitFor<T>(
-  fn: () => Promise<T | null | undefined>,
+  fn: () => Promise<T | null | undefined> | T | null | undefined,
   timeoutMs = 15_000,
-  intervalMs = 200
+  intervalMs = 150
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -18,13 +23,27 @@ async function waitFor<T>(
   throw new Error(`Timed out after ${timeoutMs} ms waiting for condition.`);
 }
 
-export async function run(): Promise<void> {
-  const ext = vscode.extensions.getExtension('terribleturtle.spt-id-lens');
-  assert.ok(ext, 'Extension terribleturtle.spt-id-lens must be discovered by VS Code host');
-  await ext.activate();
-  assert.equal(ext.isActive, true, 'Extension must activate cleanly');
+async function getHoverText(uri: vscode.Uri, pos: vscode.Position): Promise<string> {
+  const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+    'vscode.executeHoverProvider',
+    uri,
+    pos
+  );
+  if (!hovers || hovers.length === 0) {
+    return '';
+  }
+  return hovers
+    .flatMap((h) => h.contents)
+    .map((c) => (typeof c === 'string' ? c : c.value))
+    .join('\n');
+}
 
-  // 1. Verify all 6 frozen commands are registered
+async function assertCoreSmoke(
+  ext: vscode.Extension<SptIdLensApi>,
+  api: SptIdLensApi,
+  wsRoot: string
+): Promise<vscode.TextDocument> {
+  // 1. Verify all 6 commands are registered
   const commands = await vscode.commands.getCommands(true);
   const expectedCommands = [
     'sptIdLens.selectDataSource',
@@ -37,41 +56,27 @@ export async function run(): Promise<void> {
   for (const cmd of expectedCommands) {
     assert.ok(commands.includes(cmd), `Command not registered: ${cmd}`);
   }
+  assert.equal(ext.isActive, true, 'Extension must activate cleanly');
 
-  // 2. Open sample workspace file and verify hover + diagnostics + completion + MongoId generator
-  const wsFolder = vscode.workspace.workspaceFolders?.[0];
-  assert.ok(wsFolder, 'Test workspace folder must be open');
-
-  const samplePath = join(wsFolder.uri.fsPath, 'sample.jsonc');
+  // 2. Open sample.jsonc and verify hover
+  const samplePath = join(wsRoot, 'sample.jsonc');
   const doc = await vscode.workspace.openTextDocument(samplePath);
-  const editor = await vscode.window.showTextDocument(doc);
+  await vscode.window.showTextDocument(doc);
 
-  // Wait for worker indexer to finish loading clean-room fixture and respond to hover
-  const hoverResult = await waitFor(async () => {
-    const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
-      'vscode.executeHoverProvider',
-      doc.uri,
-      new vscode.Position(1, 16)
-    );
-    if (hovers && hovers.length > 0) {
-      return hovers;
-    }
-    return null;
+  const hoverText = await waitFor(async () => {
+    const text = await getHoverText(doc.uri, new vscode.Position(1, 16));
+    return text.includes('Test Carbines Mk1') ? text : null;
   });
-
-  const hoverText = hoverResult
-    .flatMap((h) => h.contents)
-    .map((c) => (typeof c === 'string' ? c : c.value))
-    .join('\n');
   assert.ok(
     hoverText.includes('Test Carbines Mk1'),
     `Expected hover to resolve fixture item "Test Carbines Mk1", got:\n${hoverText}`
   );
 
   // 3. Wait for diagnostics on the unknown 24-hex ID on line 2
-  const diags = await waitFor(async () => {
-    const list = vscode.languages.getDiagnostics(doc.uri);
-    const ours = list.filter((d) => d.source === 'SPT ID Lens');
+  const diags = await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(doc.uri)
+      .filter((d) => d.source === 'SPT ID Lens');
     return ours.length > 0 ? ours : null;
   });
   assert.equal(diags.length, 1, `Expected exactly 1 unknown-ID warning, got ${diags.length}`);
@@ -105,14 +110,398 @@ export async function run(): Promise<void> {
     'Expected SPT completion items inside "_tpl": ""'
   );
 
-  // 6. Verify generateMongoId inserts a valid 24-hex MongoId
+  // 6. Verify inline labels applied on sample.jsonc
+  const labels = await waitFor(() => {
+    const applied = api.getInlineLabels(doc.uri);
+    return applied.length > 0 ? applied : null;
+  });
+  assert.ok(
+    labels.some((l) => l.id === '100000000000000000000002' && l.label === 'Mk1'),
+    `Expected inline label Mk1 for 100000000000000000000002, got: ${JSON.stringify(labels)}`
+  );
+
+  // 7. Verify generateMongoId inserts a valid 24-hex MongoId
   const scratchDoc = await vscode.workspace.openTextDocument({
     language: 'jsonc',
     content: '',
   });
-  const scratchEditor = await vscode.window.showTextDocument(scratchDoc);
-  assert.ok(editor && scratchEditor);
+  await vscode.window.showTextDocument(scratchDoc);
   await vscode.commands.executeCommand('sptIdLens.generateMongoId');
   const generated = scratchDoc.getText().trim();
   assert.match(generated, /^[0-9a-f]{24}$/, `Expected valid 24-hex MongoId, got "${generated}"`);
+
+  // Restore focus to sample.jsonc
+  await vscode.window.showTextDocument(doc);
+  return doc;
+}
+
+async function runSptWorkspaceMatrix(
+  ext: vscode.Extension<SptIdLensApi>,
+  api: SptIdLensApi,
+  wsRoot: string
+): Promise<void> {
+  const sampleDoc = await assertCoreSmoke(ext, api, wsRoot);
+
+  // Built-in vscode.json-language-features must be available (proves isolated extensions-dir, not --disable-extensions)
+  const jsonLangExt = vscode.extensions.getExtension('vscode.json-language-features');
+  assert.ok(
+    jsonLangExt,
+    'Built-in vscode.json-language-features must be available in isolated host test'
+  );
+
+  // 1. Toggle inline labels off and back on via command + verify read-only API
+  await vscode.commands.executeCommand('sptIdLens.toggleInlineLabels');
+  await waitFor(() => (api.getInlineLabels(sampleDoc.uri).length === 0 ? true : null));
+  await vscode.commands.executeCommand('sptIdLens.toggleInlineLabels');
+  await waitFor(() =>
+    api.getInlineLabels(sampleDoc.uri).some((l) => l.id === '100000000000000000000002')
+      ? true
+      : null
+  );
+
+  // 2. Verify Status Sidebar tree items
+  const statusItems = api.getStatusViewItems();
+  const byId = new Map(statusItems.map((item) => [item.id, item]));
+  assert.ok(byId.get('source'), 'Status view must include source node');
+  assert.ok(byId.get('locale')?.description?.includes('en'), 'Status view locale must show en');
+  assert.ok(
+    byId.get('diagnostics')?.description?.startsWith('Active'),
+    `Expected active diagnostics in SPT workspace, got: ${byId.get('diagnostics')?.description}`
+  );
+  assert.equal(byId.get('inline-labels')?.description, 'Enabled');
+
+  // 3. Nested + dirty buffer Quick Fixes + JSON schema validation (0 schema warnings)
+  const nestedSptIdsPath = join(wsRoot, 'Server', '.sptids.jsonc');
+  const nestedWatchPath = join(wsRoot, 'Server', 'mod.watch.jsonc');
+  const nestedModPath = join(wsRoot, 'Server', 'mod.ts');
+
+  const nestedModDoc = await vscode.workspace.openTextDocument(nestedModPath);
+  await vscode.window.showTextDocument(nestedModDoc);
+
+  await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(nestedModDoc.uri)
+      .filter((d) => d.source === 'SPT ID Lens');
+    return ours.length === 2 ? ours : null;
+  });
+
+  // Open nested .sptids.jsonc and dirty it in-memory WITHOUT saving
+  const nestedSptIdsDoc = await vscode.workspace.openTextDocument(nestedSptIdsPath);
+  const dirtyEdit = new vscode.WorkspaceEdit();
+  dirtyEdit.insert(
+    nestedSptIdsDoc.uri,
+    new vscode.Position(0, 0),
+    '// dirty-buffer-sentinel\n'
+  );
+  await vscode.workspace.applyEdit(dirtyEdit);
+  assert.equal(nestedSptIdsDoc.isDirty, true, 'Nested .sptids.jsonc should be dirty before Quick Fix');
+
+  // Run programmatic .sptids Quick Fix on nested Server/mod.ts
+  await vscode.commands.executeCommand(
+    CMD_ADD_SPTID,
+    nestedModDoc.uri,
+    'aaaa00000000000000000001',
+    { label: 'Nested Dirty Custom' }
+  );
+
+  assert.equal(
+    nestedSptIdsDoc.isDirty,
+    true,
+    'Dirty .sptids.jsonc must remain dirty rather than being silently overwritten on disk'
+  );
+  const dirtyText = nestedSptIdsDoc.getText();
+  assert.ok(dirtyText.includes('// dirty-buffer-sentinel'), 'Dirty comment must be preserved');
+  assert.ok(
+    dirtyText.includes('aaaa00000000000000000001'),
+    'Nested Server/.sptids.jsonc must receive the new custom ID'
+  );
+  assert.equal(api.hasCustomEntity('aaaa00000000000000000001'), true);
+
+  // Save nested .sptids.jsonc and verify built-in JSON language server emits 0 schema warnings
+  await nestedSptIdsDoc.save();
+  await vscode.window.showTextDocument(nestedSptIdsDoc);
+  await waitFor(() => (jsonLangExt.isActive ? true : null));
+  await new Promise((r) => setTimeout(r, 600));
+  const nestedSchemaDiags = vscode.languages
+    .getDiagnostics(nestedSptIdsDoc.uri)
+    .filter((d) => d.source !== 'SPT ID Lens');
+  assert.deepEqual(
+    nestedSchemaDiags.map((d) => d.message),
+    [],
+    `Expected 0 JSON schema warnings on Server/.sptids.jsonc, got: ${nestedSchemaDiags
+      .map((d) => d.message)
+      .join('; ')}`
+  );
+
+  // Run nested mod.watch.jsonc Quick Fix on Server/mod.ts
+  await vscode.window.showTextDocument(nestedModDoc);
+  await vscode.commands.executeCommand(
+    CMD_IGNORE_WATCH,
+    nestedModDoc.uri,
+    'aaaa00000000000000000002'
+  );
+  const nestedWatchText = readFileSync(nestedWatchPath, 'utf8');
+  assert.ok(
+    nestedWatchText.includes('// keep nested watch comment'),
+    'Nested mod.watch.jsonc comment must be preserved'
+  );
+  assert.ok(
+    nestedWatchText.includes('aaaa00000000000000000002'),
+    'Nested Server/mod.watch.jsonc must receive ignoredId'
+  );
+  assert.equal(
+    existsSync(join(wsRoot, 'mod.watch.jsonc')),
+    false,
+    'Quick Fix must route to nested Server/mod.watch.jsonc instead of creating a root file'
+  );
+
+  // Both diagnostics in Server/mod.ts must now clear
+  await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(nestedModDoc.uri)
+      .filter((d) => d.source === 'SPT ID Lens');
+    return ours.length === 0 ? true : null;
+  });
+
+  // Root sample.jsonc routes to the sole-loaded Server/.sptids.jsonc (Phase 2 fallback) with 0 schema warnings
+  await vscode.window.showTextDocument(sampleDoc);
+  await vscode.commands.executeCommand(
+    CMD_ADD_SPTID,
+    sampleDoc.uri,
+    'deadbeefdeadbeefdeadbeef',
+    { label: 'Sole Loaded Fallback Custom' }
+  );
+  assert.equal(
+    existsSync(join(wsRoot, '.sptids.jsonc')),
+    false,
+    'Sole-loaded Server/.sptids.jsonc should be reused instead of creating a duplicate root file'
+  );
+  const updatedNestedSptIds = readFileSync(nestedSptIdsPath, 'utf8');
+  assert.ok(
+    updatedNestedSptIds.includes('deadbeefdeadbeefdeadbeef'),
+    'Sole-loaded Server/.sptids.jsonc must receive root sample.jsonc custom ID'
+  );
+  assert.ok(!updatedNestedSptIds.includes('$schema'), '.sptids.jsonc must omit remote $schema URL');
+  await vscode.window.showTextDocument(nestedSptIdsDoc);
+  await new Promise((r) => setTimeout(r, 600));
+  const afterFallbackSchemaDiags = vscode.languages
+    .getDiagnostics(nestedSptIdsDoc.uri)
+    .filter((d) => d.source !== 'SPT ID Lens');
+  assert.deepEqual(
+    afterFallbackSchemaDiags.map((d) => d.message),
+    [],
+    `Expected 0 JSON schema warnings after fallback update, got: ${afterFallbackSchemaDiags
+      .map((d) => d.message)
+      .join('; ')}`
+  );
+
+  // 4. Live save-triggered cross-file workspace self-ID refresh
+  const consumerDoc = await vscode.workspace.openTextDocument(join(wsRoot, 'src', 'consumer.ts'));
+  await vscode.window.showTextDocument(consumerDoc);
+  await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(consumerDoc.uri)
+      .filter((d) => d.source === 'SPT ID Lens');
+    return ours.some((d) => d.message.includes('bbbb00000000000000000001')) ? ours : null;
+  });
+
+  const providerDoc = await vscode.workspace.openTextDocument(join(wsRoot, 'src', 'provider.cs'));
+  const selfIdEdit = new vscode.WorkspaceEdit();
+  selfIdEdit.replace(
+    providerDoc.uri,
+    new vscode.Range(0, 0, providerDoc.lineCount, 0),
+    'public class Provider { public MongoId CustomId = new("bbbb00000000000000000001"); }\n'
+  );
+  await vscode.workspace.applyEdit(selfIdEdit);
+  await providerDoc.save();
+
+  await waitFor(() => (api.hasWorkspaceSelfId('bbbb00000000000000000001') ? true : null));
+  await waitFor(() => {
+    const ours = vscode.languages
+      .getDiagnostics(consumerDoc.uri)
+      .filter((d) => d.source === 'SPT ID Lens');
+    return ours.length === 0 ? true : null;
+  });
+
+  // 5. Programmatic quickSearch insert
+  const qsDoc = await vscode.workspace.openTextDocument({ language: 'jsonc', content: '' });
+  await vscode.window.showTextDocument(qsDoc);
+  const insertedId = await vscode.commands.executeCommand<string | undefined>(
+    'sptIdLens.quickSearch',
+    { query: 'Test Carbines', selectFirst: true }
+  );
+  assert.equal(insertedId, '100000000000000000000002');
+  assert.equal(qsDoc.getText().trim(), '100000000000000000000002');
+
+  // 6. Locale switching (en -> fr -> en)
+  await vscode.window.showTextDocument(sampleDoc);
+  await vscode.commands.executeCommand('sptIdLens.selectLocale', { locale: 'fr' });
+  await waitFor(() => {
+    const st = api.getIndexStatus();
+    return st.state === 'ready' && st.summary.locale === 'fr' ? st : null;
+  });
+  const frHover = await waitFor(async () => {
+    const text = await getHoverText(sampleDoc.uri, new vscode.Position(1, 16));
+    return text.includes('Carabine de Test Mk1') ? text : null;
+  });
+  assert.ok(frHover.includes('Carabine de Test Mk1'));
+
+  await vscode.commands.executeCommand('sptIdLens.selectLocale', { locale: 'en' });
+  await waitFor(() => {
+    const st = api.getIndexStatus();
+    return st.state === 'ready' && st.summary.locale === 'en' ? st : null;
+  });
+
+  // 7. Snapshot switching (live SPT_Data -> .json.gz snapshot -> back)
+  const snapshotPath = process.env['SPT_ID_LENS_TEST_SNAPSHOT'];
+  if (snapshotPath) {
+    await vscode.commands.executeCommand('sptIdLens.selectDataSource', {
+      sourcePath: snapshotPath,
+    });
+    await waitFor(() => {
+      const st = api.getIndexStatus();
+      return st.state === 'ready' && st.summary.source.kind === 'snapshot' ? st : null;
+    });
+
+    const snapHover = await waitFor(async () => {
+      const text = await getHoverText(sampleDoc.uri, new vscode.Position(1, 16));
+      return text.includes('Snap Rifle') && text.includes('Snapshot (English display names)')
+        ? text
+        : null;
+    });
+    assert.ok(snapHover.includes('Snap Rifle'));
+
+    const snapStatus = new Map(api.getStatusViewItems().map((item) => [item.id, item]));
+    assert.equal(snapStatus.get('source')?.description, 'Snapshot (English display names)');
+    assert.equal(snapStatus.get('locale')?.description, 'en (snapshot)');
+
+    // Programmatic locale change on snapshot must not hang and must remain English
+    await vscode.commands.executeCommand('sptIdLens.selectLocale', { locale: 'fr' });
+    const afterSnapLocale = api.getIndexStatus();
+    assert.equal(afterSnapLocale.state, 'ready');
+    if (afterSnapLocale.state === 'ready') {
+      assert.equal(afterSnapLocale.summary.locale, 'en');
+    }
+  }
+}
+
+async function runNonSptGlobalScenario(
+  ext: vscode.Extension<SptIdLensApi>,
+  api: SptIdLensApi,
+  wsRoot: string
+): Promise<void> {
+  assert.equal(ext.isActive, true, 'Extension must activate cleanly');
+
+  // Wait for Global sptIdLens.dataSource index to load
+  await waitFor(() => {
+    const st = api.getIndexStatus();
+    return st.state === 'ready' ? st : null;
+  });
+
+  // Workspace signal MUST stay quiet despite Global dataSource + bare BepInEx .csproj + package.json
+  const wsState = api.getWorkspaceState();
+  assert.equal(
+    wsState.isSptWorkspace,
+    false,
+    `Non-SPT workspace must remain quiet even with Global dataSource set; reasons=${wsState.reasons.join(', ')}`
+  );
+
+  const appDoc = await vscode.workspace.openTextDocument(join(wsRoot, 'app.json'));
+  await vscode.window.showTextDocument(appDoc);
+
+  // Hover still works via Global dataSource
+  const hoverText = await waitFor(async () => {
+    const text = await getHoverText(appDoc.uri, new vscode.Position(1, 16));
+    return text.includes('Test Carbines Mk1') ? text : null;
+  });
+  assert.ok(hoverText.includes('Test Carbines Mk1'));
+
+  // Wait briefly and verify ZERO SPT ID Lens diagnostics are emitted
+  await new Promise((r) => setTimeout(r, 800));
+  const ours = vscode.languages
+    .getDiagnostics(appDoc.uri)
+    .filter((d) => d.source === 'SPT ID Lens');
+  assert.deepEqual(
+    ours,
+    [],
+    `Expected 0 diagnostics in non-SPT workspace with Global dataSource, got ${ours.length}`
+  );
+
+  const statusItems = new Map(api.getStatusViewItems().map((i) => [i.id, i]));
+  assert.equal(statusItems.get('diagnostics')?.description, 'Quiet (non-SPT workspace)');
+}
+
+async function runVsixBlackboxScenario(
+  ext: vscode.Extension<SptIdLensApi>,
+  api: SptIdLensApi,
+  wsRoot: string
+): Promise<void> {
+  const expectedExtDir = process.env['SPT_ID_LENS_EXPECTED_EXT_DIR'];
+  assert.ok(expectedExtDir, 'SPT_ID_LENS_EXPECTED_EXT_DIR must be provided for VSIX black-box test');
+  const normExtPath = normalize(ext.extensionPath).toLowerCase();
+  const normExpectedDir = normalize(expectedExtDir).toLowerCase();
+  assert.ok(
+    normExtPath.startsWith(normExpectedDir),
+    `Expected extension to load from installed .vsix dir "${expectedExtDir}", got "${ext.extensionPath}"`
+  );
+
+  const sampleDoc = await assertCoreSmoke(ext, api, wsRoot);
+
+  // Execute Quick Fix in black-box VSIX and verify 0 JSON schema warnings via bundled schema
+  await vscode.commands.executeCommand(
+    CMD_ADD_SPTID,
+    sampleDoc.uri,
+    'deadbeefdeadbeefdeadbeef',
+    { label: 'VSIX Smoke Custom' }
+  );
+  const sptIdsPath = join(wsRoot, '.sptids.jsonc');
+  assert.equal(existsSync(sptIdsPath), true, 'VSIX Quick Fix must create .sptids.jsonc');
+  const sptIdsDoc = await vscode.workspace.openTextDocument(sptIdsPath);
+  await vscode.window.showTextDocument(sptIdsDoc);
+
+  const jsonLangExt = vscode.extensions.getExtension('vscode.json-language-features');
+  assert.ok(jsonLangExt, 'Built-in vscode.json-language-features must be present in VSIX smoke');
+  await waitFor(() => (jsonLangExt.isActive ? true : null));
+  await new Promise((r) => setTimeout(r, 600));
+
+  const schemaDiags = vscode.languages
+    .getDiagnostics(sptIdsDoc.uri)
+    .filter((d) => d.source !== 'SPT ID Lens');
+  assert.deepEqual(
+    schemaDiags.map((d) => d.message),
+    [],
+    `Expected 0 schema warnings in installed VSIX, got: ${schemaDiags.map((d) => d.message).join('; ')}`
+  );
+}
+
+export async function run(): Promise<void> {
+  const ext = vscode.extensions.getExtension<SptIdLensApi>('terribleturtle.spt-id-lens');
+  assert.ok(ext, 'Extension terribleturtle.spt-id-lens must be discovered by VS Code host');
+  const api = await ext.activate();
+  assert.ok(api, 'Extension activate() must return read-only SptIdLensApi');
+
+  const wsFolder = vscode.workspace.workspaceFolders?.[0];
+  assert.ok(wsFolder, 'Test workspace folder must be open');
+
+  const scenario = process.env['SPT_ID_LENS_HOST_SCENARIO'] ?? 'spt-workspace';
+  if (scenario === 'non-spt-global') {
+    await runNonSptGlobalScenario(ext, api, wsFolder.uri.fsPath);
+  } else if (scenario === 'vsix-blackbox') {
+    await runVsixBlackboxScenario(ext, api, wsFolder.uri.fsPath);
+  } else {
+    await runSptWorkspaceMatrix(ext, api, wsFolder.uri.fsPath);
+  }
+
+  const sentinelFile = process.env['SPT_ID_LENS_SENTINEL_FILE'];
+  if (sentinelFile) {
+    writeFileSync(
+      sentinelFile,
+      JSON.stringify({
+        scenario,
+        extensionPath: ext.extensionPath,
+        ok: true,
+      }),
+      'utf8'
+    );
+  }
 }

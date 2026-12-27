@@ -12,6 +12,10 @@ import type { WorkspaceContext } from './workspaceContext.js';
 export const INTERNAL_CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
 export const INTERNAL_CMD_IGNORE_WATCH = 'sptIdLens._addIgnoredIdToWatchProfile';
 
+export interface AddCustomIdOptions {
+  label?: string;
+}
+
 export class SptCodeActionProvider implements vscode.CodeActionProvider {
   public static readonly providedCodeActionKinds = [vscode.CodeActionKind.QuickFix];
 
@@ -130,7 +134,7 @@ export function registerQuickFixCommands(
 ): vscode.Disposable[] {
   const addSptIdDisposable = vscode.commands.registerCommand(
     INTERNAL_CMD_ADD_SPTID,
-    async (docUri: vscode.Uri, id: string) => {
+    async (docUri: vscode.Uri, id: string, options?: AddCustomIdOptions) => {
       const folder = resolveTargetFolder(docUri);
       if (!folder) {
         void vscode.window.showWarningMessage(
@@ -139,12 +143,19 @@ export function registerQuickFixCommands(
         return;
       }
 
-      const label = await vscode.window.showInputBox({
-        title: 'SPT ID Lens: Custom ID Label',
-        prompt: `Display name for ${id} in .sptids.jsonc`,
-        value: `Custom ID ${id.slice(0, 8)}`,
-        validateInput: (val) => (val.trim().length === 0 ? 'Label cannot be empty' : undefined),
-      });
+      const explicitLabel =
+        typeof options?.label === 'string' && options.label.trim().length > 0
+          ? options.label.trim()
+          : undefined;
+
+      const label =
+        explicitLabel ??
+        (await vscode.window.showInputBox({
+          title: 'SPT ID Lens: Custom ID Label',
+          prompt: `Display name for ${id} in .sptids.jsonc`,
+          value: `Custom ID ${id.slice(0, 8)}`,
+          validateInput: (val) => (val.trim().length === 0 ? 'Label cannot be empty' : undefined),
+        }));
       if (!label) {
         return;
       }
@@ -160,7 +171,7 @@ export function registerQuickFixCommands(
           upsertSptIdsEntry(existing, id, label.trim())
         );
         if (applied) {
-          void workspaceContext.refresh();
+          await workspaceContext.refresh();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -192,7 +203,7 @@ export function registerQuickFixCommands(
           return alreadyPresent ? null : updatedText;
         });
         if (applied) {
-          void workspaceContext.refresh();
+          await workspaceContext.refresh();
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
