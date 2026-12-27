@@ -256,7 +256,7 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
       nameById,
     });
     expect(medMeta['Med']).toBe('400 HP · 3s use');
-    expect(medMeta['Treats']).toBe('HeavyBleeding, LightBleeding');
+    expect(medMeta['Treats']).toBe('Heavy Bleed, Light Bleed');
 
     const foodMeta = buildItemHoverMeta({
       id: 'cc0000000000000000000003',
@@ -636,10 +636,26 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     expect(liveIdx.get(recId)?.meta?.['Count']).toBe(60);
     expect(snapIdx.get(recId)?.meta?.['Count']).toBe(60);
 
-    // Hover markdown renders cleanly with escaped stats
+    // Hover markdown renders cleanly with escaped stats, suppresses Node "Item" clutter & duplicate quest Trader
     const md = formatHoverMarkdown(liveIdx.get(ammoId)!);
     expect(md).toContain('**Ballistics:**');
     expect(md).toContain('Dmg 42');
+
+    const nodeMd = formatHoverMarkdown({
+      id: ammoNode,
+      kind: 'node',
+      name: 'Assault rifle',
+      shortName: 'Item',
+      description: 'Item',
+      meta: { Size: '1×1' },
+    });
+    expect(nodeMd).not.toContain('(Item)');
+    expect(nodeMd).not.toContain('**Size:**');
+    expect(nodeMd).not.toMatch(/\nItem$/);
+
+    const questMd = formatHoverMarkdown(liveIdx.get(questId)!);
+    expect(questMd).toContain('**Parent:** Prapor');
+    expect(questMd).not.toContain('**Trader:** Prapor');
 
     // String-encoded productionTime parses cleanly for live/snapshot parity
     const strRecipeMeta = buildHideoutRecipeHoverMeta({ productionTime: '3600' });

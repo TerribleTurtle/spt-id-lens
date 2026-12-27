@@ -20,6 +20,18 @@ const KEY_NODE_ID = '543be5e94bdc2df1348b4568';
 const MAGAZINE_NODE_ID = '5448bc234bdc2d3c308b4569';
 const MOD_NODE_ID = '5448fe124bdc2da5018b4567';
 
+const DAMAGE_EFFECT_LABELS: Readonly<Record<string, string>> = {
+  HeavyBleeding: 'Heavy Bleed',
+  LightBleeding: 'Light Bleed',
+  DestroyedPart: 'Destroyed Part',
+  RadExposure: 'Radiation',
+  FreshWound: 'Fresh Wound',
+};
+
+function formatDamageEffectName(raw: string): string {
+  return DAMAGE_EFFECT_LABELS[raw] ?? raw;
+}
+
 export type HoverMeta = Record<string, string | number | boolean>;
 
 export function parseFiniteNumber(raw: unknown): number | undefined {
@@ -351,7 +363,8 @@ export function buildItemHoverMeta(input: BuildItemHoverMetaInput): HoverMeta {
     if (effectsDmg) {
       const treats = Object.keys(effectsDmg)
         .filter((k) => k.trim().length > 0)
-        .sort((a, b) => a.localeCompare(b));
+        .sort((a, b) => a.localeCompare(b))
+        .map((k) => formatDamageEffectName(k));
       if (treats.length > 0) {
         setCapped(meta, 'Treats', treats.slice(0, 5).join(', '));
       }

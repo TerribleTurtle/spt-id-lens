@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 const MAX_VSIX_BYTES = 500 * 1024;
 const repoRoot = resolve(process.cwd());
 const dryRun = process.argv.includes('--dry-run');
+const cliArgIdx = process.argv.indexOf('--cli');
+const explicitCli = cliArgIdx >= 0 ? process.argv[cliArgIdx + 1] : undefined;
 
 function runNodeScript(scriptRelPath) {
   execFileSync(process.execPath, [join(repoRoot, scriptRelPath)], {
@@ -14,10 +16,14 @@ function runNodeScript(scriptRelPath) {
 }
 
 function findCodeCli() {
+  if (explicitCli && explicitCli.trim().length > 0) {
+    return explicitCli.trim();
+  }
+
   const pathCandidates =
     process.platform === 'win32'
-      ? ['code.cmd', 'code-insiders.cmd']
-      : ['code', 'code-insiders'];
+      ? ['code.cmd', 'code-insiders.cmd', 'codium.cmd', 'cursor.cmd', 'antigravity.cmd']
+      : ['code', 'code-insiders', 'codium', 'cursor', 'antigravity'];
 
   for (const cmd of pathCandidates) {
     const res = spawnSync(
@@ -37,6 +43,9 @@ function findCodeCli() {
       join(localAppData, 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
       join(programFiles, 'Microsoft VS Code', 'bin', 'code.cmd'),
       join(localAppData, 'Programs', 'Microsoft VS Code Insiders', 'bin', 'code-insiders.cmd'),
+      join(localAppData, 'Programs', 'VSCodium', 'bin', 'codium.cmd'),
+      join(localAppData, 'Programs', 'cursor', 'resources', 'app', 'bin', 'cursor.cmd'),
+      join(localAppData, 'Programs', 'Antigravity', 'bin', 'antigravity.cmd'),
     ];
     for (const candidate of knownPaths) {
       if (existsSync(candidate)) {

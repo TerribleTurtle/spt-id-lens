@@ -261,6 +261,17 @@ export class SptStatusViewProvider
         },
       },
       {
+        id: 'action-export-sptids',
+        label: 'Export .sptids.jsonc from Mod',
+        tooltip:
+          'Scan a mod folder (including WTT db/* mods) and export/merge its custom IDs into .sptids.jsonc',
+        iconId: 'export',
+        command: {
+          command: 'sptIdLens.exportSptIdsFromMod',
+          title: 'Export .sptids.jsonc from Mod',
+        },
+      },
+      {
         id: 'action-copy-mcp-config',
         label: 'Copy MCP Server Config',
         tooltip:

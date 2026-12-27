@@ -353,7 +353,7 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
         label: 'MedKit (Salewa)',
         check: (m) => {
           expect(String(m['Med'])).toContain('HP');
-          expect(String(m['Treats'])).toContain('Bleeding');
+          expect(String(m['Treats'])).toContain('Heavy Bleed');
         },
       },
       {

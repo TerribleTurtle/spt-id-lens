@@ -81,7 +81,12 @@ export function formatHoverMarkdown(
   const kindLabel = sanitizeCodeSpan(ENTITY_KIND_LABELS[entity.kind] ?? entity.kind);
   const lines: string[] = [];
 
-  const title = entity.shortName && entity.shortName !== entity.name
+  const isAbstractNode = entity.kind === 'node' || entity.kind === 'customizationNode';
+  const showShortName =
+    Boolean(entity.shortName) &&
+    entity.shortName !== entity.name &&
+    !(isAbstractNode && entity.shortName === 'Item');
+  const title = showShortName && entity.shortName
     ? `**${escapeMdSingleLine(entity.name)}** (${escapeMdSingleLine(entity.shortName)})`
     : `**${escapeMdSingleLine(entity.name)}**`;
   lines.push(`${title}  `);
@@ -107,6 +112,12 @@ export function formatHoverMarkdown(
 
   if (entity.meta) {
     for (const [key, val] of Object.entries(entity.meta)) {
+      if (isAbstractNode && key === 'Size') {
+        continue;
+      }
+      if (entity.kind === 'quest' && key === 'Trader' && entity.parentName === String(val)) {
+        continue;
+      }
       detailRows.push(`**${escapeMdSingleLine(key)}:** ${escapeMdSingleLine(String(val))}`);
     }
   }
@@ -116,7 +127,11 @@ export function formatHoverMarkdown(
     lines.push(detailRows.join('  \n'));
   }
 
-  if (entity.description && entity.description.trim().length > 0) {
+  if (
+    entity.description &&
+    entity.description.trim().length > 0 &&
+    !(isAbstractNode && entity.description.trim() === 'Item')
+  ) {
     const cleanDesc = entity.description.trim();
     const truncated = cleanDesc.length > 320 ? `${cleanDesc.slice(0, 317)}...` : cleanDesc;
     lines.push('');

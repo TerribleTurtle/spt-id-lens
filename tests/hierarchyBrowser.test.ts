@@ -96,7 +96,18 @@ describe('Phase 4.1: HierarchyBrowserModel & Handbook descendant search', () => 
     const weaponLevel = model.getChildren(nodeRoots[0]!);
     expect(weaponLevel[0]).toMatchObject({ id: '100000000000000000000002', leafCount: 2 });
 
-    // 2. Handbook Categories mode + Uncategorized bucket
+    // 2. Handbook Categories mode + Uncategorized bucket (unnamed hex fallback categories sort below named ones)
+    const modelWithUnnamed = new HierarchyBrowserModel([
+      ...makeSampleCatalog(),
+      { id: '000000000000000000000099', kind: 'handbookCategory', name: '000000000000000000000099' },
+    ]);
+    const hbOrdered = modelWithUnnamed.getRoots({ mode: 'handbook' });
+    expect(hbOrdered.map((n) => (n.type === 'entity' ? n.id : n.type))).toEqual([
+      '200000000000000000000001',
+      '000000000000000000000099',
+      'uncategorized',
+    ]);
+
     const hbRoots = model.getRoots({ mode: 'handbook' });
     expect(hbRoots.map((n) => n.type)).toEqual(['entity', 'uncategorized']);
     expect(hbRoots[0]).toMatchObject({ id: '200000000000000000000001', leafCount: 1 });

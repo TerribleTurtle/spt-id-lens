@@ -62,6 +62,11 @@ function compareEntitiesContainersFirst(a: CompactEntity, b: CompactEntity): num
   if (aIsContainer !== bIsContainer) {
     return aIsContainer ? -1 : 1;
   }
+  const aUnnamed = a.name.toLowerCase() === a.id.toLowerCase();
+  const bUnnamed = b.name.toLowerCase() === b.id.toLowerCase();
+  if (aUnnamed !== bUnnamed) {
+    return aUnnamed ? 1 : -1;
+  }
   const cmp = a.name.localeCompare(b.name);
   return cmp !== 0 ? cmp : a.id.localeCompare(b.id);
 }
