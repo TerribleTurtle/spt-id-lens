@@ -70,7 +70,7 @@ Verify locally:
 npm run typecheck && npm run build && npm test && npm run package:check
 ```
 
-Post-v1 feature ideas, user-base perspectives, and open gaps are tracked for triage (Promote / Defer / Refute) in [docs/IDEAS.md](docs/IDEAS.md).
+Triaged pre-v1 and post-v1 feature ideas, user perspectives, and disposition notes are tracked in [docs/IDEAS.md](docs/IDEAS.md).
 
 ## License
 

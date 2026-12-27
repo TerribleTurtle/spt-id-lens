@@ -1,190 +1,147 @@
 # SPT ID Lens — Feature Ideas, Gaps & Triage Backlog
 
-This document captures alternative user perspectives, concrete gaps observed in the v1 (`0.1.0`) codebase, and candidate post-v1 capabilities. Each item includes explicit **counter-arguments / refutation criteria** so it can be **Promoted** (scheduled for implementation), **Deferred** (parked for a later milestone), or **Refuted** (explicitly rejected with rationale).
+This document captures alternative user perspectives, concrete gaps observed in the pre-v1 (`0.1.0`) codebase, and candidate capabilities. Every item has been triaged against `src/**`, `tests/**`, and `spt-data-diff` as **Promoted** (scheduled on the pre-v1 roadmap), **Deferred** (parked for post-v1), or **Refuted** (explicitly rejected with rationale).
 
 ## Triage Summary
 
-| ID | Proposal | Primary Perspective | Scope Fit | Status |
+| ID | Proposal | Primary Perspective | Target / Disposition | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [IDEA-01](#idea-01-config-tweaker--profile-activation--workspace-signals) | Config-tweaker & profile activation + workspace signals | Modpack Curators / Config Tweakers | Small (`package.json`, `workspaceSignal.ts`) | `Proposed` |
-| [IDEA-02](#idea-02-bulk-insert-node-children--commented-snippets-in-quick-search) | Bulk-insert parent-node children & commented snippets | Modpack Curators / Config Tweakers | Medium (`search.ts`, `quickSearch.ts`) | `Proposed` |
-| [IDEA-03](#idea-03-profile-integrity-checker-removed-mod-id-detector) | Profile integrity checker (removed-mod ID detector) | Profile Surgeons / Save Debuggers | Medium (`core` + command/view) | `Proposed` |
-| [IDEA-04](#idea-04-plain-text-inline-label-scanning-for-logs--notes) | Plain-text inline labels for `.log` / `.txt` / `.md` | Log Triage & Support Helpers | Tiny (`scanner.ts`, `inlineLabels.ts`) | `Proposed` |
-| [IDEA-05](#idea-05-copy-selection-with-resolved-names) | "Copy Selection with Resolved Names" command | Log Triage & Support Helpers | Small (`core` + command) | `Proposed` |
-| [IDEA-06](#idea-06-peek--open-raw-spt-json--clickable-hover-navigation) | Virtual "Peek Raw SPT JSON" viewer & clickable hover links | Custom Content & Quest Designers | Medium–Large (worker + virtual FS) | `Proposed` |
-| [IDEA-07](#idea-07-workspace-wide-broken-id-scan-command) | Wire existing workspace-wide scan to a command | Mod Authors / CI Parity | Small (`diagnosticsProvider.ts`, `extension.ts`) | `Proposed` |
-| [IDEA-08](#idea-08-wrong-kind-semantic-id-diagnostics) | Wrong-kind (semantic) ID diagnostics | Mod Authors & Content Designers | Medium (`diagnosticsEngine.ts`, `completionEngine.ts`) | `Proposed` |
-| [IDEA-09](#idea-09-duplicate-custom-id--vanilla-collision-detection) | Duplicate custom ID & vanilla-shadow detection | Mod Authors & Content Designers | Small–Medium (`selfIds.ts`, `diagnosticsEngine.ts`) | `Proposed` |
-| [IDEA-10](#idea-10-expanded-c-and-spt-45-schema-autocomplete--constant-helpers) | Expanded C# / SPT 4–5 autocomplete & comment/constant actions | SPT 4–5 C# Server Mod Authors | Small–Medium (`completionEngine.ts`, `codeActionProvider.ts`) | `Proposed` |
-| [IDEA-11](#idea-11-watch-valid-id-code-actions-for-modwatchjsonc) | "Add to `watchedIds` / `watchedParents`" Code Actions | `spt-data-diff` Users / Maintainers | Small (`codeActionProvider.ts`, `watchProfile.ts`) | `Proposed` |
-| [IDEA-12](#idea-12-spt-data-diff-report--two-snapshot-upgrade-overlay) | `spt-data-diff` report / two-snapshot upgrade overlay | SPT Upgrade Maintainers | Large (new loader + diagnostics/decorations) | `Proposed` |
-| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports | Multi-Mod / Framework Authors | Small–Medium (`sptidsLoader.ts`, settings) | `Proposed` |
-| [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline CLI / MCP server over pure `src/core` | AI Coding Agents & Automation | Medium (separate entrypoint / package) | `Proposed` |
-| [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Large (separate server + editor clients) | `Proposed` |
+| [IDEA-01](#idea-01-config-tweaker--profile-activation--workspace-signals) | SPT-specific `BepInEx/config`, `BepInEx/plugins/spt*` & `user/mods` activation/signals | Modpack Curators / Config Tweakers | Phase 4 (bounded; excludes `user/profiles` diagnostics) | `Promoted` |
+| [IDEA-02](#idea-02-bulk-insert-node-children--commented-snippets-in-quick-search) | Bulk-insert parent-node children, `@parent:` & commented snippet buttons in Quick Search | Modpack Curators / Config Tweakers | Phase 5 (`QuickPickItem.buttons`, single-Enter preserved) | `Promoted` |
+| [IDEA-03](#idea-03-profile-integrity-checker-removed-mod-id-detector) | Profile integrity checker (removed-mod ID detector) | Profile Surgeons / Save Debuggers | Cut — save-corruption risk on modded `.dll` items | `Refuted` |
+| [IDEA-04](#idea-04-plain-text-inline-label-scanning-for-logs--notes) | Plain-text inline labels for `.log` / `.txt` / `.md` & untitled log pastes | Log Triage & Support Helpers | Phase 4 (`stripComments: false`) | `Promoted` |
+| [IDEA-05](#idea-05-copy-selection-with-resolved-names) | "Copy Selection with Resolved Names" command | Log Triage & Support Helpers | Phase 4 (auto format: `/* Name */` code, `[Name]` logs) | `Promoted` |
+| [IDEA-06](#idea-06-peek--open-raw-spt-json--clickable-hover-navigation) | Virtual `spt-id-lens://` "Open Raw SPT JSON" viewer & scoped hover links | Custom Content & Quest Designers | Phase 6 (kind-routed worker + scoped `enabledCommands`) | `Promoted` |
+| [IDEA-07](#idea-07-workspace-wide-broken-id-scan-command) | Worker-backed workspace-wide broken-ID scan command & sidebar row | Mod Authors / CI Parity | Phase 4 (skips SPT runtime/log/profile dirs) | `Promoted` |
+| [IDEA-08](#idea-08-wrong-kind-semantic-id-diagnostics) | Wrong-kind (semantic) ID diagnostics | Mod Authors & Content Designers | Cut — custom-schema false-positive risk | `Refuted` |
+| [IDEA-09](#idea-09-duplicate-custom-id--vanilla-collision-detection) | `.sptids` vanilla-shadow warning (Pt 1) & workspace duplicate `_id`s (Pt 2) | Mod Authors & Content Designers | Phase 5 (Pt 1 promoted; Pt 2 refuted) | `Promoted (Pt 1)` / `Refuted (Pt 2)` |
+| [IDEA-10](#idea-10-expanded-c-and-spt-45-schema-autocomplete--constant-helpers) | Expanded SPT 4–5 C#/JSON autocomplete & inline-comment Refactor Action | SPT 4–5 C# Server Mod Authors | Phase 5 (never offers `//` in strict `.json`) | `Promoted` |
+| [IDEA-11](#idea-11-watch-valid-id-code-actions-for-modwatchjsonc) | "Add to `watchedIds` / `watchedParents`" Refactor Code Actions | `spt-data-diff` Users / Maintainers | Phase 5 (in-memory `watchProfile` gate, zero `existsSync`) | `Promoted` |
+| [IDEA-12](#idea-12-spt-data-diff-report--two-snapshot-upgrade-overlay) | `spt-data-diff` report / two-snapshot upgrade overlay | SPT Upgrade Maintainers | Cut — duplicates `spt-data-diff --format sarif` | `Refuted` |
+| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) | Multi-Mod / Framework Authors | Post-v1 (needs trust/UNC guards + external watchers) | `Deferred` |
+| [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline CLI / MCP server over pure `src/core` | AI Coding Agents & Automation | Post-v1 (separate npm package lifecycle) | `Deferred` |
+| [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Post-v1 (high multi-IDE client maintenance cost) | `Deferred` |
 
 ---
 
-## Detailed Proposals
+## Detailed Proposals & Triage Decisions
 
 ### IDEA-01: Config-Tweaker & Profile Activation + Workspace Signals
-- **Status:** `Proposed`
-- **Perspective:** Modpack curators and power players who open `user/mods/<mod>/config/`, `BepInEx/config/`, or `user/profiles/` directly in VS Code rather than a C#/TS mod repository.
-- **Current Gap:** `package.json` activation events only fire on `mod.watch.jsonc`, `.sptids*`, `SPT_Data/**`, `*.csproj`, `package.json`, view open, or command execution. `src/core/workspaceSignal.ts` checks `user/mods` but not `BepInEx/config` or `user/profiles`.
-- **Proposal:** Expand `detectSptWorkspaceSignal()` to recognize `BepInEx/config` and `user/profiles` paths, and consider whether safe, low-noise activation events (or clear onboarding guidance) should cover config-only folders.
-- **Refutation / Risks:** Adding broad `workspaceContains:**/*.json` or `**/*.cfg` activation events would violate quiet-outside-SPT startup discipline and wake the extension in unrelated repos. Any activation change must stay strictly bounded (e.g., `workspaceContains:**/BepInEx/**` or `workspaceContains:**/user/mods/**`).
-- **Decision Notes:** _Pending triage._
+- **Status:** `Promoted` (Phase 4)
+- **Perspective:** Modpack curators and power players opening `user/mods/<mod>/config/` or `BepInEx/config/` directly in VS Code.
+- **Current Gap:** `package.json` does not activate on `user/mods/**` or `BepInEx/plugins/spt*/**`, and `src/core/workspaceSignal.ts` checks `user/mods` (and over-broad bare `BepInEx` in `.csproj`, tracked as `C-01`) but not SPT-verified `BepInEx/config` or `BepInEx/plugins/{spt,sptushonka}`.
+- **Decision Notes:** **Promoted** with strict quiet-outside-SPT guardrails: add bounded `workspaceContains:**/user/mods/**` and `workspaceContains:**/BepInEx/plugins/spt*/**` activation events (never `**/*.json` or bare `BepInEx/**`), and recognize `BepInEx/config` only when SPT sibling/plugin markers exist. Explicitly **exclude `user/profiles`** from diagnostic signals because hover and inline labels already work in profile files without triggering false-positive unknown-ID warnings on modded items.
 
 ---
 
 ### IDEA-02: Bulk-Insert Node Children & Commented Snippets in Quick Search
-- **Status:** `Proposed`
+- **Status:** `Promoted` (Phase 5)
 - **Perspective:** Config tweakers and mod authors editing blacklists, whitelists, loot tables, and trader filters.
-- **Current Gap:** `src/vscode/quickSearch.ts` is single-select and inserts only the bare 24-hex ID. `src/core/search.ts` searches `parentName` as a token but has no `@parent:<node>` filter or "insert all descendants of node" workflow.
-- **Proposal:**
-  1. Support multi-select or secondary action buttons in Quick Search (e.g., Insert Bare ID, Insert `"<id>", // Name`, or Insert All Children of a `node` / `handbookCategory`).
-  2. Add an `@parent:` filter or node-expansion pick so users can grab all mechanical keys or a specific caliber's ammo in one action.
-- **Refutation / Risks:** Multi-select QuickPick adds UI complexity and can slow down the 1-Enter muscle memory for single-ID lookup. Keep single-Enter bare-ID insertion as the default path and put commented/bulk insert behind secondary QuickPick buttons or a separate command.
-- **Decision Notes:** _Pending triage._
+- **Current Gap:** `src/vscode/quickSearch.ts` only inserts a bare 24-hex ID on accept, and `src/core/search.ts` lacks `@parent:<node>` filtering and transitive descendant expansion.
+- **Decision Notes:** **Promoted** using `QuickPickItem.buttons` (Insert `"<id>", // Name`, and Insert all transitive non-`Node` descendants of a `node` or `handbookCategory`) plus `@parent:<node>` search filtering. Keep `canSelectMany = false` so 1-keystroke `Enter` remains bare-ID insertion.
 
 ---
 
 ### IDEA-03: Profile Integrity Checker (Removed-Mod ID Detector)
-- **Status:** `Proposed`
-- **Perspective:** Players and support volunteers debugging broken `user/profiles/*.json` save files (e.g., infinite loading screens caused by leftover modded item `_tpl`s or quest IDs after uninstalling a mod).
-- **Current Gap:** `src/core/scanner.ts` skips lines longer than `MAX_SCAN_LINE_LENGTH` (2,000 chars), which skips minified profile files. General diagnostics also are not tailored to profile JSON structure (distinguishing random inventory instance `_id`s and `parentId` references from template `_tpl`, `qid`, or trader references).
-- **Proposal:** Add an explicit on-demand command ("Inspect Profile JSON for Unknown SPT IDs") that parses the active JSON file structurally (handling minified files safely with a size cap), ignores instance `_id`s and intra-profile `parentId`s, and reports only unresolved `_tpl`, quest, trader, hideout, or customization IDs.
-- **Refutation / Risks:** Profile JSONs can be several megabytes and vary slightly across SPT 3.x–5.0 versions. Must run in the worker or via streaming/bounded parsing to avoid freezing the extension host, and should stay opt-in (command-triggered) rather than running live on every keystroke.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Refuted`
+- **Perspective:** Players and support volunteers debugging `user/profiles/*.json` save files.
+- **Current Gap:** Minified profile files exceed `MAX_SCAN_LINE_LENGTH` and mix instance `_id`s with template `_tpl`s.
+- **Decision Notes:** **Refuted.** Because `SPT ID Lens` intentionally does not scan compiled `.dll` or `user/mods/` runtime databases (and works in snapshot mode), valid items/quests from active mods look "unknown" against the vanilla DB. Flagging them inside a save-repair tool risks misleading users into deleting active modded gear and corrupting profiles.
 
 ---
 
 ### IDEA-04: Plain-Text Inline Label Scanning for Logs & Notes
-- **Status:** `Proposed`
-- **Perspective:** Support helpers and modders reading server logs (`user/logs/*.log`, `BepInEx/LogOutput.log`), crash dumps, or markdown notes in VS Code.
-- **Current Gap:** `src/vscode/inlineLabels.ts` runs on any visible file/untitled editor, calling `scanMongoIdOccurrences(..., { stripComments: true })`. In `src/core/scanner.ts`, `stripCommentsPreservingPositions()` defaults to C-style `//` stripping for unrecognized extensions (`.log`, `.txt`, `.md`), causing any 24-hex ID after `//` (such as URLs or log prefixes) on the same line to lose its inline label.
-- **Proposal:** Treat `.log`, `.txt`, `.md`, and extensionless plain-text documents as `stripComments: false` during inline-label scanning (while keeping diagnostics restricted to `SUPPORTED_SCAN_EXTENSIONS`).
-- **Refutation / Risks:** Very low risk; only affects inline decoration rendering on non-code text files. Only edge case is a `.txt` file containing commented-out JSON where a user might see labels on commented IDs—which is usually desirable in logs and notes anyway.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Promoted` (Phase 4)
+- **Perspective:** Support helpers and modders reading server logs (`user/logs/*.log`, `BepInEx/LogOutput.log`), crash dumps, markdown notes, or untitled log pastes.
+- **Current Gap:** `src/vscode/inlineLabels.ts` defaults untitled files to `.jsonc` and passes `stripComments: true`, causing `src/core/scanner.ts` to treat `//` in URLs or log prefixes as C-style comments and hide labels for the rest of the line.
+- **Decision Notes:** **Promoted.** Treat `.log`, `.txt`, `.md`, and untitled `plaintext`/`log`/`markdown` buffers as `stripComments: false` during viewport-sliced inline label rendering while keeping diagnostics restricted to `SUPPORTED_SCAN_EXTENSIONS`.
 
 ---
 
 ### IDEA-05: "Copy Selection with Resolved Names"
-- **Status:** `Proposed`
+- **Status:** `Promoted` (Phase 4)
 - **Perspective:** Discord/GitHub support helpers, bug reporters, and modders sharing log excerpts or config snippets with people who do not have SPT ID Lens installed.
 - **Current Gap:** Inline labels exist only as editor decorations and cannot be copied out as readable text.
-- **Proposal:** Add a command ("SPT ID Lens: Copy Selection with Resolved Names") that copies the active selection (or current line) to the clipboard with each recognized 24-hex ID annotated (e.g., `5448fb534bdc2d6c0f8b4567 /* Salewa */` or `[Salewa]`).
-- **Refutation / Risks:** Adds one more command to the Command Palette; keep it lightweight with zero new settings or activation changes (or only activate via `onCommand`). Note: adding a new command touches the frozen command surface and should be batched for v1.1+.
-- **Decision Notes:** _Pending triage._
+- **Decision Notes:** **Promoted** as `sptIdLens.copySelectionWithNames` using auto-by-file-type formatting: `/* Name */` in code and JSONC files, and `[Name]` in `.log`, `.txt`, `.md`, and plain-text buffers.
 
 ---
 
 ### IDEA-06: Peek / Open Raw SPT JSON & Clickable Hover Navigation
-- **Status:** `Proposed`
-- **Perspective:** Custom item, quest, trader, and weapon preset creators who currently open 28–32 MB `items.json` or `quests.json` files just to inspect one object's `_props`, slot filters, or quest conditions.
-- **Current Gap:** `src/vscode/hoverProvider.ts` renders compact metadata and a 320-char description with `md.isTrusted = false`. Users cannot click a parent ID to inspect it, see which quests/crafts reference an item, or view the full raw JSON block from `SPT_Data`.
-- **Proposal:**
-  1. Register a read-only `TextDocumentContentProvider` (`spt-id-lens://entity/<kind>/<id>.json`) that extracts a single entity's raw JSON from live `SPT_Data` via the worker on demand (gracefully unavailable with clear message in snapshot mode).
-  2. Enable trusted command links (strictly scoped to extension-owned commands via `enabledCommands` on `MarkdownString`) in hover tooltips for `Inspect Raw JSON`, `Copy ID`, and `Inspect Parent`.
-  3. Optionally pre-index lightweight reverse links (e.g., quests/crafts referencing an item) if memory stays within budget.
-- **Refutation / Risks:**
-  - `md.isTrusted` must strictly use `{ enabledCommands: [...] }` (never `true`) to avoid command-injection risk from localized strings.
-  - Extracting raw JSON from a 32 MB `quests.json` on demand requires careful streaming or byte-offset indexing in the worker so it does not re-parse 32 MB per click or blow up the disk cache.
-  - Unavailable in `.json.gz` snapshot mode (which stores pruned entities, not raw `_props`).
-- **Decision Notes:** _Pending triage._
+- **Status:** `Promoted` (Phase 6)
+- **Perspective:** Custom item, quest, trader, and weapon preset creators who currently open 28–32 MB `items.json` or `quests.json` files to inspect one object's `_props`, slot filters, or quest conditions.
+- **Current Gap:** `src/vscode/hoverProvider.ts` renders compact metadata only (`md.isTrusted = false`) with no raw-JSON inspection or parent navigation.
+- **Decision Notes:** **Promoted** with strict safety and performance boundaries: extract raw JSON inside `indexer.worker.ts` routed directly by `entity.kind` to its owning file in live `SPT_Data` (and extract the pruned snapshot entry with a top `// Pruned snapshot entry — switch to live SPT_Data for full raw JSON` banner in snapshot mode); serve via read-only `spt-id-lens://entity/<kind>/<id>.jsonc`; register `spt-id-lens` in `docSelector` and `InlineLabelsController` so hover/labels work inside virtual tabs; and scope hover links (`Inspect Raw JSON`, `Copy ID`, `Inspect Parent`) via `md.isTrusted = { enabledCommands: [...] }` (never `true`).
 
 ---
 
 ### IDEA-07: Workspace-Wide Broken ID Scan Command
-- **Status:** `Proposed`
-- **Perspective:** Mod authors who want to verify an entire mod repository before launching the SPT server, not just files currently open in editor tabs.
-- **Current Gap:** `scanWorkspaceForDiagnostics()` is already implemented and tested in `src/core/diagnosticsEngine.ts`, but `src/vscode/diagnosticsProvider.ts` only runs `evaluateFileDiagnostics()` on currently open `vscode.workspace.textDocuments`.
-- **Proposal:** Expose a command ("SPT ID Lens: Scan Workspace for Unknown IDs") and a clickable row in the Status Sidebar that runs `scanWorkspaceForDiagnostics()` asynchronously (ideally in the worker or chunked) and publishes results to the VS Code Problems panel.
-- **Refutation / Risks:** Running synchronously on the extension host over a huge workspace (like a full SPT install root containing `SPT_Data` or `user/mods/`) could stall the UI or produce thousands of diagnostics. Must skip `SPT_Data/` and enforce file-count / cancellation limits, or run inside the worker thread.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Promoted` (Phase 4)
+- **Perspective:** Mod authors verifying an entire mod repository before launching the SPT server, not just open editor tabs.
+- **Current Gap:** `scanWorkspaceForDiagnostics()` exists in `src/core/diagnosticsEngine.ts` but is unwired in VS Code, and `src/vscode/diagnosticsProvider.ts` clears diagnostics on `onDidCloseTextDocument`.
+- **Decision Notes:** **Promoted.** Run the full workspace scan inside `indexer.worker.ts` (skipping `SPT_Data`, `Aki_Data`, `SPT_Runtime`, `BepInEx/{core,cache,patchers}`, and `user/{logs,profiles,cache}`), wire `sptIdLens.scanWorkspace` + a Status Sidebar row, and preserve workspace-scan results in the Problems panel when tabs close.
 
 ---
 
 ### IDEA-08: Wrong-Kind (Semantic) ID Diagnostics
-- **Status:** `Proposed`
-- **Perspective:** Mod authors and config/quest editors who accidentally paste a valid Trader ID into `_tpl`, an Item ID into `traderId`, or an Item ID into `handbookParentId`.
-- **Current Gap:** `src/core/diagnosticsEngine.ts` checks only catalog existence (`index.hasCatalogId(occ.id)`). `src/core/completionEngine.ts` already defines `SPT_ID_KEY_KIND_HINTS`, so the extension knows expected kinds for common keys but does not validate them.
-- **Proposal:** Emit a softer diagnostic (Info or Warning with a distinct code, e.g., `sptIdLens.kindMismatch`) when a recognized vanilla ID's `EntityKind` clearly contradicts a high-confidence JSON/code key (e.g., `traderId` holding an `item`, `_tpl` holding a `trader` or `quest`).
-- **Refutation / Risks:** False-positive risk if key names are reused ambiguously across custom mod schemas (e.g., `parentId` can be a `node` in `items.json`, an instance `_id` in inventory/presets, or a `handbookCategory` in `handbook.json`). Restrict strictly to unambiguous keys (`_tpl`, `itemTplToClone`, `traderId`, `questId`, `suiteId`, `achievementId`, `handbookParentId`) and make it opt-outable if noisy.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Refuted`
+- **Perspective:** Mod authors who accidentally paste a Trader ID into `_tpl` or an Item ID into `traderId`.
+- **Current Gap:** `src/core/diagnosticsEngine.ts` checks catalog existence only, not key-to-kind matching.
+- **Decision Notes:** **Refuted.** Custom mod schemas reuse keys ambiguously (`parentId`, `target`, `id`), and vanilla entities overlap kinds (`suit` vs `customization` in `sptLoader.ts`). Rely on unknown-ID diagnostics plus kind-boosted autocomplete (`IDEA-10`) rather than risking false-positive semantic noise.
 
 ---
 
 ### IDEA-09: Duplicate Custom ID & Vanilla-Collision Detection
-- **Status:** `Proposed`
-- **Perspective:** Mod authors creating custom items, quests, presets, or traders by copy-pasting JSON/C# templates.
-- **Current Gap:** `src/core/selfIds.ts` collects declared custom IDs into a `Set<string>` solely to suppress unknown-ID warnings, discarding declaration locations and duplicate counts. `.sptids` entries that duplicate a vanilla ID are silently shadowed (`Vanilla DB -> .sptids` precedence) with no warning.
-- **Proposal:**
-  1. Warn when `.sptids*` defines an ID that already exists in the loaded vanilla SPT database (collision / accidental override).
-  2. Optionally flag when the same non-vanilla ID is declared via `_id` / `newId` / `customId` in two distinct template definitions across a mod workspace.
-- **Refutation / Risks:** Legitimate multi-file mods sometimes declare a constant `CustomId` in one file and reference `_id` in a JSON fixture or test file. Tracking declarations vs. references cleanly requires careful heuristics so it doesn't recreate false alarms. Warning on `.sptids`-vs-vanilla collisions is zero-ambiguity and much safer as a first step.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Promoted (Part 1)` / `Refuted (Part 2)` (Phase 5)
+- **Perspective:** Mod authors defining custom items/quests in `.sptids*` or copy-pasting templates.
+- **Current Gap:** `.sptids` entries that collide with a vanilla SPT ID are silently shadowed by `Vanilla DB -> .sptids` precedence with no diagnostic.
+- **Decision Notes:**
+  - **Part 1 — Promoted (Phase 5):** Emit a zero-ambiguity warning (`sptIdLens.vanillaShadow`) inside `.sptids*` files whenever an entry key already exists in the loaded vanilla catalog (`index.hasCatalogId(id)`).
+  - **Part 2 — Refuted:** Flagging cross-file duplicate `_id`/`newId`/`customId` declarations spams valid multi-file mods that declare a constant in C#/TS and reference it in JSON fixtures or tests.
 
 ---
 
 ### IDEA-10: Expanded C# and SPT 4/5 Schema Autocomplete & Constant Helpers
-- **Status:** `Proposed`
+- **Status:** `Promoted` (Phase 5)
 - **Perspective:** Modern SPT 4.x / 5.0 C# server mod authors and BepInEx client modders.
-- **Current Gap:**
-  - `src/core/completionEngine.ts` `SPT_ID_KEY_KIND_HINTS` currently maps `parentid: 'item'` (often `node` in SPT item creation) and omits common keys such as `handbookparentid`, `target`, `traders`, `barter_scheme`, and `cloneid`.
-  - Quote trigger does not recognize C# dictionary indexers (`items["..."]`), `Contains("...")`, or `HashSet<MongoId> { "..." }`.
-  - No Code Action exists to annotate a raw magic string with an inline comment (`// Salewa`) for teammates who do not use VS Code.
-- **Proposal:**
-  1. Audit and expand `SPT_ID_KEY_KIND_HINTS` and C# trigger patterns (`["`, `Contains("`, collection initializers for `MongoId`).
-  2. Add a refactoring Code Action on any valid ID: "Insert inline name comment (`// <Name>`)" (for `.cs`, `.ts`, `.js`, `.jsonc`).
-- **Refutation / Risks:** Over-broad quote triggers (like any `["` in C# or JS) could pop up SPT items inside unrelated dictionary lookups. Keep automatic quote triggers strictly gated to SPT-specific symbols/keys or `MongoId`-typed constructs, while keeping `Ctrl+Space` available everywhere.
-- **Decision Notes:** _Pending triage._
+- **Current Gap:** `SPT_ID_KEY_KIND_HINTS` maps `parentid: 'item'` instead of `'node'`, omits SPT 4/5 keys (`handbookParentId`, `cloneId`, `barter_scheme`), misses C# `MongoId` dictionary/collection/`Contains` triggers, and offers no inline-comment Refactor Action.
+- **Decision Notes:** **Promoted.** Fix `parentid: 'node'`, add SPT-specific 4/5 keys and strictly gated C# `MongoId` patterns (avoiding broad generic triggers like bare `target` or untyped `["`), and add an `"Annotate ID with inline comment"` Refactor Code Action strictly for comment-capable languages (`.cs`, `.ts`, `.js`, `.jsonc` — never strict `.json`).
 
 ---
 
 ### IDEA-11: "Watch Valid ID" Code Actions for `mod.watch.jsonc`
-- **Status:** `Proposed`
-- **Perspective:** Mod authors using `spt-data-diff` alongside `spt-id-lens` to track vanilla items/parents their mod depends on.
-- **Current Gap:** `src/vscode/codeActionProvider.ts` only provides Quick Fixes for *unknown* IDs (`Add to .sptids.jsonc`, `Ignore in mod.watch.jsonc`). There is no Code Action on a *valid* vanilla ID to add it to `watchedIds` or `watchedParents` in `mod.watch.jsonc`.
-- **Proposal:** When the cursor is on a recognized vanilla ID in an SPT workspace (especially when `mod.watch.jsonc` already exists), offer a non-preferred Refactor/Quick Action: `Add "<id>" to watchedIds in mod.watch.jsonc` (or `watchedParents` for `node` entities), mutating comment-safely via `jsonc-parser`.
-- **Refutation / Risks:** Minor lightbulb clutter on every valid ID if offered aggressively. Mitigate by using `CodeActionKind.Refactor` (or only surfacing when `mod.watch.jsonc` is present in the workspace and the ID is not already watched).
-- **Decision Notes:** _Pending triage._
+- **Status:** `Promoted` (Phase 5)
+- **Perspective:** Mod authors pairing `spt-data-diff` with `spt-id-lens` to track vanilla IDs and parent categories their mod depends on.
+- **Current Gap:** `src/vscode/codeActionProvider.ts` only offers Quick Fixes on unknown IDs; `src/core/watchProfile.ts` does not parse or mutate `watchedParents` or `watchedIds`.
+- **Decision Notes:** **Promoted.** Parse `watchedParents` and add comment-safe `addWatchedTargetToWatchProfile()` via `jsonc-parser`; offer non-preferred Refactor Code Actions (`Add to watchedIds` / `Add to watchedParents`) gated strictly via in-memory `workspaceContext.getLoadedWatchProfileFiles()` (zero `existsSync` in `provideCodeActions`, hidden when already watched).
 
 ---
 
 ### IDEA-12: `spt-data-diff` Report / Two-Snapshot Upgrade Overlay
-- **Status:** `Proposed`
-- **Perspective:** Mod maintainers migrating mods across SPT versions (e.g., 3.11 -> 4.0 -> 5.0).
-- **Current Gap:** `spt-id-lens` currently loads a single `SPT_Data` or `.json.gz` snapshot, so it can tell whether an ID exists in one version, but not whether it was *removed, reparented, renamed, or repriced* relative to an older baseline.
-- **Proposal:** Allow pointing a workspace setting (or command) at an `spt-data-diff` JSON/SARIF diff report (or baseline snapshot) to overlay inline warnings/hover badges on IDs in the mod that changed between versions.
-- **Refutation / Risks:** Significant scope expansion that overlaps with `spt-data-diff`'s own SARIF output (which VS Code's SARIF Viewer extension can already render). Worth evaluating whether native SARIF export from `spt-data-diff` already solves 80% of this without duplicating diff logic in `spt-id-lens`.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Refuted`
+- **Perspective:** Mod maintainers migrating mods across SPT versions (3.11 -> 4.x -> 5.0).
+- **Current Gap:** `spt-id-lens` loads one data source at a time rather than diffing two snapshots.
+- **Decision Notes:** **Refuted.** `spt-data-diff`'s `SarifDiffRenderer` already emits complete SARIF 2.1.0 (`SDD001`–`SDD005`, `%SRCROOT%` relative paths, fix hints, and related locations) that VS Code's official SARIF Viewer renders natively. Rebuilding diff overlays in `spt-id-lens` would duplicate `spt-data-diff`.
 
 ---
 
 ### IDEA-13: Opt-In Multi-Mod Dependency `.sptids` Files
-- **Status:** `Proposed`
-- **Perspective:** Authors building add-on mods or compatibility patches for large ecosystem packs (e.g., WTT, Realism, custom traders/weapons).
-- **Current Gap:** Automatic `user/mods/` scanning was intentionally excluded from v1 (broken by SPT 4–5 compiled `.dll` mods, unavailable in snapshot mode, and risks catalog poisoning). However, workspaces currently only load `.sptids*` files from their own workspace folders.
-- **Proposal:** Add an opt-in setting (e.g., `sptIdLens.extraIdFiles: string[]`) accepting relative/absolute paths to shared `.sptids.jsonc` files published by dependency mods, loaded with clear provenance badges in hover tooltips.
-- **Refutation / Risks:** Adds path-resolution and file-watcher surface area (external files outside workspace folders). Needs strict schema validation and a clear precedence rule (`vanilla DB -> workspace .sptids -> extraIdFiles -> ignoredIds`).
-- **Decision Notes:** _Pending triage._
+- **Status:** `Deferred` (Post-v1)
+- **Perspective:** Authors building compatibility patches for large mod packs (WTT, Realism, custom traders).
+- **Current Gap:** Workspaces only load `.sptids*` files inside open workspace folders.
+- **Decision Notes:** **Deferred.** Wait for post-v1 community adoption of `.sptids` conventions before adding external path settings (`extraIdFiles`), which require `vscode.workspace.isTrusted` UNC/path-traversal guards and external `RelativePattern` file watchers.
 
 ---
 
 ### IDEA-14: Offline CLI & MCP Server Companion over `src/core`
-- **Status:** `Proposed`
-- **Perspective:** Modders using AI coding assistants (Cursor, Copilot, Claude Code, Antigravity) that regularly hallucinate 24-hex SPT MongoIds.
-- **Current Gap:** `src/core/**` is already pure TypeScript with zero `vscode` imports, yet its lookup, search, diagnostic, and MongoId-generation capabilities are only accessible inside the VS Code GUI.
-- **Proposal:** Expose a lightweight read-only CLI and/or MCP server (as a separate package or secondary build target sharing `src/core`) providing `lookup`, `search`, `validate_file`, and `generate_mongoid` backed by the same local `SPT_Data` / `.json.gz` snapshot and disk cache.
-- **Refutation / Risks:** Separate distribution/packaging lifecycle (npm vs. VS Code Marketplace) and potential overlap with `spt-data-diff` CLI. Should only be promoted if there is real demand beyond VS Code, and must not bloat the `.vsix` bundle.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Deferred` (Post-v1)
+- **Perspective:** Modders using AI coding assistants that hallucinate 24-hex SPT MongoIds.
+- **Current Gap:** `src/core/**` is pure TypeScript but exposed only inside the VS Code extension.
+- **Decision Notes:** **Deferred.** Requires a separate npm distribution/versioning lifecycle and overlaps partly with `spt-data-diff` CLI. Keeping `src/core/**` strictly `vscode`-free preserves this option at zero pre-v1 cost.
 
 ---
 
 ### IDEA-15: Editor-Agnostic LSP Server over `src/core`
-- **Status:** `Proposed`
-- **Perspective:** SPT 4.x / 5.0 C# mod authors who primarily develop in JetBrains Rider, Visual Studio, or Neovim rather than VS Code.
-- **Current Gap:** VS Code extensions cannot run in Rider or Visual Studio, even though the core indexing, hover formatting, search, completion, and diagnostics logic is editor-agnostic TypeScript.
-- **Proposal:** Wrap `src/core/**` in a standard Language Server Protocol (LSP) stdio server so thin client plugins for Rider, Visual Studio, Neovim, or Zed can reuse the exact same offline engine.
-- **Refutation / Risks:** High maintenance cost across multiple IDE ecosystems (JetBrains plugin SDK, Visual Studio VSIX, marketplace accounts) and LSP cannot natively express every VS Code UX element (Status Sidebar, custom QuickPick). Best deferred unless Rider/VS demand strongly justifies multi-IDE maintenance.
-- **Decision Notes:** _Pending triage._
+- **Status:** `Deferred` (Post-v1)
+- **Perspective:** SPT 4.x / 5.0 C# modders working primarily in JetBrains Rider, Visual Studio, or Neovim.
+- **Current Gap:** VS Code extensions do not run in Rider or Visual Studio.
+- **Decision Notes:** **Deferred.** High ongoing maintenance across multiple IDE SDKs and marketplaces. Keeping `src/core/**` pure TypeScript preserves the LSP seam cleanly if post-v1 demand justifies it.
