@@ -1,0 +1,170 @@
+{
+  "name": "spt-id-lens",
+  "displayName": "SPT ID Lens",
+  "description": "Offline hover tooltips, inline labels, quiet diagnostics, search, autocomplete, and MongoId generation for SPT 24-hex IDs.",
+  "version": "0.1.0",
+  "publisher": "terribleturtle",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TerribleTurtle/spt-id-lens.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TerribleTurtle/spt-id-lens/issues"
+  },
+  "homepage": "https://github.com/TerribleTurtle/spt-id-lens#readme",
+  "icon": "assets/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "spt",
+    "mongoid",
+    "modding",
+    "json",
+    "jsonc",
+    "hover",
+    "diagnostics"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/mod.watch.jsonc",
+    "workspaceContains:**/.sptids*",
+    "workspaceContains:**/SPT_Data/**",
+    "workspaceContains:**/*.csproj",
+    "workspaceContains:**/package.json",
+    "onView:sptIdLens.status",
+    "onCommand:sptIdLens.selectDataSource",
+    "onCommand:sptIdLens.selectLocale",
+    "onCommand:sptIdLens.reloadDatabase",
+    "onCommand:sptIdLens.toggleInlineLabels",
+    "onCommand:sptIdLens.quickSearch",
+    "onCommand:sptIdLens.generateMongoId"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "jsonc",
+        "filenames": [
+          ".sptids",
+          ".sptids.json",
+          ".sptids.jsonc"
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": [
+          ".sptids",
+          ".sptids.json",
+          ".sptids.jsonc"
+        ],
+        "url": "./schemas/sptids.v1.schema.json"
+      }
+    ],
+    "configuration": {
+      "title": "SPT ID Lens",
+      "properties": {
+        "sptIdLens.dataSource": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a local SPT installation, SPT_Data folder, or spt-data-diff .json.gz snapshot."
+        },
+        "sptIdLens.locale": {
+          "type": "string",
+          "default": "en",
+          "description": "Preferred locale code for live SPT_Data display names (snapshots always use English display names)."
+        },
+        "sptIdLens.autoDetect": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically discover a local SPT installation when sptIdLens.dataSource is not set."
+        },
+        "sptIdLens.inlineLabels.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline entity name labels next to recognized 24-hex SPT IDs in the active editor."
+        },
+        "sptIdLens.diagnostics.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Highlight unrecognized 24-hex IDs in SPT mod workspaces."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "sptIdLens.selectDataSource",
+        "title": "SPT ID Lens: Select Data Source"
+      },
+      {
+        "command": "sptIdLens.selectLocale",
+        "title": "SPT ID Lens: Select Locale"
+      },
+      {
+        "command": "sptIdLens.reloadDatabase",
+        "title": "SPT ID Lens: Reload Database"
+      },
+      {
+        "command": "sptIdLens.toggleInlineLabels",
+        "title": "SPT ID Lens: Toggle Inline Labels"
+      },
+      {
+        "command": "sptIdLens.quickSearch",
+        "title": "SPT ID Lens: Search & Insert ID"
+      },
+      {
+        "command": "sptIdLens.generateMongoId",
+        "title": "SPT ID Lens: Generate MongoId"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sptIdLens",
+          "title": "SPT ID Lens",
+          "icon": "assets/sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "sptIdLens": [
+        {
+          "id": "sptIdLens.status",
+          "name": "Status"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "sptIdLens.status",
+        "when": "!sptIdLens.hasDataSource",
+        "contents": "SPT ID Lens works 100% offline with zero bundled game data.\n\nPoint it to your local SPT installation (SPT_Data) or an spt-data-diff .json.gz snapshot to enable hover tooltips, inline labels, diagnostics, search, and autocomplete.\n[Select SPT Data Source](command:sptIdLens.selectDataSource)"
+      }
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node esbuild.mjs",
+    "test": "vitest run",
+    "test:host": "node scripts/run-host-tests.mjs",
+    "package:check": "node scripts/package-check.mjs"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

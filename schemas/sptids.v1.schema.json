@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/schemas/sptids.v1.schema.json",
+  "title": "SPT ID Lens Custom IDs (.sptids)",
+  "description": "Maps custom 24-hex MongoIds to human-readable labels and suppresses unknown-ID diagnostics.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema reference."
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "Schema format version (1)."
+    }
+  },
+  "patternProperties": {
+    "^[0-9a-fA-F]{24}$": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "Display name for this custom 24-hex ID."
+        },
+        {
+          "type": "object",
+          "required": ["name"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Full display name."
+            },
+            "shortName": {
+              "type": "string",
+              "description": "Optional short label for inline hints and hover summaries."
+            },
+            "kind": {
+              "type": "string",
+              "description": "Optional entity category label (e.g. item, quest, trader, custom)."
+            },
+            "description": {
+              "type": "string",
+              "description": "Optional description shown in hover tooltips."
+            }
+          }
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}
