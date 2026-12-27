@@ -9,7 +9,8 @@ Offline VS Code extension providing hover tooltips, inline labels, quiet diagnos
 - **Hover Tooltips & Viewport Inline Labels:** Resolves items, quests, traders, locations, hideout areas/recipes, presets, customizations, suits, handbook categories, achievements, slots, prototypes, quest conditions/variables, and config IDs.
 - **Quiet Outside SPT:** Diagnostics activate only in workspaces with a positive SPT signal (`sptIdLens.dataSource`, `.sptids*`, `mod.watch.jsonc`, SPT/BepInEx `.csproj`, `@spt/*` `package.json`, or `user/mods/`).
 - **Comment-Safe Quick Fixes:** Add unrecognized IDs directly to `.sptids.jsonc` or `mod.watch.jsonc` (`ignoredIds`) while preserving JSONC comments and schema compliance.
-- **Quick Search, Context-Gated Autocomplete & MongoId Generator:** Search and insert IDs with `@item` / `@quest` / `@trader` / `@location` / `@custom` filters, trigger quote autocomplete on SPT JSON keys (plus `Ctrl+Space` anywhere), and generate fresh 24-hex MongoIds.
+- **Quick Search, Context-Gated Autocomplete & MongoId Generator:** Search and insert IDs with `@item`, `@quest`, `@trader`, `@location` (`@map`), `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, and `@custom` (`@sptids`) filters; trigger quote autocomplete on SPT JSON keys and `new MongoId("...")` (plus `Ctrl+Space` anywhere); and generate fresh 24-hex MongoIds.
+- **Status Sidebar & Status Bar:** Inspect the active data source, locale, indexed entity breakdown, custom `.sptids` count, and diagnostics state from the Activity Bar view or status bar indicator.
 
 ## Settings
 
@@ -49,6 +50,28 @@ Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root to l
 ```
 
 Precedence: **vanilla SPT database** -> **`.sptids`** (provides labels and suppresses warnings) -> **`mod.watch.jsonc` `ignoredIds`** (suppresses warnings only).
+
+## Data Sources & Auto-Detection
+
+When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT ID Lens checks in order:
+
+1. `SPT_DATA_DIR` environment variable or workspace `.env`
+2. Parent directories of open workspace folders
+3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`)
+
+Supported sources:
+- **Live `SPT_Data` (SPT 3.x–5.0):** Supports all available locales via lazy single-locale loading and indexes all 16 catalog domains plus `achievements.json`.
+- **Portable `spt-data-diff` `.json.gz` v2 snapshots:** Works offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
+
+## Development & Roadmap
+
+Verify locally:
+
+```bash
+npm run typecheck && npm run build && npm test && npm run package:check
+```
+
+Post-v1 feature ideas, user-base perspectives, and open gaps are tracked for triage (Promote / Defer / Refute) in [docs/IDEAS.md](docs/IDEAS.md).
 
 ## License
 
