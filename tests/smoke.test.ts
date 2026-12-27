@@ -16,6 +16,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       name: string;
       version: string;
       publisher: string;
+      engines?: { vscode?: string };
       bin?: Record<string, string>;
       capabilities?: {
         untrustedWorkspaces?: {
@@ -28,6 +29,11 @@ describe('v0.1.0 locked public contract smoke', () => {
         languages: Array<{ id: string; filenames: string[] }>;
         jsonValidation: Array<{ fileMatch: string[]; url: string }>;
         commands: Array<{ command: string; title: string }>;
+        menus?: {
+          commandPalette?: Array<{ command: string; when?: string }>;
+          'view/title'?: Array<{ command: string; when?: string }>;
+          'view/item/context'?: Array<{ command: string; when?: string }>;
+        };
         configuration: {
           properties: Record<
             string,
@@ -43,6 +49,7 @@ describe('v0.1.0 locked public contract smoke', () => {
     expect(pkg.name).toBe('spt-id-lens');
     expect(pkg.publisher).toBe('terribleturtle');
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(pkg.engines?.vscode).toBe('^1.85.0');
     expect(pkg.bin).toEqual({ 'spt-id-lens-mcp': './dist/mcp-server.js' });
 
     // Negative activation hygiene guards
@@ -112,6 +119,18 @@ describe('v0.1.0 locked public contract smoke', () => {
       'sptIdLens.browserCopyId',
       'sptIdLens.browserBulkInsert',
     ]);
+
+    // View-only browser commands must stay hidden from the Command Palette
+    expect(pkg.contributes.menus?.commandPalette).toEqual([
+      { command: 'sptIdLens.browserSwitchMode', when: 'false' },
+      { command: 'sptIdLens.browserFilter', when: 'false' },
+      { command: 'sptIdLens.browserClearFilter', when: 'false' },
+      { command: 'sptIdLens.browserInsertId', when: 'false' },
+      { command: 'sptIdLens.browserCopyId', when: 'false' },
+      { command: 'sptIdLens.browserBulkInsert', when: 'false' },
+    ]);
+    expect(pkg.contributes.menus?.['view/title']?.length).toBeGreaterThanOrEqual(3);
+    expect(pkg.contributes.menus?.['view/item/context']?.length).toBeGreaterThanOrEqual(5);
 
     // Locked v0.1.0 settings (keys, types, defaults, and resource scopes)
     const props = pkg.contributes.configuration.properties;

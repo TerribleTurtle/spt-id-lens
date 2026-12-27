@@ -6,20 +6,20 @@ This document captures alternative user perspectives, concrete gaps observed in 
 
 | ID | Proposal | Primary Perspective | Target / Disposition | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| [IDEA-01](#idea-01-config-tweaker--profile-activation--workspace-signals) | SPT-specific `BepInEx/config`, `BepInEx/plugins/spt*` & `user/mods` activation/signals | Modpack Curators / Config Tweakers | Phase 4 (bounded; excludes `user/profiles` diagnostics) | `Promoted` |
-| [IDEA-02](#idea-02-bulk-insert-node-children--commented-snippets-in-quick-search) | Bulk-insert parent-node children, `@parent:` & commented snippet buttons in Quick Search | Modpack Curators / Config Tweakers | Phase 5 (`QuickPickItem.buttons`, single-Enter preserved) | `Promoted` |
+| [IDEA-01](#idea-01-config-tweaker--profile-activation--workspace-signals) | SPT-specific `BepInEx/config`, `BepInEx/plugins/spt*` & `user/mods` activation/signals | Modpack Curators / Config Tweakers | Pre-v1 (bounded; excludes `user/profiles` diagnostics) | `Shipped (v0.1.0)` |
+| [IDEA-02](#idea-02-bulk-insert-node-children--commented-snippets-in-quick-search) | Bulk-insert parent-node children, `@parent:` & commented snippet buttons in Quick Search | Modpack Curators / Config Tweakers | Pre-v1 (`QuickPickItem.buttons`, single-Enter preserved) | `Shipped (v0.1.0)` |
 | [IDEA-03](#idea-03-profile-integrity-checker-removed-mod-id-detector) | Profile integrity checker (removed-mod ID detector) | Profile Surgeons / Save Debuggers | Cut — save-corruption risk on modded `.dll` items | `Refuted` |
-| [IDEA-04](#idea-04-plain-text-inline-label-scanning-for-logs--notes) | Plain-text inline labels for `.log` / `.txt` / `.md` & untitled log pastes | Log Triage & Support Helpers | Phase 4 (`stripComments: false`) | `Promoted` |
-| [IDEA-05](#idea-05-copy-selection-with-resolved-names) | "Copy Selection with Resolved Names" command | Log Triage & Support Helpers | Phase 4 (auto format: `/* Name */` code, `[Name]` logs) | `Promoted` |
-| [IDEA-06](#idea-06-peek--open-raw-spt-json--clickable-hover-navigation) | Virtual `spt-id-lens://` "Open Raw SPT JSON" viewer & scoped hover links | Custom Content & Quest Designers | Phase 6 (kind-routed worker + scoped `enabledCommands`) | `Promoted` |
-| [IDEA-07](#idea-07-workspace-wide-broken-id-scan-command) | Worker-backed workspace-wide broken-ID scan command & sidebar row | Mod Authors / CI Parity | Phase 4 (skips SPT runtime/log/profile dirs) | `Promoted` |
+| [IDEA-04](#idea-04-plain-text-inline-label-scanning-for-logs--notes) | Plain-text inline labels for `.log` / `.txt` / `.md` & untitled log pastes | Log Triage & Support Helpers | Pre-v1 (`stripComments: false`) | `Shipped (v0.1.0)` |
+| [IDEA-05](#idea-05-copy-selection-with-resolved-names) | "Copy Selection with Resolved Names" command | Log Triage & Support Helpers | Pre-v1 (auto format: `/* Name */` code, `[Name]` logs) | `Shipped (v0.1.0)` |
+| [IDEA-06](#idea-06-peek--open-raw-spt-json--clickable-hover-navigation) | Virtual `spt-id-lens://` "Open Raw SPT JSON" viewer & scoped hover links | Custom Content & Quest Designers | Pre-v1 (kind-routed worker + scoped `enabledCommands`) | `Shipped (v0.1.0)` |
+| [IDEA-07](#idea-07-workspace-wide-broken-id-scan-command) | Worker-backed workspace-wide broken-ID scan command & sidebar row | Mod Authors / CI Parity | Pre-v1 (skips SPT runtime/log/profile dirs) | `Shipped (v0.1.0)` |
 | [IDEA-08](#idea-08-wrong-kind-semantic-id-diagnostics) | Wrong-kind (semantic) ID diagnostics | Mod Authors & Content Designers | Cut — custom-schema false-positive risk | `Refuted` |
-| [IDEA-09](#idea-09-duplicate-custom-id--vanilla-collision-detection) | `.sptids` vanilla-shadow warning (Pt 1) & workspace duplicate `_id`s (Pt 2) | Mod Authors & Content Designers | Phase 5 (Pt 1 promoted; Pt 2 refuted) | `Promoted (Pt 1)` / `Refuted (Pt 2)` |
-| [IDEA-10](#idea-10-expanded-c-and-spt-45-schema-autocomplete--constant-helpers) | Expanded SPT 4–5 C#/JSON autocomplete & inline-comment Refactor Action | SPT 4–5 C# Server Mod Authors | Phase 5 (never offers `//` in strict `.json`) | `Promoted` |
-| [IDEA-11](#idea-11-watch-valid-id-code-actions-for-modwatchjsonc) | "Add to `watchedIds` / `watchedParents`" Refactor Code Actions | `spt-data-diff` Users / Maintainers | Phase 5 (in-memory `watchProfile` gate, zero `existsSync`) | `Promoted` |
+| [IDEA-09](#idea-09-duplicate-custom-id--vanilla-collision-detection) | `.sptids` vanilla-shadow warning (Pt 1) & workspace duplicate `_id`s (Pt 2) | Mod Authors & Content Designers | Pre-v1 (Pt 1 shipped; Pt 2 refuted) | `Shipped (Pt 1)` / `Refuted (Pt 2)` |
+| [IDEA-10](#idea-10-expanded-c-and-spt-45-schema-autocomplete--constant-helpers) | Expanded SPT 4–5 C#/JSON autocomplete & inline-comment Refactor Action | SPT 4–5 C# Server Mod Authors | Pre-v1 (never offers `//` in strict `.json`) | `Shipped (v0.1.0)` |
+| [IDEA-11](#idea-11-watch-valid-id-code-actions-for-modwatchjsonc) | "Add to `watchedIds` / `watchedParents`" Refactor Code Actions | `spt-data-diff` Users / Maintainers | Pre-v1 (in-memory `watchProfile` gate, zero `existsSync`) | `Shipped (v0.1.0)` |
 | [IDEA-12](#idea-12-spt-data-diff-report--two-snapshot-upgrade-overlay) | `spt-data-diff` report / two-snapshot upgrade overlay | SPT Upgrade Maintainers | Cut — duplicates `spt-data-diff --format sarif` | `Refuted` |
-| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) & `user/mods/` indexing | Multi-Mod / Framework Authors | Workbench Phase 3 (opt-in, Workspace Trust-gated) | `Promoted` |
-| [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline bundled stdio MCP server over pure `src/core` | AI Coding Agents & Automation | Workbench Phase 5 (zero-dep `dist/mcp-server.js` in `.vsix`) | `Promoted` |
+| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) & `user/mods/` indexing | Multi-Mod / Framework Authors | Workbench Phase 3 (opt-in, Workspace Trust-gated) | `Shipped (v0.1.0)` |
+| [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline bundled stdio MCP server over pure `src/core` | AI Coding Agents & Automation | Workbench Phase 5 (zero-dep `dist/mcp-server.js` in `.vsix`) | `Shipped (v0.1.0)` |
 | [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Post-v1 (high multi-IDE client maintenance cost) | `Deferred` |
 
 ---
@@ -125,18 +125,16 @@ This document captures alternative user perspectives, concrete gaps observed in 
 ---
 
 ### IDEA-13: Opt-In Multi-Mod Dependency `.sptids` Files
-- **Status:** `Promoted` (Workbench Phase 3)
+- **Status:** `Shipped (v0.1.0)` (Workbench Phase 3)
 - **Perspective:** Authors building compatibility patches for large mod packs (WTT, Realism, custom traders).
-- **Current Gap:** Workspaces only load `.sptids*` files inside open workspace folders.
-- **Decision Notes:** **Promoted** into unreleased `v0.1.0` Workbench Phase 3 as opt-in resource-scoped `sptIdLens.extraIdFiles` + `sptIdLens.indexInstalledMods` (default `false`), both strictly gated on `vscode.workspace.isTrusted` with non-symlink/non-UNC/size caps, worker-side WTT `db/*` indexing, and one-click `"Export .sptids.jsonc from Mod"`.
+- **Decision Notes:** Shipped in `v0.1.0` as opt-in resource-scoped `sptIdLens.extraIdFiles` + `sptIdLens.indexInstalledMods` (default `false`), both strictly gated on `vscode.workspace.isTrusted` (`capabilities.untrustedWorkspaces: "limited"`) with pre-`lstatSync` UNC/device and `realpathSync` containment guards, worker-side WTT-CommonLib `db/*` indexing across all 5 schema shapes, separate `externalCustomIds` workspace-scan precedence, and one-click **Export `.sptids.jsonc` from Mod**.
 
 ---
 
 ### IDEA-14: Offline CLI & MCP Server Companion over `src/core`
-- **Status:** `Promoted` (Workbench Phase 5)
+- **Status:** `Shipped (v0.1.0)` (Workbench Phase 5)
 - **Perspective:** Modders using AI coding assistants that hallucinate 24-hex SPT MongoIds.
-- **Current Gap:** `src/core/**` is pure TypeScript but exposed only inside the VS Code extension.
-- **Decision Notes:** **Promoted** into unreleased `v0.1.0` Workbench Phase 5 as a zero-dependency read-only stdio JSON-RPC 2.0 MCP server bundled to `dist/mcp-server.js` inside the `.vsix` (preserving `engines.vscode: "^1.85.0"` and the `< 500 KB` `.vsix` cap), plus a `"Copy MCP Server Config"` command and `package.json` `bin` entry.
+- **Decision Notes:** Shipped in `v0.1.0` as a zero-dependency read-only NDJSON stdio JSON-RPC 2.0 MCP server bundled to `dist/mcp-server.js` inside the `.vsix` (preserving `engines.vscode: "^1.85.0"` and the `< 500 KB` `.vsix` cap), exposing 8 offline tools over shared `src/core/indexFacade.ts` with startup-locked `--data-source` / `--workspace` containment, `sptIdLens.copyMcpConfig`, and `package.json` `bin.spt-id-lens-mcp`.
 
 ---
 
