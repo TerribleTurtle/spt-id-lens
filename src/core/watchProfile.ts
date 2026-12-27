@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
 import { getArray, getNumber, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
@@ -82,7 +82,61 @@ export function parseWatchProfileText(
   };
 }
 
-export function loadWorkspaceWatchProfiles(workspaceFolders: readonly string[]): {
+const SKIP_WATCH_WALK_DIRS = new Set([
+  'node_modules',
+  'bin',
+  'obj',
+  'dist',
+  'build',
+  'out',
+  'artifacts',
+  '.git',
+  '.vs',
+  '.vscode',
+]);
+
+function discoverWatchProfilesInFolder(root: string, maxDepth = 2): string[] {
+  const found: string[] = [];
+  const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) {
+      break;
+    }
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = readdirSync(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+      const fullPath = join(current.dir, entry.name);
+      if (entry.isDirectory()) {
+        if (
+          current.depth < maxDepth &&
+          !entry.name.startsWith('.') &&
+          !SKIP_WATCH_WALK_DIRS.has(entry.name.toLowerCase())
+        ) {
+          stack.push({ dir: fullPath, depth: current.depth + 1 });
+        }
+      } else if (entry.isFile() && entry.name.toLowerCase() === WATCH_PROFILE_FILENAME) {
+        found.push(fullPath);
+      }
+    }
+  }
+
+  found.sort((a, b) => a.localeCompare(b));
+  return found;
+}
+
+export function loadWorkspaceWatchProfiles(
+  workspaceFolders: readonly string[],
+  openFileOverrides?: ReadonlyMap<string, string>
+): {
   watchedIds: Set<string>;
   ignoredIds: Set<string>;
   filesLoaded: string[];
@@ -94,23 +148,24 @@ export function loadWorkspaceWatchProfiles(workspaceFolders: readonly string[]):
   const warnings: string[] = [];
 
   for (const folder of workspaceFolders) {
-    const fullPath = join(folder, WATCH_PROFILE_FILENAME);
-    if (!existsSync(fullPath)) {
-      continue;
-    }
-    try {
-      const text = readFileSync(fullPath, 'utf8');
-      const profile = parseWatchProfileText(text, fullPath);
-      for (const id of profile.watchedIds) {
-        watchedIds.add(id);
+    const discovered = discoverWatchProfilesInFolder(folder, 2);
+    for (const fullPath of discovered) {
+      try {
+        const overrideKey =
+          process.platform === 'win32' ? fullPath.toLowerCase() : fullPath;
+        const text = openFileOverrides?.get(overrideKey) ?? readFileSync(fullPath, 'utf8');
+        const profile = parseWatchProfileText(text, fullPath);
+        for (const id of profile.watchedIds) {
+          watchedIds.add(id);
+        }
+        for (const id of profile.ignoredIds) {
+          ignoredIds.add(id);
+        }
+        filesLoaded.push(fullPath);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        warnings.push(`Failed to load ${fullPath}: ${msg}`);
       }
-      for (const id of profile.ignoredIds) {
-        ignoredIds.add(id);
-      }
-      filesLoaded.push(fullPath);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      warnings.push(`Failed to load ${fullPath}: ${msg}`);
     }
   }
 

@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import { extractMongoIdAtColumn, formatHoverMarkdown } from '../core/compactIndex.js';
 import type { CompactEntity } from '../core/types.js';
-import type { IndexClient } from './indexClient.js';
 
 export type EntityLookup = (id: string) => {
   entity: CompactEntity;
@@ -46,22 +45,4 @@ export class SptHoverProvider implements vscode.HoverProvider {
     );
     return new vscode.Hover(md, range);
   }
-}
-
-export function createDefaultLookup(client: IndexClient): EntityLookup {
-  return (id: string) => {
-    const index = client.getIndex();
-    if (!index) {
-      return null;
-    }
-    const entity = index.get(id);
-    if (!entity) {
-      return null;
-    }
-    return {
-      entity,
-      isSnapshot: index.summary.source.kind === 'snapshot',
-      locale: index.summary.locale,
-    };
-  };
 }

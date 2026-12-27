@@ -1,0 +1,238 @@
+import { basename } from 'node:path';
+import * as vscode from 'vscode';
+import { ENTITY_KIND_LABELS } from '../core/types.js';
+import type { IndexClient } from './indexClient.js';
+import { readSettings } from './onboarding.js';
+import type { WorkspaceContext } from './workspaceContext.js';
+
+interface StatusNode {
+  id: string;
+  label: string;
+  description?: string;
+  tooltip?: string;
+  iconId?: string;
+  command?: vscode.Command;
+  children?: StatusNode[];
+}
+
+export class SptStatusViewProvider
+  implements vscode.TreeDataProvider<StatusNode>, vscode.Disposable
+{
+  private readonly emitter = new vscode.EventEmitter<StatusNode | undefined>();
+  public readonly onDidChangeTreeData: vscode.Event<StatusNode | undefined> =
+    this.emitter.event;
+
+  private readonly disposables: vscode.Disposable[] = [];
+
+  public constructor(
+    private readonly client: IndexClient,
+    private readonly workspaceContext: WorkspaceContext
+  ) {
+    this.disposables.push(
+      this.emitter,
+      this.client.onDidChangeStatus(() => this.refresh()),
+      this.workspaceContext.onDidChange(() => this.refresh()),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('sptIdLens')) {
+          this.refresh();
+        }
+      })
+    );
+  }
+
+  public refresh(): void {
+    this.emitter.fire(undefined);
+  }
+
+  public getTreeItem(element: StatusNode): vscode.TreeItem {
+    const collapsible =
+      element.children && element.children.length > 0
+        ? vscode.TreeItemCollapsibleState.Collapsed
+        : vscode.TreeItemCollapsibleState.None;
+    const item = new vscode.TreeItem(element.label, collapsible);
+    item.id = element.id;
+    item.description = element.description;
+    item.tooltip = element.tooltip;
+    item.command = element.command;
+    if (element.iconId) {
+      item.iconPath = new vscode.ThemeIcon(element.iconId);
+    }
+    return item;
+  }
+
+  public getChildren(element?: StatusNode): StatusNode[] {
+    if (element) {
+      return element.children ?? [];
+    }
+
+    const status = this.client.getStatus();
+    // Returning [] when unconfigured lets VS Code render the native viewsWelcome onboarding panel
+    if (status.state === 'unconfigured') {
+      return [];
+    }
+
+    if (status.state === 'loading') {
+      return [
+        {
+          id: 'loading',
+          label: 'Indexing SPT Database...',
+          description: basename(status.sourcePath),
+          tooltip: status.sourcePath,
+          iconId: 'sync~spin',
+        },
+      ];
+    }
+
+    if (status.state === 'error') {
+      return [
+        {
+          id: 'error',
+          label: 'Load Error',
+          description: status.message,
+          tooltip: `${status.sourcePath}\n${status.message}`,
+          iconId: 'error',
+          command: {
+            command: 'sptIdLens.selectDataSource',
+            title: 'Select Data Source',
+          },
+        },
+        {
+          id: 'action-retry',
+          label: 'Select Another Data Source',
+          iconId: 'folder-opened',
+          command: {
+            command: 'sptIdLens.selectDataSource',
+            title: 'Select Data Source',
+          },
+        },
+      ];
+    }
+
+    const s = status.index.summary;
+    const settings = readSettings();
+    const signal = this.workspaceContext.getSignal();
+    const customCount = this.workspaceContext.getCustomEntities().size;
+    const ignoredCount = this.workspaceContext.getIgnoredIds().size;
+    const watchedCount = this.workspaceContext.getWatchedIds().size;
+
+    const ENTITY_KIND_LOOKUP: Readonly<Record<string, string>> = ENTITY_KIND_LABELS;
+
+    const breakdownChildren: StatusNode[] = Object.entries(s.countsByKind)
+      .sort((a, b) => b[1] - a[1])
+      .map(([kind, count]) => {
+        const label = ENTITY_KIND_LOOKUP[kind] ?? kind;
+        return {
+          id: `kind-${kind}`,
+          label,
+          description: count.toLocaleString('en-US'),
+          iconId: 'symbol-key',
+        };
+      });
+
+    const isSnapshot = s.source.kind === 'snapshot';
+
+    return [
+      {
+        id: 'source',
+        label: 'Data Source',
+        description: isSnapshot
+          ? `Snapshot (English display names)`
+          : basename(s.source.rootPath),
+        tooltip: `${s.source.rootPath}\nLoaded in ${s.elapsedMs} ms (${s.fromCache ? 'disk cache' : 'cold parse'})`,
+        iconId: isSnapshot ? 'file-zip' : 'database',
+        command: {
+          command: 'sptIdLens.selectDataSource',
+          title: 'Select Data Source',
+        },
+      },
+      {
+        id: 'locale',
+        label: 'Locale',
+        description: isSnapshot
+          ? 'en (snapshot)'
+          : `${s.locale} (${s.availableLocales.length} available)`,
+        tooltip: isSnapshot
+          ? 'Snapshots store English display names only. Click to switch to SPT_Data.'
+          : 'Click to change active locale',
+        iconId: 'globe',
+        command: {
+          command: 'sptIdLens.selectLocale',
+          title: 'Select Locale',
+        },
+      },
+      {
+        id: 'catalog',
+        label: 'Indexed IDs',
+        description: `${s.entityCount.toLocaleString('en-US')} (${s.elapsedMs} ms${s.fromCache ? ', cached' : ''})`,
+        iconId: 'list-tree',
+        children: breakdownChildren,
+      },
+      {
+        id: 'custom-ids',
+        label: 'Custom IDs (.sptids)',
+        description: `${customCount.toLocaleString('en-US')}`,
+        tooltip:
+          this.workspaceContext.getLoadedSptIdsFiles().join('\n') ||
+          'No .sptids* files in workspace',
+        iconId: 'tag',
+      },
+      {
+        id: 'diagnostics',
+        label: 'Diagnostics',
+        description: !settings.diagnosticsEnabled
+          ? 'Disabled'
+          : signal.isSptWorkspace
+            ? `Active (${ignoredCount} ignored, ${watchedCount} watched)`
+            : 'Quiet (non-SPT workspace)',
+        tooltip: signal.isSptWorkspace
+          ? `SPT workspace signals: ${signal.reasons.join(', ')}`
+          : 'No SPT workspace signal detected; diagnostics stay quiet.',
+        iconId: signal.isSptWorkspace && settings.diagnosticsEnabled ? 'shield' : 'eye-closed',
+      },
+      {
+        id: 'inline-labels',
+        label: 'Inline Labels',
+        description: settings.inlineLabelsEnabled ? 'Enabled' : 'Disabled',
+        tooltip: 'Click to toggle inline labels',
+        iconId: 'symbol-text',
+        command: {
+          command: 'sptIdLens.toggleInlineLabels',
+          title: 'Toggle Inline Labels',
+        },
+      },
+      {
+        id: 'action-search',
+        label: 'Search & Insert ID',
+        iconId: 'search',
+        command: {
+          command: 'sptIdLens.quickSearch',
+          title: 'Search & Insert ID',
+        },
+      },
+      {
+        id: 'action-mongoid',
+        label: 'Generate MongoId',
+        iconId: 'sparkle',
+        command: {
+          command: 'sptIdLens.generateMongoId',
+          title: 'Generate MongoId',
+        },
+      },
+      {
+        id: 'action-reload',
+        label: 'Reload Database',
+        iconId: 'refresh',
+        command: {
+          command: 'sptIdLens.reloadDatabase',
+          title: 'Reload Database',
+        },
+      },
+    ];
+  }
+
+  public dispose(): void {
+    for (const d of this.disposables) {
+      d.dispose();
+    }
+  }
+}

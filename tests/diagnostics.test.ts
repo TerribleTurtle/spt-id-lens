@@ -261,6 +261,40 @@ describe('False-positive guards, self-IDs, and precedence', () => {
     expect(elapsed).toBeLessThan(250);
   });
 
+  it('scans workspaces under .worktrees/build ancestors and loads nested Server/.sptids and mod.watch.jsonc', () => {
+    const index = loadFixtureIndex();
+    const base = makeTempDir('spt-nested-');
+    const wsRoot = join(base, '.worktrees', 'build', 'my-mod');
+    const serverDir = join(wsRoot, 'Server');
+    mkdirSync(serverDir, { recursive: true });
+
+    writeFileSync(
+      join(serverDir, '.sptids.jsonc'),
+      JSON.stringify({ schemaVersion: 1, dddddddddddd000000000001: 'Nested Custom' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(serverDir, 'mod.watch.jsonc'),
+      JSON.stringify({ schemaVersion: 2, ignoredIds: ['dddddddddddd000000000002'] }),
+      'utf8'
+    );
+    writeFileSync(
+      join(serverDir, 'mod.ts'),
+      [
+        'const a = "dddddddddddd000000000001";', // suppressed by nested .sptids
+        'const b = "dddddddddddd000000000002";', // suppressed by nested mod.watch.jsonc
+        'const c = "dddddddddddd000000000003";', // unknown -> MUST report warning even under .worktrees/build!
+      ].join('\n'),
+      'utf8'
+    );
+
+    expect(detectSptWorkspaceSignal({ workspaceFolders: [wsRoot] }).isSptWorkspace).toBe(true);
+    const scan = scanWorkspaceForDiagnostics(wsRoot, index);
+    expect(scan.filesScanned).toBe(1);
+    expect(scan.totalDiagnostics).toBe(1);
+    expect(scan.results[0]?.diagnostics[0]?.id).toBe('dddddddddddd000000000003');
+  });
+
   it('scans C:\\dev\\personal\\keys-in-loot against local SPT 5.0 with 0 false alarms (skips if absent)', () => {
     const keysInLoot = resolve(process.cwd(), '..', 'keys-in-loot');
     if (!existsSync(keysInLoot)) {

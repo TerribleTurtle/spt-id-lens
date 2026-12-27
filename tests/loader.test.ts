@@ -231,6 +231,62 @@ describe('Live SPT_Data loader (all 16+ domains, achievements, BOM/JSONC, 1-loca
     const index = new CompactIndex(loaded);
     expect(index.get('aaaaaaaaaaaaaaaaaaaaaaaa')?.name).toBe('BomItem');
   });
+
+  it('indexes SPT 3.x _parent/_props quest conditions, nested counters, and GlobalVariableValue targets', () => {
+    const dir = makeTempDir('spt-3x-quests-');
+    cpSync(FIXTURE_SPT50, dir, { recursive: true });
+    const questsPath = join(dir, 'SPT_Data', 'database', 'templates', 'quests.json');
+    writeFileSync(
+      questsPath,
+      JSON.stringify({
+        '440000000000000000000001': {
+          _id: '440000000000000000000001',
+          QuestName: 'Legacy 3.x Quest',
+          conditions: {
+            AvailableForStart: [
+              {
+                _parent: 'GlobalVariableValue',
+                _props: {
+                  id: '440000000000000000000002',
+                  target: '440000000000000000000003',
+                },
+              },
+            ],
+            AvailableForFinish: [
+              {
+                _parent: 'CounterCreator',
+                _props: {
+                  id: '440000000000000000000004',
+                  counter: {
+                    conditions: [
+                      {
+                        _parent: 'Kills',
+                        _props: { id: '440000000000000000000005' },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    const source = detectDataSource(dir);
+    const resolved = resolveSptDataPaths(dir);
+    expect(resolved).not.toBeNull();
+    if (!resolved) {
+      return;
+    }
+    const index = new CompactIndex(loadFromSptData(source, resolved, 'en'));
+    expect(index.get('440000000000000000000001')?.kind).toBe('quest');
+    expect(index.get('440000000000000000000002')?.kind).toBe('questCondition');
+    expect(index.get('440000000000000000000003')?.kind).toBe('questVariable');
+    expect(index.get('440000000000000000000004')?.kind).toBe('questCondition');
+    expect(index.get('440000000000000000000005')?.kind).toBe('questCondition');
+  });
 });
 
 describe('Snapshot (.json.gz) loader', () => {

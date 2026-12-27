@@ -168,16 +168,20 @@ export async function runSelectDataSource(
     return;
   }
 
+  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  const prevSource = cfg.get<string>('dataSource', '').trim();
   const target =
     vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
       ? vscode.ConfigurationTarget.Workspace
       : vscode.ConfigurationTarget.Global;
-  await vscode.workspace
-    .getConfiguration('sptIdLens')
-    .update('dataSource', selectedPath, target);
+  await cfg.update('dataSource', selectedPath, target);
 
-  const settings = readSettings();
-  await loadAndReport(client, selectedPath, settings.locale, output);
+  // Changing `sptIdLens.dataSource` fires `onDidChangeConfiguration`, which triggers `loadAndReport`.
+  // Only invoke directly when the setting value did not change (e.g. re-selecting the same source).
+  if (prevSource === selectedPath.trim()) {
+    const settings = readSettings();
+    await loadAndReport(client, selectedPath, settings.locale, output);
+  }
 }
 
 export async function runSelectLocale(
@@ -226,10 +230,21 @@ export async function runSelectLocale(
     return;
   }
 
-  await vscode.workspace
-    .getConfiguration('sptIdLens')
-    .update('locale', picked.label, vscode.ConfigurationTarget.Global);
-  await loadAndReport(client, index.summary.source.rootPath, picked.label, output);
+  const cfg = vscode.workspace.getConfiguration('sptIdLens');
+  const prevLocale = cfg.get<string>('locale', 'en').trim() || 'en';
+  const inspected = cfg.inspect<string>('locale');
+  const target =
+    inspected?.workspaceValue !== undefined &&
+    vscode.workspace.workspaceFolders &&
+    vscode.workspace.workspaceFolders.length > 0
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+  await cfg.update('locale', picked.label, target);
+
+  // `onDidChangeConfiguration` triggers the reload when the locale changes.
+  if (prevLocale === picked.label) {
+    await loadAndReport(client, index.summary.source.rootPath, picked.label, output);
+  }
 }
 
 export async function runReloadDatabase(

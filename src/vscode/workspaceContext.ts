@@ -57,14 +57,26 @@ export class WorkspaceContext implements vscode.Disposable {
       configuredDataSource: settings.dataSource,
     });
 
-    const sptids = loadWorkspaceSptIds(folders);
+    // Honor open dirty buffers for .sptids* and mod.watch.jsonc so Quick Fixes
+    // and unsaved edits take effect immediately without overwriting disk.
+    const openOverrides = new Map<string, string>();
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.uri.scheme !== 'file') {
+        continue;
+      }
+      const key =
+        process.platform === 'win32' ? doc.uri.fsPath.toLowerCase() : doc.uri.fsPath;
+      openOverrides.set(key, doc.getText());
+    }
+
+    const sptids = loadWorkspaceSptIds(folders, openOverrides);
     this.customEntities = sptids.entities;
     this.sptidsFiles = sptids.filesLoaded;
     for (const w of sptids.warnings) {
       this.output.appendLine(`[SPT ID Lens] ${w}`);
     }
 
-    const watch = loadWorkspaceWatchProfiles(folders);
+    const watch = loadWorkspaceWatchProfiles(folders, openOverrides);
     this.watchedIds = watch.watchedIds;
     this.ignoredIds = watch.ignoredIds;
     this.watchProfileFiles = watch.filesLoaded;

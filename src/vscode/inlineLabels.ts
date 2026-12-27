@@ -60,9 +60,10 @@ export class InlineLabelsController implements vscode.Disposable {
   public updateVisibleEditors(): void {
     const settings = readSettings();
     const index = this.client.getIndex();
+    const hasCustom = this.workspaceContext.getCustomEntities().size > 0;
 
     for (const editor of vscode.window.visibleTextEditors) {
-      if (!settings.inlineLabelsEnabled || !index) {
+      if (!settings.inlineLabelsEnabled || (!index && !hasCustom)) {
         editor.setDecorations(this.decorationType, []);
         continue;
       }
@@ -79,7 +80,7 @@ export class InlineLabelsController implements vscode.Disposable {
       }));
 
       const lookup = (id: string): CompactEntity | undefined =>
-        index.get(id) ?? this.workspaceContext.getCustomEntity(id);
+        index?.get(id) ?? this.workspaceContext.getCustomEntity(id);
 
       const ext = doc.uri.scheme === 'file' ? extname(doc.uri.fsPath) : '.jsonc';
       const labels = computeViewportInlineLabels({

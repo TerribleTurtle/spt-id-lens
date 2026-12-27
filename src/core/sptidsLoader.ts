@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
 import { getNonEmptyString, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
@@ -80,7 +80,62 @@ export function parseSptIdsText(text: string, sourceLabel = '.sptids.jsonc'): Ma
   return map;
 }
 
-export function loadWorkspaceSptIds(workspaceFolders: readonly string[]): {
+const SKIP_CONFIG_WALK_DIRS = new Set([
+  'node_modules',
+  'bin',
+  'obj',
+  'dist',
+  'build',
+  'out',
+  'artifacts',
+  '.git',
+  '.vs',
+  '.vscode',
+]);
+
+function discoverSptIdsFilesInFolder(root: string, maxDepth = 2): string[] {
+  const found: Array<{ depth: number; path: string }> = [];
+  const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) {
+      break;
+    }
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = readdirSync(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+      const fullPath = join(current.dir, entry.name);
+      if (entry.isDirectory()) {
+        if (
+          current.depth < maxDepth &&
+          !entry.name.startsWith('.') &&
+          !SKIP_CONFIG_WALK_DIRS.has(entry.name.toLowerCase())
+        ) {
+          stack.push({ dir: fullPath, depth: current.depth + 1 });
+        }
+      } else if (entry.isFile() && SPTIDS_FILENAMES.includes(entry.name.toLowerCase())) {
+        found.push({ depth: current.depth, path: fullPath });
+      }
+    }
+  }
+
+  // Deepest first so root-level .sptids overrides nested ones deterministically
+  found.sort((a, b) => (b.depth !== a.depth ? b.depth - a.depth : a.path.localeCompare(b.path)));
+  return found.map((f) => f.path);
+}
+
+export function loadWorkspaceSptIds(
+  workspaceFolders: readonly string[],
+  openFileOverrides?: ReadonlyMap<string, string>
+): {
   entities: Map<string, CompactEntity>;
   filesLoaded: string[];
   warnings: string[];
@@ -90,13 +145,12 @@ export function loadWorkspaceSptIds(workspaceFolders: readonly string[]): {
   const warnings: string[] = [];
 
   for (const folder of workspaceFolders) {
-    for (const filename of SPTIDS_FILENAMES) {
-      const fullPath = join(folder, filename);
-      if (!existsSync(fullPath)) {
-        continue;
-      }
+    const discovered = discoverSptIdsFilesInFolder(folder, 2);
+    for (const fullPath of discovered) {
       try {
-        const text = readFileSync(fullPath, 'utf8');
+        const overrideKey =
+          process.platform === 'win32' ? fullPath.toLowerCase() : fullPath;
+        const text = openFileOverrides?.get(overrideKey) ?? readFileSync(fullPath, 'utf8');
         const parsed = parseSptIdsText(text, fullPath);
         for (const [id, entity] of parsed) {
           entities.set(id, entity);

@@ -79,8 +79,13 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     }
 
     const filePath = doc.uri.scheme === 'file' ? doc.uri.fsPath : `${doc.fileName}.jsonc`;
+    const workspaceRoot =
+      doc.uri.scheme === 'file'
+        ? vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath
+        : undefined;
     const rawDiags = evaluateFileDiagnostics({
       filePath,
+      workspaceRoot,
       text: doc.getText(),
       isSptWorkspace: true,
       index,

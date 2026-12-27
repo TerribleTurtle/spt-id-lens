@@ -1,4 +1,4 @@
-import { basename, extname } from 'node:path';
+import { basename, extname, relative } from 'node:path';
 import { getArray, getNumber, getRecord, isRecord, parseJsoncText } from './json.js';
 
 export const MAX_SCAN_LINE_LENGTH = 2000;
@@ -115,10 +115,12 @@ export function isSupportedModExtension(filePath: string): boolean {
   return SUPPORTED_SCAN_EXTENSIONS.has(extname(lower));
 }
 
-export function shouldSkipPathForDiagnostics(filePath: string): boolean {
-  const normalized = filePath.replace(/\\/g, '/');
-  const segments = normalized.split('/');
-  const fileName = basename(normalized).toLowerCase();
+export function shouldSkipPathForDiagnostics(
+  filePath: string,
+  workspaceRoot?: string
+): boolean {
+  const normalizedFull = filePath.replace(/\\/g, '/');
+  const fileName = basename(normalizedFull).toLowerCase();
 
   if (
     fileName.endsWith('.d.ts') ||
@@ -132,6 +134,17 @@ export function shouldSkipPathForDiagnostics(filePath: string): boolean {
     return true;
   }
 
+  // When a workspaceRoot is provided, inspect ONLY workspace-relative directory segments
+  // so workspaces living inside `.worktrees/`, `~/.local/`, or a `build/` ancestor still scan.
+  let inspectPath = normalizedFull;
+  if (workspaceRoot) {
+    const rel = relative(workspaceRoot, filePath).replace(/\\/g, '/');
+    if (!rel.startsWith('..') && !/^[A-Za-z]:/.test(rel)) {
+      inspectPath = rel;
+    }
+  }
+
+  const segments = inspectPath.split('/');
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i];
     if (!seg) {

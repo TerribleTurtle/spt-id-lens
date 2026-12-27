@@ -57,6 +57,7 @@ try {
     'dist/indexer.worker.js',
     'schemas/sptids.v1.schema.json',
     'assets/icon.png',
+    'assets/sidebar-icon.svg',
     'package.json',
     'LICENSE',
     'README.md',

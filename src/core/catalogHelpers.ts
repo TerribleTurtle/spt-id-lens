@@ -1,5 +1,4 @@
 import {
-  getArray,
   getNonEmptyString,
   getPropertyCI,
   isRecord,
@@ -268,10 +267,12 @@ export function extractRawQuestConditionsRecursive(
     if (!isRecord(rawCond)) {
       continue;
     }
-    const props = isRecord(rawCond['props']) ? rawCond['props'] : undefined;
-    const condId = normalizeMongoId(
-      rawCond['id'] ?? rawCond['_props'] ?? props?.['id']
-    );
+    const props = isRecord(rawCond['props'])
+      ? rawCond['props']
+      : isRecord(rawCond['_props'])
+        ? rawCond['_props']
+        : undefined;
+    const condId = normalizeMongoId(rawCond['id'] ?? props?.['id']);
     if (condId) {
       builder.tryAdd({
         id: condId,
@@ -384,18 +385,4 @@ export function getEntityKindForTemplate(
   leafKind: EntityKind
 ): EntityKind {
   return typeRaw?.toLowerCase() === 'node' ? nodeKind : leafKind;
-}
-
-export function readStringArray(rec: JsonRecord, key: string): string[] {
-  const arr = getArray(rec, key);
-  if (!arr) {
-    return [];
-  }
-  const out: string[] = [];
-  for (const el of arr) {
-    if (typeof el === 'string') {
-      out.push(el);
-    }
-  }
-  return out;
 }

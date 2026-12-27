@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -268,7 +268,8 @@ export function writeCachedIndex(
 ): void {
   mkdirSync(cacheDir, { recursive: true });
   const targetPath = getCacheFilePath(cacheDir, sourcePath, locale);
-  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  const nonce = randomBytes(6).toString('hex');
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${nonce}.tmp`;
   const envelope: CacheEnvelope = { fingerprint, payload };
   const compressed = gzipSync(Buffer.from(JSON.stringify(envelope), 'utf8'), { level: 6 });
   try {

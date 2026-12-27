@@ -25,6 +25,7 @@ export interface UnknownIdDiagnostic {
 
 export interface EvaluateDiagnosticsInput {
   filePath: string;
+  workspaceRoot?: string;
   text: string;
   isSptWorkspace: boolean;
   index: CompactIndex;
@@ -40,7 +41,7 @@ export function evaluateFileDiagnostics(
   if (!input.isSptWorkspace) {
     return [];
   }
-  if (shouldSkipPathForDiagnostics(input.filePath)) {
+  if (shouldSkipPathForDiagnostics(input.filePath, input.workspaceRoot)) {
     return [];
   }
   if (isGeneratedSptDataDiffArtifact(input.filePath, input.text)) {
@@ -168,7 +169,7 @@ export function discoverScannableWorkspaceFiles(
           continue;
         }
         stack.push({ dir: fullPath, depth: current.depth + 1 });
-      } else if (entry.isFile() && !shouldSkipPathForDiagnostics(fullPath)) {
+      } else if (entry.isFile() && !shouldSkipPathForDiagnostics(fullPath, rootDir)) {
         files.push(fullPath);
       }
     }
@@ -217,6 +218,7 @@ export function scanWorkspaceForDiagnostics(
   for (const { filePath, text } of loadedFiles) {
     const diagnostics = evaluateFileDiagnostics({
       filePath,
+      workspaceRoot: workspaceDir,
       text,
       isSptWorkspace: true,
       index,

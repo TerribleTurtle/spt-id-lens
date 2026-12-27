@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
 import { UNKNOWN_ID_DIAGNOSTIC_CODE } from '../core/diagnosticsEngine.js';
@@ -74,6 +74,54 @@ function resolveTargetFolder(docUri: vscode.Uri): string | null {
   return null;
 }
 
+/**
+ * Applies a comment-safe text transformation through VS Code's WorkspaceEdit API so open
+ * dirty buffers are never clobbered and Quick Fix edits remain undoable.
+ */
+async function applyWorkspaceJsoncUpdate(
+  targetPath: string,
+  transform: (existingText: string | null) => string | null
+): Promise<boolean> {
+  const targetUri = vscode.Uri.file(targetPath);
+
+  if (!existsSync(targetPath)) {
+    const freshText = transform(null);
+    if (freshText === null) {
+      return false;
+    }
+    const edit = new vscode.WorkspaceEdit();
+    edit.createFile(targetUri, { ignoreIfExists: true });
+    edit.insert(targetUri, new vscode.Position(0, 0), freshText);
+    const applied = await vscode.workspace.applyEdit(edit);
+    if (applied) {
+      const doc = await vscode.workspace.openTextDocument(targetUri);
+      await doc.save();
+    }
+    return applied;
+  }
+
+  const doc = await vscode.workspace.openTextDocument(targetUri);
+  const wasDirty = doc.isDirty;
+  const currentText = doc.getText();
+  const updatedText = transform(currentText);
+  if (updatedText === null || updatedText === currentText) {
+    return false;
+  }
+
+  const lastLine = Math.max(0, doc.lineCount - 1);
+  const fullRange = new vscode.Range(
+    new vscode.Position(0, 0),
+    doc.lineAt(lastLine).range.end
+  );
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(targetUri, fullRange, updatedText);
+  const applied = await vscode.workspace.applyEdit(edit);
+  if (applied && !wasDirty) {
+    await doc.save();
+  }
+  return applied;
+}
+
 export function registerQuickFixCommands(
   workspaceContext: WorkspaceContext
 ): vscode.Disposable[] {
@@ -99,10 +147,17 @@ export function registerQuickFixCommands(
       }
 
       const targetPath = findPreferredSptIdsFile(folder);
-      const existing = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : null;
-      const updated = upsertSptIdsEntry(existing, id, label.trim());
-      writeFileSync(targetPath, updated, 'utf8');
-      workspaceContext.refresh();
+      try {
+        const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) =>
+          upsertSptIdsEntry(existing, id, label.trim())
+        );
+        if (applied) {
+          workspaceContext.refresh();
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void vscode.window.showErrorMessage(`SPT ID Lens: Failed to update .sptids: ${msg}`);
+      }
     }
   );
 
@@ -118,11 +173,19 @@ export function registerQuickFixCommands(
       }
 
       const targetPath = join(folder, WATCH_PROFILE_FILENAME);
-      const existing = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : null;
-      const { updatedText, alreadyPresent } = addIgnoredIdToWatchProfile(existing, id);
-      if (!alreadyPresent) {
-        writeFileSync(targetPath, updatedText, 'utf8');
-        workspaceContext.refresh();
+      try {
+        const applied = await applyWorkspaceJsoncUpdate(targetPath, (existing) => {
+          const { updatedText, alreadyPresent } = addIgnoredIdToWatchProfile(existing, id);
+          return alreadyPresent ? null : updatedText;
+        });
+        if (applied) {
+          workspaceContext.refresh();
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void vscode.window.showErrorMessage(
+          `SPT ID Lens: Failed to update mod.watch.jsonc: ${msg}`
+        );
       }
     }
   );
