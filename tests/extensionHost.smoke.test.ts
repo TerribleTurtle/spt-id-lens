@@ -1022,6 +1022,70 @@ async function runSptWorkspaceMatrix(
       assert.equal(afterSnapLocale.summary.locale, 'en');
     }
   }
+
+  // 8. Phase 3: Trusted extraIdFiles (WTT mod) indexing, Go-to-Definition, scanWorkspace parity & Export .sptids.jsonc
+  const wttModDir = process.env['SPT_ID_LENS_TEST_WTT_MOD'];
+  if (wttModDir) {
+    assert.equal(api.getWorkspaceState().isWorkspaceTrusted, true);
+    const cfg = vscode.workspace.getConfiguration('sptIdLens', vscode.Uri.file(wsRoot));
+    await cfg.update('extraIdFiles', [wttModDir], vscode.ConfigurationTarget.Workspace);
+
+    await waitFor(() =>
+      api.hasCustomEntity('f11100000000000000000001') &&
+      api.getWorkspaceState().externalCustomEntityCount >= 1
+        ? true
+        : null
+    );
+
+    // Hover & Go-to-Definition resolve the WTT mod item to its exact rifles.jsonc declaration
+    const extRefDoc = await vscode.workspace.openTextDocument({
+      language: 'jsonc',
+      content: '{ "wtt": "f11100000000000000000001" }\n',
+    });
+    await vscode.window.showTextDocument(extRefDoc);
+    const extHover = await waitFor(async () => {
+      const text = await getHoverText(extRefDoc.uri, new vscode.Position(0, 14));
+      return text.includes('WTT External Carbine') ? text : null;
+    });
+    assert.ok(extHover.includes('WTT External Carbine'));
+
+    const extDefs = await vscode.commands.executeCommand<
+      Array<vscode.Location | vscode.LocationLink>
+    >('vscode.executeDefinitionProvider', extRefDoc.uri, new vscode.Position(0, 14));
+    assert.ok(extDefs && extDefs.length >= 1, 'Expected definition target for external WTT mod ID');
+    const extDefUri = 'targetUri' in extDefs[0]! ? extDefs[0]!.targetUri : extDefs[0]!.uri;
+    assert.ok(
+      extDefUri.fsPath.toLowerCase().endsWith('rifles.jsonc'),
+      `Expected WTT Go-to-Definition target rifles.jsonc, got: ${extDefUri.fsPath}`
+    );
+
+    // Export .sptids.jsonc from Mod creates schema-valid .sptids.jsonc inside the WTT mod dir
+    const exportSummary = await vscode.commands.executeCommand<{
+      targetPath: string;
+      addedCount: number;
+      skippedVanillaCount: number;
+    } | null>('sptIdLens.exportSptIdsFromMod', { modDir: wttModDir });
+    assert.ok(exportSummary, 'exportSptIdsFromMod must return a summary');
+    assert.equal(exportSummary.addedCount, 1);
+    const exportedDoc = await vscode.workspace.openTextDocument(exportSummary.targetPath);
+    assert.ok(exportedDoc.getText().includes('f11100000000000000000001'));
+    assert.ok(exportedDoc.getText().includes('WTT External Carbine'));
+    await vscode.window.showTextDocument(exportedDoc);
+    await new Promise((r) => setTimeout(r, 500));
+    const exportSchemaDiags = vscode.languages
+      .getDiagnostics(exportedDoc.uri)
+      .filter((d) => d.source !== 'SPT ID Lens');
+    assert.deepEqual(
+      exportSchemaDiags.map((d) => d.message),
+      [],
+      `Exported .sptids.jsonc must have 0 JSON schema warnings, got: ${exportSchemaDiags
+        .map((d) => d.message)
+        .join('; ')}`
+    );
+
+    // Reset extraIdFiles
+    await cfg.update('extraIdFiles', [], vscode.ConfigurationTarget.Workspace);
+  }
 }
 
 async function runNonSptGlobalScenario(
@@ -1148,6 +1212,44 @@ async function runVsixBlackboxScenario(
   );
 }
 
+async function runUntrustedWorkspaceScenario(
+  ext: vscode.Extension<SptIdLensApi>,
+  api: SptIdLensApi
+): Promise<void> {
+  assert.equal(ext.isActive, true, 'Extension must activate in limited Restricted Mode');
+  assert.equal(
+    vscode.workspace.isTrusted,
+    false,
+    'Scenario C MUST run with vscode.workspace.isTrusted === false'
+  );
+
+  // Vanilla dataSource from Global user settings still loads cleanly
+  await waitFor(() => {
+    const st = api.getIndexStatus();
+    return st.state === 'ready' ? st : null;
+  });
+
+  // External IDs & user/mods MUST stay completely blocked in Restricted Mode
+  await new Promise((r) => setTimeout(r, 500));
+  const wsState = api.getWorkspaceState();
+  assert.equal(wsState.isWorkspaceTrusted, false);
+  assert.equal(wsState.externalCustomEntityCount, 0);
+  assert.equal(api.hasCustomEntity('f11100000000000000000001'), false);
+
+  // Status Sidebar must show the Restricted Mode notice
+  const statusItems = new Map(api.getStatusViewItems().map((i) => [i.id, i]));
+  const trustItem = statusItems.get('workspace-trust');
+  assert.ok(trustItem, 'Expected workspace-trust Restricted Mode row in Status Sidebar');
+  assert.ok(trustItem.description?.includes('Restricted Mode'));
+
+  // Export .sptids.jsonc from Mod must refuse in Restricted Mode
+  const wttModDir = process.env['SPT_ID_LENS_TEST_WTT_MOD'];
+  const exportRes = await vscode.commands.executeCommand('sptIdLens.exportSptIdsFromMod', {
+    modDir: wttModDir,
+  });
+  assert.equal(exportRes, null);
+}
+
 export async function run(): Promise<void> {
   const ext = vscode.extensions.getExtension<SptIdLensApi>('terribleturtle.spt-id-lens');
   assert.ok(ext, 'Extension terribleturtle.spt-id-lens must be discovered by VS Code host');
@@ -1160,6 +1262,8 @@ export async function run(): Promise<void> {
   const scenario = process.env['SPT_ID_LENS_HOST_SCENARIO'] ?? 'spt-workspace';
   if (scenario === 'non-spt-global') {
     await runNonSptGlobalScenario(ext, api, wsFolder.uri.fsPath);
+  } else if (scenario === 'untrusted-workspace') {
+    await runUntrustedWorkspaceScenario(ext, api);
   } else if (scenario === 'vsix-blackbox') {
     await runVsixBlackboxScenario(ext, api, wsFolder.uri.fsPath);
   } else {

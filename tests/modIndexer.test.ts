@@ -1,0 +1,400 @@
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Ajv from 'ajv';
+import { afterEach, describe, expect, it } from 'vitest';
+import { scanWorkspaceFoldersForDiagnostics } from '../src/core/diagnosticsEngine.js';
+import { parseJsoncText } from '../src/core/json.js';
+import {
+  exportModToSptIdsJsonc,
+  indexExternalIdSources,
+  indexModDirectory,
+} from '../src/core/modIndexer.js';
+import { resolveInstalledModsDir } from '../src/core/paths.js';
+import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/scanner.js';
+import type { CompactEntity } from '../src/core/types.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch export', () => {
+  it('rejects UNC and Windows device paths strictly before any filesystem access', () => {
+    expect(isUncOrDevicePath('\\\\evil-server\\share\\file.json')).toBe(true);
+    expect(isUncOrDevicePath('//evil-server/share/file.json')).toBe(true);
+    expect(isUncOrDevicePath('\\\\?\\UNC\\server\\share\\file.json')).toBe(true);
+    expect(isUncOrDevicePath('\\\\.\\pipe\\foo')).toBe(true);
+    expect(isUncOrDevicePath('C:\\dev\\personal\\mod\\.sptids.jsonc')).toBe(false);
+    expect(isUncOrDevicePath('/home/user/mod/.sptids.jsonc')).toBe(false);
+
+    expect(readUtf8FileCapped('\\\\127.0.0.1\\nonexistent\\file.json', 1024)).toBeNull();
+    expect(resolveInstalledModsDir('\\\\evil-server\\share\\SPT')).toBeNull();
+  });
+
+  it('resolves user/mods across SPT 3.x, 4.x, and 5.x layouts and returns null for snapshots', () => {
+    // 5.x layout: <root>/SPT_Runtime/SPT_Data + <root>/SPT_Runtime/user/mods
+    const root5 = makeTempDir('spt-id-lens-mods5-');
+    mkdirSync(join(root5, 'SPT_Runtime', 'SPT_Data', 'database'), { recursive: true });
+    const mods5 = join(root5, 'SPT_Runtime', 'user', 'mods');
+    mkdirSync(mods5, { recursive: true });
+    expect(resolveInstalledModsDir(root5)?.toLowerCase()).toBe(mods5.toLowerCase());
+    expect(resolveInstalledModsDir(join(root5, 'SPT_Runtime', 'SPT_Data'))?.toLowerCase()).toBe(
+      mods5.toLowerCase()
+    );
+
+    // 3.x layout: <root>/Aki_Data/Server/database + <root>/user/mods
+    const root3 = makeTempDir('spt-id-lens-mods3-');
+    mkdirSync(join(root3, 'Aki_Data', 'Server', 'database'), { recursive: true });
+    const mods3 = join(root3, 'user', 'mods');
+    mkdirSync(mods3, { recursive: true });
+    expect(resolveInstalledModsDir(join(root3, 'Aki_Data', 'Server'))?.toLowerCase()).toBe(
+      mods3.toLowerCase()
+    );
+
+    // Snapshot file -> degrades cleanly to null
+    const snapFile = join(root5, 'snap.v2.json.gz');
+    writeFileSync(snapFile, Buffer.from([0x1f, 0x8b, 0x08, 0x00]));
+    expect(resolveInstalledModsDir(snapFile)).toBeNull();
+  });
+
+  it('indexes all WTT-CommonLib multi-shape schemas and native C# NewItemFromCloneDetails with exact locations', () => {
+    const modDir = makeTempDir('spt-id-lens-wtt-mod-');
+
+    const itemId = '691000000000000000000001';
+    const embeddedPresetId = '691000000000000000000002';
+    const questItemId = '691000000000000000000003';
+    const parentNodeId = '691000000000000000000004';
+    const questId = '691000000000000000000005';
+    const questAssortIgnored = '691000000000000000000006';
+    const clothSuiteId = '691000000000000000000007';
+    const clothOutfitId = '691000000000000000000008';
+    const clothTopId = '691000000000000000000009';
+    const clothHandsId = '69100000000000000000000a';
+    const custItemId = '69100000000000000000000b';
+    const hideoutGlobalId = '69100000000000000000000c';
+    const headId = '69100000000000000000000d';
+    const voiceId = '69100000000000000000000e';
+    const recipeId = '69100000000000000000000f';
+    const achievementId = '691000000000000000000010';
+    const presetId = '691000000000000000000011';
+    const vanillaOverlayOnlyId = '5447a9cd4bdc2dbd208b4567';
+    const csItemId = '691000000000000000000012';
+
+    mkdirSync(join(modDir, 'db', 'CustomItems'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomQuestItems'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomParents'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomQuests', 'prapor', 'Quests'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomQuests', 'prapor', 'Locales'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomQuests', 'prapor', 'QuestAssort'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomClothing'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomCustomization', 'Customization'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomCustomization', 'HideoutCustomizationGlobals'), {
+      recursive: true,
+    });
+    mkdirSync(join(modDir, 'db', 'CustomHeads'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomVoices'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomHideoutRecipes'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomAchievements', 'Achievements'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomAchievements', 'Locales'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomWeaponPresets'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomLocales'), { recursive: true });
+    mkdirSync(join(modDir, 'src'), { recursive: true });
+
+    // CustomItems (dict with embedded weaponPresets)
+    const itemsFile = join(modDir, 'db', 'CustomItems', 'rifles.jsonc');
+    writeFileSync(
+      itemsFile,
+      JSON.stringify(
+        {
+          [itemId]: {
+            itemTplToClone: '5447a9cd4bdc2dbd208b4567',
+            parentId: '5447b5f14bdc2d61278b4567',
+            locales: { en: { name: 'WTT Custom Rifle', shortName: 'WTT-AR', description: 'Custom AR' } },
+            weaponPresets: [{ _id: embeddedPresetId, _name: 'WTT Rifle Default' }],
+          },
+        },
+        null,
+        2
+      )
+    );
+
+    // CustomQuestItems
+    writeFileSync(
+      join(modDir, 'db', 'CustomQuestItems', 'qitems.json'),
+      JSON.stringify({
+        [questItemId]: {
+          itemTplToClone: '590c621186f774138d11ea29',
+          locales: { en: { name: 'Secret Intel Folder', shortName: 'Intel' } },
+        },
+      })
+    );
+
+    // CustomParents (array root)
+    writeFileSync(
+      join(modDir, 'db', 'CustomParents', 'parents.json'),
+      JSON.stringify([{ _id: parentNodeId, _name: 'WTT_Custom_Node', _parent: '54009119af1c881c07000029' }])
+    );
+
+    // CustomQuests + Locales + ignored QuestTimeData/QuestAssort
+    writeFileSync(
+      join(modDir, 'db', 'CustomQuests', 'prapor', 'Quests', 'quests.json'),
+      JSON.stringify({ [questId]: { _id: questId, QuestName: 'Fallback Quest', traderId: '54cb50c76803fa8b248b4571' } })
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomQuests', 'prapor', 'Locales', 'en.json'),
+      JSON.stringify({ [`${questId} name`]: 'WTT Localized Quest' })
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomQuests', 'prapor', 'QuestAssort', 'assort.json'),
+      JSON.stringify({ success: { [questAssortIgnored]: itemId } })
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomQuests', 'prapor', 'Quests', 'QuestTimeData.json'),
+      JSON.stringify({ [questAssortIgnored]: 3600 })
+    );
+
+    // CustomClothing (root array, up to 4 IDs per entry)
+    writeFileSync(
+      join(modDir, 'db', 'CustomClothing', 'tops.json'),
+      JSON.stringify([
+        {
+          type: 'top',
+          suiteId: clothSuiteId,
+          outfitId: clothOutfitId,
+          topId: clothTopId,
+          handsId: clothHandsId,
+          locales: { en: { name: 'Tactical Jacket', description: 'Warm jacket' } },
+        },
+      ])
+    );
+
+    // CustomCustomization (dict + array subdirs)
+    writeFileSync(
+      join(modDir, 'db', 'CustomCustomization', 'Customization', 'cust.json'),
+      JSON.stringify({ [custItemId]: { _id: custItemId, _name: 'Custom_Patch' } })
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomCustomization', 'HideoutCustomizationGlobals', 'globals.json'),
+      JSON.stringify([{ id: hideoutGlobalId, systemName: 'Poster_WTT' }])
+    );
+
+    // CustomHeads & CustomVoices (flat string locales)
+    writeFileSync(
+      join(modDir, 'db', 'CustomHeads', 'heads.json'),
+      JSON.stringify({ [headId]: { locales: { en: 'WTT Operator Head' } } })
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomVoices', 'voices.json'),
+      JSON.stringify({ [voiceId]: { name: 'WTT_Voice', locales: { en: 'WTT Operator Voice' } } })
+    );
+
+    // CustomHideoutRecipes (single object root)
+    writeFileSync(
+      join(modDir, 'db', 'CustomHideoutRecipes', 'craft.json'),
+      JSON.stringify({ _id: recipeId, areaType: 10, endProduct: itemId })
+    );
+
+    // CustomAchievements (root array + Locales)
+    writeFileSync(
+      join(modDir, 'db', 'CustomAchievements', 'Achievements', 'ach.json'),
+      JSON.stringify([{ id: achievementId, name: 'raw_ach' }])
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomAchievements', 'Locales', 'en.json'),
+      JSON.stringify({ [`${achievementId} name`]: 'WTT Master Collector' })
+    );
+
+    // CustomWeaponPresets (uses preset._id, NOT outer dict key)
+    writeFileSync(
+      join(modDir, 'db', 'CustomWeaponPresets', 'presets.json'),
+      JSON.stringify({
+        my_named_preset_key: { _id: presetId, _name: 'WTT Carbine Build' },
+      })
+    );
+
+    // CustomLocales (enrichment-only: must NOT register vanillaOverlayOnlyId as a custom entity!)
+    writeFileSync(
+      join(modDir, 'db', 'CustomLocales', 'en.json'),
+      JSON.stringify({ [`${vanillaOverlayOnlyId} Name`]: 'Renamed Vanilla M4A1' })
+    );
+
+    // Native C# NewItemFromCloneDetails (multi-line nested initializers before NewId)
+    writeFileSync(
+      join(modDir, 'src', 'Registrar.cs'),
+      [
+        'var details = new NewItemFromCloneDetails {',
+        '  ItemTplToClone = "544fb45d4bdc2dee738b4568",',
+        '  OverrideProperties = new TemplateItemProperties',
+        '  {',
+        '    Weight = 0.25f',
+        '  },',
+        '  Locales = new Dictionary<string, LocaleDetails>',
+        '  {',
+        '    ["en"] = new LocaleDetails',
+        '    {',
+        '      Name = "Vital Boost",',
+        '      ShortName = "VBoost",',
+        '      Description = "Heals fast"',
+        '    }',
+        '  },',
+        `  NewId = "${csItemId}",`,
+        '  NewItemName = "CSharp_Stim"',
+        '};',
+      ].join('\n')
+    );
+
+    const indexed = indexModDirectory(modDir);
+
+    expect(indexed.entities.get(itemId)).toMatchObject({
+      kind: 'item',
+      name: 'WTT Custom Rifle',
+      shortName: 'WTT-AR',
+    });
+    expect(indexed.locations.get(itemId)?.filePath).toBe(itemsFile);
+    expect(indexed.entities.get(embeddedPresetId)?.kind).toBe('itemPreset');
+    expect(indexed.entities.get(questItemId)?.name).toBe('Secret Intel Folder');
+    expect(indexed.entities.get(parentNodeId)?.kind).toBe('node');
+    expect(indexed.entities.get(questId)?.name).toBe('WTT Localized Quest');
+    expect(indexed.entities.has(questAssortIgnored)).toBe(false);
+    expect(indexed.entities.get(clothSuiteId)?.name).toBe('Tactical Jacket');
+    expect(indexed.entities.get(clothOutfitId)?.kind).toBe('suit');
+    expect(indexed.entities.get(clothTopId)?.kind).toBe('customization');
+    expect(indexed.entities.get(clothHandsId)?.kind).toBe('customization');
+    expect(indexed.entities.get(custItemId)?.kind).toBe('customization');
+    expect(indexed.entities.get(hideoutGlobalId)?.kind).toBe('hideoutCustomisation');
+    expect(indexed.entities.get(headId)?.name).toBe('WTT Operator Head');
+    expect(indexed.entities.get(voiceId)?.name).toBe('WTT Operator Voice');
+    expect(indexed.entities.get(recipeId)?.kind).toBe('hideoutRecipe');
+    expect(indexed.entities.get(achievementId)?.name).toBe('WTT Master Collector');
+    expect(indexed.entities.get(presetId)?.name).toBe('WTT Carbine Build');
+    expect(indexed.entities.has(vanillaOverlayOnlyId)).toBe(false);
+    expect(indexed.entities.get(csItemId)).toMatchObject({
+      kind: 'item',
+      name: 'Vital Boost',
+      shortName: 'VBoost',
+    });
+  });
+
+  it('exports comment-safe .sptids.jsonc deduplicating case-insensitively, preserving user edits, excluding vanilla IDs, and passing AJV schema', () => {
+    const schema = JSON.parse(
+      readFileSync(join(process.cwd(), 'schemas', 'sptids.v1.schema.json'), 'utf8')
+    ) as Record<string, unknown>;
+    const validate = new Ajv({ allErrors: true, strict: false }).compile(schema);
+
+    const existingIdUpper = '6920000000000000000000AA';
+    const existingIdLower = existingIdUpper.toLowerCase();
+    const newId = '6920000000000000000000bb';
+    const vanillaId = '5447a9cd4bdc2dbd208b4567';
+
+    const existingText = [
+      '{',
+      '  // keep my header comment',
+      '  "schemaVersion": 1,',
+      `  "${existingIdUpper}": "Hand Edited Label"`,
+      '}',
+      '',
+    ].join('\n');
+
+    const extracted = new Map<string, CompactEntity>([
+      [
+        existingIdLower,
+        { id: existingIdLower, kind: 'item', name: 'Auto Name', source: 'sptids' },
+      ],
+      [
+        newId,
+        {
+          id: newId,
+          kind: 'item',
+          name: 'Custom Sight',
+          shortName: 'CSight',
+          description: 'Clean reticle',
+          source: 'sptids',
+        },
+      ],
+      [
+        vanillaId,
+        { id: vanillaId, kind: 'item', name: 'Vanilla Shadow Attempt', source: 'sptids' },
+      ],
+    ]);
+
+    const res = exportModToSptIdsJsonc({
+      existingText,
+      extracted,
+      vanillaCatalogHasId: (id) => id === vanillaId,
+    });
+
+    expect(res.addedCount).toBe(1);
+    expect(res.updatedCount).toBe(0);
+    expect(res.skippedExistingCount).toBe(1);
+    expect(res.skippedVanillaCount).toBe(1);
+    expect(res.text).toContain('// keep my header comment');
+    expect(res.text).toContain('"Hand Edited Label"');
+    expect(res.text).not.toContain(vanillaId);
+
+    const parsed = parseJsoncText(res.text, '.sptids.jsonc') as Record<string, unknown>;
+    // Must not duplicate uppercase/lowercase key
+    expect(Object.keys(parsed).filter((k) => k.toLowerCase() === existingIdLower)).toHaveLength(1);
+    expect(validate(parsed), JSON.stringify(validate.errors)).toBe(true);
+  });
+
+  it('keeps externalCustomIds separate from vanilla catalogIds in scanWorkspace so vanillaShadow never false-fires', () => {
+    const ws = makeTempDir('spt-id-lens-ext-scan-');
+    const extId = '693000000000000000000001';
+    const vanillaId = '5447a9cd4bdc2dbd208b4567';
+
+    writeFileSync(
+      join(ws, '.sptids.jsonc'),
+      JSON.stringify({ schemaVersion: 1, [extId]: 'Local Override Label' }, null, 2)
+    );
+    writeFileSync(
+      join(ws, 'config.jsonc'),
+      JSON.stringify({ item: extId, vanilla: vanillaId }, null, 2)
+    );
+
+    const externalEntities = new Map<string, CompactEntity>([
+      [extId, { id: extId, kind: 'item', name: 'External Mod Item', source: 'sptids' }],
+    ]);
+
+    const scan = scanWorkspaceFoldersForDiagnostics(
+      [ws],
+      { hasCatalogId: (id) => id === vanillaId },
+      { externalCustomEntities: externalEntities }
+    );
+    expect(scan.totalDiagnostics).toBe(0);
+
+    // Also verify indexExternalIdSources honors extraIdFiles > user/mods precedence
+    const modsDir = makeTempDir('spt-id-lens-usermods-');
+    const modA = join(modsDir, 'ModA');
+    mkdirSync(join(modA, 'db', 'CustomItems'), { recursive: true });
+    writeFileSync(
+      join(modA, 'db', 'CustomItems', 'items.json'),
+      JSON.stringify({
+        [extId]: { itemTplToClone: vanillaId, locales: { en: { name: 'From UserMods' } } },
+      })
+    );
+    const extraFile = join(makeTempDir('spt-id-lens-extra-'), '.sptids.jsonc');
+    writeFileSync(
+      extraFile,
+      JSON.stringify({ schemaVersion: 1, [extId]: 'From ExtraIdFiles' })
+    );
+
+    const combined = indexExternalIdSources({
+      extraIdFiles: [extraFile],
+      installedModsDir: modsDir,
+    });
+    expect(combined.entities.get(extId)?.name).toBe('From ExtraIdFiles');
+  });
+});

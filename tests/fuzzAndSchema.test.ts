@@ -14,6 +14,7 @@ import {
   prepareInlineLabelLines,
 } from '../src/core/inlineLabelsCore.js';
 import { parseJsoncText } from '../src/core/json.js';
+import { exportModToSptIdsJsonc } from '../src/core/modIndexer.js';
 import {
   prepareScanLines,
   scanMongoIdOccurrences,
@@ -470,6 +471,39 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
         }
       ),
       { numRuns: 40 }
+    );
+  });
+
+  it('validates comment-preserving exportModToSptIdsJsonc batch exports against sptids.v1.schema.json', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.tuple(
+            mongoIdArb,
+            safeLabelArb,
+            fc.option(safeLabelArb, { nil: undefined }),
+            fc.constantFrom<'item' | 'quest' | 'node' | 'custom'>('item', 'quest', 'node', 'custom')
+          ),
+          { minLength: 1, maxLength: 6 }
+        ),
+        (entries) => {
+          const extracted = new Map<string, CompactEntity>();
+          for (const [rawId, name, shortName, kind] of entries) {
+            const id = rawId.toLowerCase();
+            extracted.set(id, { id, kind, name, shortName, source: 'sptids' });
+          }
+
+          const existing = `{\n  // keep header\n  "schemaVersion": 1\n}\n`;
+          const res = exportModToSptIdsJsonc({
+            existingText: existing,
+            extracted,
+          });
+          expect(res.text).toContain('// keep header');
+          const parsed = parseJsoncText(res.text, '.sptids.jsonc');
+          expect(validateSptIds(parsed), JSON.stringify(validateSptIds.errors)).toBe(true);
+        }
+      ),
+      { numRuns: 50 }
     );
   });
 });

@@ -1,5 +1,6 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { isSafeExternalDirectory, isUncOrDevicePath } from './scanner.js';
 import type { DataSourceDescriptor } from './types.js';
 
 export interface ResolvedSptDataPaths {
@@ -40,7 +41,7 @@ function isFile(p: string): boolean {
 
 export function resolveSptDataPaths(inputPath: string): ResolvedSptDataPaths | null {
   const trimmed = inputPath.trim();
-  if (trimmed.length === 0) {
+  if (trimmed.length === 0 || isUncOrDevicePath(trimmed)) {
     return null;
   }
   const fullRoot = resolve(trimmed);
@@ -97,6 +98,9 @@ export function detectDataSource(inputPath: string): DataSourceDescriptor {
   const trimmed = inputPath.trim();
   if (trimmed.length === 0) {
     throw new Error('No SPT data source path provided.');
+  }
+  if (isUncOrDevicePath(trimmed)) {
+    throw new Error(`UNC and Windows device paths are blocked for SPT data sources: ${trimmed}`);
   }
   const fullPath = resolve(trimmed);
   if (!existsSync(fullPath)) {
@@ -189,6 +193,8 @@ export interface DiscoverOptions {
   driveRoots?: readonly string[];
   /** Skip fixed-drive probing (useful for isolated tests). */
   skipDriveProbe?: boolean;
+  /** Allow reading workspace `.env` `SPT_DATA_DIR` (set false in untrusted workspaces). */
+  allowWorkspaceDotEnv?: boolean;
 }
 
 function getWindowsDriveRoots(): string[] {
@@ -234,12 +240,14 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
   // 1. SPT_DATA_DIR environment variable
   tryAdd(env['SPT_DATA_DIR']);
 
-  // 2. Workspace .env files
+  // 2. Workspace .env files (disabled in untrusted workspaces)
   const folders = options.workspaceFolders ?? [];
-  for (const folder of folders) {
-    const envVal = readDotEnvValue(join(folder, '.env'), 'SPT_DATA_DIR');
-    if (envVal) {
-      tryAdd(envVal, folder);
+  if (options.allowWorkspaceDotEnv !== false) {
+    for (const folder of folders) {
+      const envVal = readDotEnvValue(join(folder, '.env'), 'SPT_DATA_DIR');
+      if (envVal && !isUncOrDevicePath(envVal)) {
+        tryAdd(envVal, folder);
+      }
     }
   }
 
@@ -282,4 +290,56 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
   }
 
   return discovered;
+}
+
+/**
+ * Resolves the installed `user/mods` directory for a live SPT 3.x / 4.x / 5.x data source.
+ * Returns `null` for `.json.gz` snapshots, UNC/device paths, symlinks, or when no `user/mods` exists.
+ */
+export function resolveInstalledModsDir(sourcePath: string): string | null {
+  const trimmed = sourcePath.trim();
+  if (trimmed.length === 0 || isUncOrDevicePath(trimmed)) {
+    return null;
+  }
+  const fullPath = resolve(trimmed);
+  if (isFile(fullPath)) {
+    // Snapshots have no local user/mods directory
+    return null;
+  }
+
+  const candidates: string[] = [];
+  const pushUnique = (dir: string): void => {
+    const norm = resolve(dir);
+    const key = process.platform === 'win32' ? norm.toLowerCase() : norm;
+    if (
+      !candidates.some(
+        (existing) => (process.platform === 'win32' ? existing.toLowerCase() : existing) === key
+      )
+    ) {
+      candidates.push(norm);
+    }
+  };
+
+  const resolvedData = resolveSptDataPaths(fullPath);
+  if (resolvedData) {
+    const dataRoot = resolvedData.dataRoot;
+    const parent1 = dirname(dataRoot);
+    const parent2 = dirname(parent1);
+    // 5.x (SPT_Runtime/SPT_Data -> SPT_Runtime/user/mods) & 4.x (SPT/SPT_Data -> SPT/user/mods)
+    pushUnique(join(parent1, 'user', 'mods'));
+    // 3.x (Aki_Data/Server or SPT_Data/Server -> <root>/user/mods)
+    pushUnique(join(parent2, 'user', 'mods'));
+  }
+
+  // Direct install root fallbacks (SPT 5.x, 4.x, 3.x)
+  pushUnique(join(fullPath, 'SPT_Runtime', 'user', 'mods'));
+  pushUnique(join(fullPath, 'SPT', 'user', 'mods'));
+  pushUnique(join(fullPath, 'user', 'mods'));
+
+  for (const cand of candidates) {
+    if (isSafeExternalDirectory(cand)) {
+      return cand;
+    }
+  }
+  return null;
 }

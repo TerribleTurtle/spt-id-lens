@@ -32,6 +32,17 @@
     "diagnostics"
   ],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, external ID files, installed user/mods/ indexing, and workspace-configured dataSource paths are disabled.",
+      "restrictedConfigurations": [
+        "sptIdLens.dataSource",
+        "sptIdLens.extraIdFiles",
+        "sptIdLens.indexInstalledMods"
+      ]
+    }
+  },
   "activationEvents": [
     "workspaceContains:**/mod.watch.jsonc",
     "workspaceContains:**/.sptids*",
@@ -49,7 +60,8 @@
     "onCommand:sptIdLens.generateMongoId",
     "onCommand:sptIdLens.copySelectionWithNames",
     "onCommand:sptIdLens.scanWorkspace",
-    "onCommand:sptIdLens.openRawJson"
+    "onCommand:sptIdLens.openRawJson",
+    "onCommand:sptIdLens.exportSptIdsFromMod"
   ],
   "contributes": {
     "languages": [
@@ -103,6 +115,21 @@
           "default": true,
           "scope": "resource",
           "description": "Highlight unrecognized 24-hex IDs in SPT mod workspaces."
+        },
+        "sptIdLens.extraIdFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "description": "Opt-in external .sptids* files or mod directories to index for custom IDs (requires Workspace Trust)."
+        },
+        "sptIdLens.indexInstalledMods": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Opt-in indexing of installed user/mods/ folders (including WTT db/* mods) under your live SPT installation (requires Workspace Trust)."
         }
       }
     },
@@ -142,6 +169,10 @@
       {
         "command": "sptIdLens.openRawJson",
         "title": "SPT ID Lens: Open Raw SPT JSON"
+      },
+      {
+        "command": "sptIdLens.exportSptIdsFromMod",
+        "title": "SPT ID Lens: Export .sptids.jsonc from Mod"
       }
     ],
     "viewsContainers": {

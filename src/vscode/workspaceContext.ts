@@ -1,5 +1,7 @@
+import { isAbsolute, resolve } from 'node:path';
 import * as vscode from 'vscode';
-import { shouldSkipPathForDiagnostics } from '../core/scanner.js';
+import { resolveInstalledModsDir } from '../core/paths.js';
+import { isUncOrDevicePath, shouldSkipPathForDiagnostics } from '../core/scanner.js';
 import { isSptIdsFilename, loadWorkspaceSptIds } from '../core/sptidsLoader.js';
 import type { CompactEntity, EntityLocation } from '../core/types.js';
 import { isWatchProfileFilename, loadWorkspaceWatchProfiles } from '../core/watchProfile.js';
@@ -7,6 +9,7 @@ import { detectSptWorkspaceSignal, type WorkspaceSignalResult } from '../core/wo
 import type { IndexClient } from './indexClient.js';
 import {
   getWorkspaceFolderPaths,
+  readSettings,
   readWorkspaceDataSourceForFolder,
   readWorkspaceScopedDataSource,
 } from './onboarding.js';
@@ -22,6 +25,10 @@ function normalizeFolderKey(fsPath: string): string {
 export class WorkspaceContext implements vscode.Disposable {
   private signal: WorkspaceSignalResult = { isSptWorkspace: false, reasons: [] };
   private sptFolders = new Map<string, string>();
+  private workspaceCustomEntities = new Map<string, CompactEntity>();
+  private workspaceCustomLocations = new Map<string, EntityLocation>();
+  private externalCustomEntities = new Map<string, CompactEntity>();
+  private externalCustomLocations = new Map<string, EntityLocation>();
   private customEntities = new Map<string, CompactEntity>();
   private customEntityLocations = new Map<string, EntityLocation>();
   private watchedIds = new Set<string>();
@@ -30,9 +37,12 @@ export class WorkspaceContext implements vscode.Disposable {
   private workspaceSelfIds = new Set<string>();
   private workspaceSelfIdLocations = new Map<string, EntityLocation[]>();
   private sptidsFiles: string[] = [];
+  private externalModFiles: string[] = [];
   private watchProfileFiles: string[] = [];
   private selfIdsLoaded = false;
   private selfIdsGeneration = 0;
+  private externalModsGeneration = 0;
+  private lastExternalModsKey = '';
   private selfIdsTimer: ReturnType<typeof setTimeout> | undefined;
   private configRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
@@ -66,8 +76,21 @@ export class WorkspaceContext implements vscode.Disposable {
         void this.refresh({ forceSelfIds: true });
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('sptIdLens.dataSource')) {
+        if (
+          e.affectsConfiguration('sptIdLens.dataSource') ||
+          e.affectsConfiguration('sptIdLens.extraIdFiles') ||
+          e.affectsConfiguration('sptIdLens.indexInstalledMods')
+        ) {
           scheduleReload();
+        }
+      }),
+      vscode.workspace.onDidGrantWorkspaceTrust(() => {
+        this.lastExternalModsKey = '';
+        void this.refresh({ forceExternalMods: true });
+      }),
+      this.client.onDidChangeStatus((status) => {
+        if (status.state === 'ready' || status.state === 'unconfigured') {
+          void this.refreshExternalMods();
         }
       }),
       vscode.workspace.onDidChangeTextDocument((e) => {
@@ -105,7 +128,9 @@ export class WorkspaceContext implements vscode.Disposable {
     void this.refresh();
   }
 
-  public async refresh(options: { forceSelfIds?: boolean } = {}): Promise<void> {
+  public async refresh(
+    options: { forceSelfIds?: boolean; forceExternalMods?: boolean } = {}
+  ): Promise<void> {
     if (this.disposed) {
       return;
     }
@@ -168,9 +193,10 @@ export class WorkspaceContext implements vscode.Disposable {
 
     const sptFolderList = this.getSptWorkspaceFolders();
     const sptids = loadWorkspaceSptIds(sptFolderList, openOverrides);
-    this.customEntities = sptids.entities;
-    this.customEntityLocations = sptids.locations;
+    this.workspaceCustomEntities = sptids.entities;
+    this.workspaceCustomLocations = sptids.locations;
     this.sptidsFiles = sptids.filesLoaded;
+    this.rebuildMergedCustomEntities();
     for (const w of sptids.warnings) {
       this.output.appendLine(`[SPT ID Lens] ${w}`);
     }
@@ -194,14 +220,134 @@ export class WorkspaceContext implements vscode.Disposable {
       this.selfIdsLoaded = false;
       this.workspaceSelfIds = new Set();
       this.workspaceSelfIdLocations = new Map();
+      await this.refreshExternalMods({ force: options.forceExternalMods });
       this.changeEmitter.fire();
       return;
     }
 
     this.changeEmitter.fire();
 
+    await this.refreshExternalMods({ force: options.forceExternalMods });
+
     if (options.forceSelfIds || !wasSptWorkspace || !this.selfIdsLoaded || sptFoldersChanged) {
       await this.refreshSelfIds(sptFolderList);
+    }
+  }
+
+  private rebuildMergedCustomEntities(): void {
+    // Precedence: Workspace .sptids > extraIdFiles > user/mods/
+    const mergedEntities = new Map<string, CompactEntity>(this.externalCustomEntities);
+    const mergedLocations = new Map<string, EntityLocation>(this.externalCustomLocations);
+    for (const [id, entity] of this.workspaceCustomEntities) {
+      mergedEntities.set(id, entity);
+    }
+    for (const [id, loc] of this.workspaceCustomLocations) {
+      mergedLocations.set(id, loc);
+    }
+    this.customEntities = mergedEntities;
+    this.customEntityLocations = mergedLocations;
+  }
+
+  public async refreshExternalMods(options: { force?: boolean } = {}): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+
+    if (!vscode.workspace.isTrusted) {
+      this.externalModsGeneration++;
+      this.lastExternalModsKey = 'untrusted';
+      if (this.externalCustomEntities.size > 0 || this.externalModFiles.length > 0) {
+        this.externalCustomEntities = new Map();
+        this.externalCustomLocations = new Map();
+        this.externalModFiles = [];
+        this.rebuildMergedCustomEntities();
+        this.changeEmitter.fire();
+      }
+      return;
+    }
+
+    const wsFolders = vscode.workspace.workspaceFolders ?? [];
+    const extraFilesSet = new Set<string>();
+    let indexInstalledMods = false;
+
+    if (wsFolders.length === 0) {
+      const s = readSettings();
+      for (const f of s.extraIdFiles) {
+        extraFilesSet.add(f);
+      }
+      indexInstalledMods = s.indexInstalledMods;
+    } else {
+      for (const folder of wsFolders) {
+        const s = readSettings(folder.uri);
+        for (const f of s.extraIdFiles) {
+          // Anchor relative paths to their owning workspace folder in multi-root workspaces
+          const anchored =
+            isUncOrDevicePath(f) || isAbsolute(f)
+              ? f
+              : resolve(folder.uri.fsPath, f);
+          extraFilesSet.add(anchored);
+        }
+        if (s.indexInstalledMods) {
+          indexInstalledMods = true;
+        }
+      }
+    }
+
+    const extraIdFiles = [...extraFilesSet];
+    const index = this.client.getIndex();
+    const installedModsDir =
+      indexInstalledMods && index?.summary.source.kind === 'spt-data'
+        ? resolveInstalledModsDir(index.summary.source.rootPath)
+        : null;
+
+    const key = JSON.stringify({
+      extraIdFiles,
+      installedModsDir,
+      folders: getWorkspaceFolderPaths(),
+    });
+
+    if (!options.force && key === this.lastExternalModsKey) {
+      return;
+    }
+    this.lastExternalModsKey = key;
+
+    const gen = ++this.externalModsGeneration;
+
+    if (extraIdFiles.length === 0 && !installedModsDir) {
+      if (this.externalCustomEntities.size > 0 || this.externalModFiles.length > 0) {
+        this.externalCustomEntities = new Map();
+        this.externalCustomLocations = new Map();
+        this.externalModFiles = [];
+        this.rebuildMergedCustomEntities();
+        this.changeEmitter.fire();
+      }
+      return;
+    }
+
+    try {
+      const result = await this.client.indexExternalMods(
+        extraIdFiles,
+        installedModsDir,
+        getWorkspaceFolderPaths()
+      );
+      if (this.disposed || gen !== this.externalModsGeneration) {
+        return;
+      }
+      this.externalCustomEntities = result.entities;
+      this.externalCustomLocations = result.locations;
+      this.externalModFiles = result.filesLoaded;
+      for (const w of result.warnings) {
+        this.output.appendLine(`[SPT ID Lens] ${w}`);
+      }
+      this.rebuildMergedCustomEntities();
+      this.changeEmitter.fire();
+    } catch (err) {
+      if (this.disposed || gen !== this.externalModsGeneration) {
+        return;
+      }
+      this.lastExternalModsKey = '';
+      const msg = err instanceof Error ? err.message : String(err);
+      this.output.appendLine(`[SPT ID Lens] External mod index error: ${msg}`);
     }
   }
 
@@ -331,6 +477,22 @@ export class WorkspaceContext implements vscode.Disposable {
     return this.sptidsFiles;
   }
 
+  public getLoadedExternalModFiles(): readonly string[] {
+    return this.externalModFiles;
+  }
+
+  public getExternalCustomEntityCount(): number {
+    return this.externalCustomEntities.size;
+  }
+
+  public getExternalCustomIds(): string[] {
+    return Array.from(this.externalCustomEntities.keys());
+  }
+
+  public getWorkspaceSptIdsEntityCount(): number {
+    return this.workspaceCustomEntities.size;
+  }
+
   public getLoadedWatchProfileFiles(): readonly string[] {
     return this.watchProfileFiles;
   }
@@ -340,6 +502,7 @@ export class WorkspaceContext implements vscode.Disposable {
     this.clearSelfIdsTimer();
     this.clearConfigRefreshTimer();
     this.selfIdsGeneration++;
+    this.externalModsGeneration++;
     for (const d of this.disposables) {
       d.dispose();
     }

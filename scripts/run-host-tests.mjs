@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -79,6 +80,30 @@ try {
   const vscodeExecutablePath = await downloadAndUnzipVSCode();
   const snapshotPath = join(tempRoot, 'synthetic.v2.json.gz');
   writeSyntheticSnapshot(snapshotPath);
+
+  // Synthetic external WTT mod directory (used by Scenario A trusted + Scenario C untrusted trust gate)
+  const extWttModDir = join(tempRoot, 'ext-wtt-mod');
+  mkdirSync(join(extWttModDir, 'db', 'CustomItems'), { recursive: true });
+  writeFileSync(
+    join(extWttModDir, 'db', 'CustomItems', 'rifles.jsonc'),
+    JSON.stringify(
+      {
+        f11100000000000000000001: {
+          itemTplToClone: '100000000000000000000002',
+          locales: {
+            en: {
+              name: 'WTT External Carbine',
+              shortName: 'WTT-C',
+              description: 'External WTT custom item',
+            },
+          },
+        },
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
 
   // --- Scenario A: Isolated SPT mod workspace (built-in vscode.json-language-features enabled) ---
   const sptWs = join(tempRoot, 'ws-spt');
@@ -190,6 +215,7 @@ try {
     extensionTestsEnv: {
       SPT_ID_LENS_HOST_SCENARIO: 'spt-workspace',
       SPT_ID_LENS_TEST_SNAPSHOT: snapshotPath,
+      SPT_ID_LENS_TEST_WTT_MOD: extWttModDir,
       SPT_ID_LENS_SENTINEL_FILE: sptSentinel,
     },
     launchArgs: [
@@ -274,6 +300,94 @@ try {
   const nonSptResult = JSON.parse(readFileSync(nonSptSentinel, 'utf8'));
   if (!nonSptResult.ok || nonSptResult.scenario !== 'non-spt-global') {
     throw new Error(`Unexpected Scenario B sentinel: ${JSON.stringify(nonSptResult)}`);
+  }
+
+  // --- Scenario C: Untrusted Workspace / Restricted Mode (spawn directly WITHOUT --disable-workspace-trust) ---
+  const untrustedWs = join(tempRoot, 'ws-untrusted');
+  const untrustedExtDir = join(tempRoot, 'ext-untrusted');
+  const untrustedUserDataDir = join(tempRoot, 'user-data-untrusted');
+  mkdirSync(join(untrustedWs, '.vscode'), { recursive: true });
+  mkdirSync(untrustedExtDir, { recursive: true });
+  mkdirSync(join(untrustedUserDataDir, 'User'), { recursive: true });
+
+  // Global user settings enable trust + point to fixture dataSource AND attempt external/mod indexing
+  // (external/mod indexing MUST remain blocked in Restricted Mode even when set globally).
+  writeFileSync(
+    join(untrustedUserDataDir, 'User', 'settings.json'),
+    JSON.stringify(
+      {
+        'security.workspace.trust.enabled': true,
+        'security.workspace.trust.startupPrompt': 'never',
+        'sptIdLens.dataSource': fixtureSpt50,
+        'sptIdLens.autoDetect': false,
+        'sptIdLens.extraIdFiles': [extWttModDir],
+        'sptIdLens.indexInstalledMods': true,
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  // Untrusted workspace also tries to inject extraIdFiles & .env
+  writeFileSync(
+    join(untrustedWs, '.vscode', 'settings.json'),
+    JSON.stringify(
+      {
+        'sptIdLens.extraIdFiles': [extWttModDir],
+        'sptIdLens.indexInstalledMods': true,
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  writeFileSync(join(untrustedWs, '.env'), `SPT_DATA_DIR=${fixtureSpt50}\n`, 'utf8');
+  writeFileSync(
+    join(untrustedWs, '.sptids.jsonc'),
+    JSON.stringify({ schemaVersion: 1, cccccccccccc000000000099: 'Local Untrusted Custom' }, null, 2),
+    'utf8'
+  );
+
+  const untrustedSentinel = join(tempRoot, 'sentinel-untrusted.json');
+  console.log('[test:host] Running Scenario C: Untrusted workspace (Restricted Mode) trust gate...');
+  const untrustedLaunch = spawnSync(
+    vscodeExecutablePath,
+    [
+      untrustedWs,
+      '--no-sandbox',
+      '--disable-gpu-sandbox',
+      '--disable-updates',
+      '--skip-welcome',
+      '--skip-release-notes',
+      '--extensions-dir',
+      untrustedExtDir,
+      '--user-data-dir',
+      untrustedUserDataDir,
+      `--extensionDevelopmentPath=${repoRoot}`,
+      `--extensionTestsPath=${runnerOut}`,
+    ],
+    {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        SPT_ID_LENS_HOST_SCENARIO: 'untrusted-workspace',
+        SPT_ID_LENS_TEST_WTT_MOD: extWttModDir,
+        SPT_ID_LENS_SENTINEL_FILE: untrustedSentinel,
+      },
+    }
+  );
+  if (untrustedLaunch.error) {
+    throw untrustedLaunch.error;
+  }
+  if (untrustedLaunch.status !== 0) {
+    throw new Error(`Scenario C exited with code ${untrustedLaunch.status}`);
+  }
+  if (!existsSync(untrustedSentinel)) {
+    throw new Error('Scenario C exited without running extension host tests (missing sentinel).');
+  }
+  const untrustedResult = JSON.parse(readFileSync(untrustedSentinel, 'utf8'));
+  if (!untrustedResult.ok || untrustedResult.scenario !== 'untrusted-workspace') {
+    throw new Error(`Unexpected Scenario C sentinel: ${JSON.stringify(untrustedResult)}`);
   }
 
   console.log('[test:host] PASS');

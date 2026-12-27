@@ -16,6 +16,12 @@ describe('v0.1.0 locked public contract smoke', () => {
       name: string;
       version: string;
       publisher: string;
+      capabilities?: {
+        untrustedWorkspaces?: {
+          supported: string | boolean;
+          restrictedConfigurations?: string[];
+        };
+      };
       activationEvents: string[];
       contributes: {
         languages: Array<{ id: string; filenames: string[] }>;
@@ -45,6 +51,16 @@ describe('v0.1.0 locked public contract smoke', () => {
       pkg.activationEvents.some((ev) => /workspaceContains:.*BepInEx(?:\/\*\*|\/?$)/i.test(ev))
     ).toBe(false);
 
+    // Locked Workspace Trust capability (limited mode with restricted external/path configs)
+    expect(pkg.capabilities?.untrustedWorkspaces).toMatchObject({
+      supported: 'limited',
+      restrictedConfigurations: [
+        'sptIdLens.dataSource',
+        'sptIdLens.extraIdFiles',
+        'sptIdLens.indexInstalledMods',
+      ],
+    });
+
     // Locked v0.1.0 bounded activation events
     expect(pkg.activationEvents).toEqual([
       'workspaceContains:**/mod.watch.jsonc',
@@ -64,6 +80,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       'onCommand:sptIdLens.copySelectionWithNames',
       'onCommand:sptIdLens.scanWorkspace',
       'onCommand:sptIdLens.openRawJson',
+      'onCommand:sptIdLens.exportSptIdsFromMod',
     ]);
 
     // Locked v0.1.0 commands
@@ -78,6 +95,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       'sptIdLens.copySelectionWithNames',
       'sptIdLens.scanWorkspace',
       'sptIdLens.openRawJson',
+      'sptIdLens.exportSptIdsFromMod',
     ]);
 
     // Locked v0.1.0 settings (keys, types, defaults, and resource scopes)
@@ -88,6 +106,8 @@ describe('v0.1.0 locked public contract smoke', () => {
       'sptIdLens.autoDetect',
       'sptIdLens.inlineLabels.enabled',
       'sptIdLens.diagnostics.enabled',
+      'sptIdLens.extraIdFiles',
+      'sptIdLens.indexInstalledMods',
     ]);
     expect(props['sptIdLens.dataSource']).toMatchObject({
       type: 'string',
@@ -112,6 +132,16 @@ describe('v0.1.0 locked public contract smoke', () => {
     expect(props['sptIdLens.diagnostics.enabled']).toMatchObject({
       type: 'boolean',
       default: true,
+      scope: 'resource',
+    });
+    expect(props['sptIdLens.extraIdFiles']).toMatchObject({
+      type: 'array',
+      default: [],
+      scope: 'resource',
+    });
+    expect(props['sptIdLens.indexInstalledMods']).toMatchObject({
+      type: 'boolean',
+      default: false,
       scope: 'resource',
     });
 

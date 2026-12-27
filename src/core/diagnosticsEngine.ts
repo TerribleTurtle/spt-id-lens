@@ -314,6 +314,12 @@ function normalizeOverrideKey(filePath: string): string {
 export interface WorkspaceScanOptions {
   includeTests?: boolean;
   openFileOverrides?: ReadonlyMap<string, string>;
+  /**
+   * Optional custom entities from trusted external sources (`extraIdFiles` / `user/mods/`).
+   * Kept strictly separate from vanilla `index.hasCatalogId` so `.sptids*` entries overriding
+   * external mod IDs never trigger false `sptIdLens.vanillaShadow` warnings.
+   */
+  externalCustomEntities?: ReadonlyMap<string, CompactEntity>;
 }
 
 /**
@@ -339,6 +345,16 @@ export function scanWorkspaceFoldersForDiagnostics(
 
   const sptids = loadWorkspaceSptIds(workspaceFolders, normalizedOverrides);
   const watch = loadWorkspaceWatchProfiles(workspaceFolders, normalizedOverrides);
+
+  // Merge external custom entities below workspace .sptids (workspace .sptids wins)
+  let mergedCustomEntities: ReadonlyMap<string, CompactEntity> = sptids.entities;
+  if (options.externalCustomEntities && options.externalCustomEntities.size > 0) {
+    const combined = new Map<string, CompactEntity>(options.externalCustomEntities);
+    for (const [id, entity] of sptids.entities) {
+      combined.set(id, entity);
+    }
+    mergedCustomEntities = combined;
+  }
 
   const seenPaths = new Set<string>();
   const discovered: Array<{ filePath: string; workspaceRoot: string }> = [];
@@ -379,7 +395,7 @@ export function scanWorkspaceFoldersForDiagnostics(
       text,
       isSptWorkspace: true,
       index,
-      customEntities: sptids.entities,
+      customEntities: mergedCustomEntities,
       ignoredIds: watch.ignoredIds,
       watchedIds: watch.watchedIds,
       workspaceSelfIds,

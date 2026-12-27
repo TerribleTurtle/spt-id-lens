@@ -12,6 +12,7 @@ import {
   scanWorkspaceFoldersForDiagnostics,
 } from '../core/diagnosticsEngine.js';
 import { normalizeMongoId, type JsonRecord } from '../core/json.js';
+import { indexExternalIdSources } from '../core/modIndexer.js';
 import { detectDataSource, resolveSptDataPaths } from '../core/paths.js';
 import { extractRawEntity, parseSnapshotObject } from '../core/rawEntityExtractor.js';
 import {
@@ -21,6 +22,7 @@ import {
 } from '../core/snapshotLoader.js';
 import { loadFromSptData } from '../core/sptLoader.js';
 import type {
+  CompactEntity,
   EntityLocation,
   SerializedIndexPayload,
   WorkerRequest,
@@ -181,6 +183,22 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         }
       }
 
+      let externalCustomEntities: Map<string, CompactEntity> | undefined;
+      if (req.externalCustomIds && req.externalCustomIds.length > 0) {
+        externalCustomEntities = new Map<string, CompactEntity>();
+        for (const rawId of req.externalCustomIds) {
+          const norm = normalizeMongoId(rawId);
+          if (norm) {
+            externalCustomEntities.set(norm, {
+              id: norm,
+              kind: 'custom',
+              name: norm,
+              source: 'sptids',
+            });
+          }
+        }
+      }
+
       const activeCatalog = catalogSet;
       const scan = scanWorkspaceFoldersForDiagnostics(
         req.workspaceFolders,
@@ -193,6 +211,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         {
           includeTests: req.includeTests,
           openFileOverrides,
+          externalCustomEntities,
         }
       );
 
@@ -210,6 +229,37 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         type: 'error',
         requestId: req.requestId,
         code: 'WORKSPACE_SCAN_FAILED',
+        message,
+      };
+    }
+  }
+
+  if (req.type === 'indexExternalMods') {
+    try {
+      const indexed = indexExternalIdSources({
+        extraIdFiles: req.extraIdFiles,
+        installedModsDir: req.installedModsDir,
+        workspaceFolders: req.workspaceFolders,
+      });
+      const locationsObj: Record<string, EntityLocation> = {};
+      for (const [id, loc] of indexed.locations.entries()) {
+        locationsObj[id] = loc;
+      }
+      return {
+        type: 'externalMods',
+        requestId: req.requestId,
+        entities: Array.from(indexed.entities.values()),
+        locations: locationsObj,
+        filesLoaded: indexed.filesLoaded,
+        warnings: indexed.warnings,
+        elapsedMs: Math.round(performance.now() - started),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        type: 'error',
+        requestId: req.requestId,
+        code: 'EXTERNAL_MODS_FAILED',
         message,
       };
     }

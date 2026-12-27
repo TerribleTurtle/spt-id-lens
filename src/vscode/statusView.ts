@@ -35,6 +35,7 @@ export class SptStatusViewProvider
       this.client.onDidChangeStatus(() => this.refresh()),
       this.workspaceContext.onDidChange(() => this.refresh()),
       this.diagnosticsProvider.onDidChangeScanSummary(() => this.refresh()),
+      vscode.workspace.onDidGrantWorkspaceTrust(() => this.refresh()),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('sptIdLens')) {
           this.refresh();
@@ -115,6 +116,9 @@ export class SptStatusViewProvider
     const settings = readSettings();
     const signal = this.workspaceContext.getSignal();
     const customCount = this.workspaceContext.getCustomEntities().size;
+    const externalCount = this.workspaceContext.getExternalCustomEntityCount();
+    const wsSptIdsCount = this.workspaceContext.getWorkspaceSptIdsEntityCount();
+    const isTrusted = vscode.workspace.isTrusted;
     const ignoredCount = this.workspaceContext.getIgnoredIds().size;
     const watchedCount = this.workspaceContext.getWatchedIds().size;
 
@@ -135,7 +139,7 @@ export class SptStatusViewProvider
     const isSnapshot = s.source.kind === 'snapshot';
     const lastScan = this.diagnosticsProvider.getLastScanSummary();
 
-    return [
+    const nodes: StatusNode[] = [
       {
         id: 'source',
         label: 'Data Source',
@@ -174,12 +178,29 @@ export class SptStatusViewProvider
       {
         id: 'custom-ids',
         label: 'Custom IDs (.sptids)',
-        description: `${customCount.toLocaleString('en-US')}`,
+        description:
+          externalCount > 0
+            ? `${customCount.toLocaleString('en-US')} (${wsSptIdsCount} workspace, ${externalCount} external)`
+            : `${customCount.toLocaleString('en-US')}`,
         tooltip:
-          this.workspaceContext.getLoadedSptIdsFiles().join('\n') ||
-          'No .sptids* files in workspace',
+          [
+            ...this.workspaceContext.getLoadedSptIdsFiles(),
+            ...this.workspaceContext.getLoadedExternalModFiles(),
+          ].join('\n') || 'No .sptids* or external mod files loaded',
         iconId: 'tag',
       },
+      ...(!isTrusted
+        ? [
+            {
+              id: 'workspace-trust',
+              label: 'Workspace Trust',
+              description: 'Restricted Mode (external IDs & user/mods disabled)',
+              tooltip:
+                'Trust this workspace to enable sptIdLens.extraIdFiles, sptIdLens.indexInstalledMods, workspace dataSource, and .env auto-discovery.',
+              iconId: 'lock',
+            },
+          ]
+        : []),
       {
         id: 'diagnostics',
         label: 'Diagnostics',
@@ -249,6 +270,7 @@ export class SptStatusViewProvider
         },
       },
     ];
+    return nodes;
   }
 
   public dispose(): void {

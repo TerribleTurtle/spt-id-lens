@@ -5,10 +5,12 @@ import { CompactIndex } from '../core/compactIndex.js';
 import type { RawEntityExtractionResult } from '../core/rawEntityExtractor.js';
 import type {
   CollectSelfIdsRequest,
+  CompactEntity,
   EntityKind,
   EntityLocation,
   ExtractRawEntityHint,
   ExtractRawEntityRequest,
+  IndexExternalModsRequest,
   LoadIndexRequest,
   ScanWorkspaceRequest,
   WorkerResponse,
@@ -37,6 +39,14 @@ export interface RawEntityWorkerResult extends RawEntityExtractionResult {
   elapsedMs: number;
 }
 
+export interface ExternalModsWorkerResult {
+  entities: Map<string, CompactEntity>;
+  locations: Map<string, EntityLocation>;
+  filesLoaded: string[];
+  warnings: string[];
+  elapsedMs: number;
+}
+
 type PendingRequest =
   | {
       kind: 'load';
@@ -60,6 +70,12 @@ type PendingRequest =
       kind: 'extractRawEntity';
       requestId: number;
       resolve: (result: RawEntityWorkerResult) => void;
+      reject: (err: Error) => void;
+    }
+  | {
+      kind: 'indexExternalMods';
+      requestId: number;
+      resolve: (result: ExternalModsWorkerResult) => void;
       reject: (err: Error) => void;
     };
 
@@ -149,6 +165,7 @@ export class IndexClient implements vscode.Disposable {
     workspaceFolders: readonly string[],
     options: {
       openFileOverrides?: Array<{ filePath: string; text: string }>;
+      externalCustomIds?: string[];
       includeTests?: boolean;
     } = {}
   ): Promise<WorkspaceScanWorkerResult> {
@@ -176,11 +193,46 @@ export class IndexClient implements vscode.Disposable {
       workspaceFolders: [...workspaceFolders],
       openFileOverrides: options.openFileOverrides,
       catalogIds: this.workerHasCatalog ? undefined : index.getCatalogIds(),
+      externalCustomIds: options.externalCustomIds,
       includeTests: options.includeTests,
     };
 
     return new Promise<WorkspaceScanWorkerResult>((resolve, reject) => {
       this.pending.set(requestId, { kind: 'scanWorkspace', requestId, resolve, reject });
+      worker.postMessage(request);
+    });
+  }
+
+  public async indexExternalMods(
+    extraIdFiles: readonly string[],
+    installedModsDir: string | null | undefined,
+    workspaceFolders: readonly string[] = []
+  ): Promise<ExternalModsWorkerResult> {
+    if (this.disposed) {
+      throw new Error('IndexClient has been disposed.');
+    }
+    if (extraIdFiles.length === 0 && !installedModsDir) {
+      return {
+        entities: new Map(),
+        locations: new Map(),
+        filesLoaded: [],
+        warnings: [],
+        elapsedMs: 0,
+      };
+    }
+
+    const requestId = this.nextRequestId++;
+    const worker = this.ensureWorker();
+    const request: IndexExternalModsRequest = {
+      type: 'indexExternalMods',
+      requestId,
+      extraIdFiles: [...extraIdFiles],
+      installedModsDir: installedModsDir ?? null,
+      workspaceFolders: [...workspaceFolders],
+    };
+
+    return new Promise<ExternalModsWorkerResult>((resolve, reject) => {
+      this.pending.set(requestId, { kind: 'indexExternalMods', requestId, resolve, reject });
       worker.postMessage(request);
     });
   }
@@ -320,6 +372,27 @@ export class IndexClient implements vscode.Disposable {
           sourceRelPath: msg.sourceRelPath,
           rawJson: msg.rawJson,
           reason: msg.reason,
+          elapsedMs: msg.elapsedMs,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'externalMods') {
+      if (req?.kind === 'indexExternalMods') {
+        const entities = new Map<string, CompactEntity>();
+        for (const entity of msg.entities) {
+          entities.set(entity.id, entity);
+        }
+        const locations = new Map<string, EntityLocation>();
+        for (const [id, loc] of Object.entries(msg.locations)) {
+          locations.set(id, loc);
+        }
+        req.resolve({
+          entities,
+          locations,
+          filesLoaded: msg.filesLoaded,
+          warnings: msg.warnings,
           elapsedMs: msg.elapsedMs,
         });
       }

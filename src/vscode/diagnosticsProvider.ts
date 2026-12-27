@@ -193,9 +193,11 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
 
     const gen = ++this.scanGeneration;
 
+    const externalCustomIds = this.workspaceContext.getExternalCustomIds();
     const executeScan = () =>
       this.client.scanWorkspace(enabledFolders, {
         openFileOverrides: openFileOverrides.length > 0 ? openFileOverrides : undefined,
+        externalCustomIds: externalCustomIds.length > 0 ? externalCustomIds : undefined,
       });
 
     try {

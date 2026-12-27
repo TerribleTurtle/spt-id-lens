@@ -11,6 +11,8 @@ export interface ExtensionSettings {
   autoDetect: boolean;
   inlineLabelsEnabled: boolean;
   diagnosticsEnabled: boolean;
+  extraIdFiles: string[];
+  indexInstalledMods: boolean;
 }
 
 export interface SelectDataSourceArgs {
@@ -54,12 +56,23 @@ export function resolveSettingUpdateTarget(
 
 export function readSettings(resource?: vscode.Uri): ExtensionSettings {
   const cfg = vscode.workspace.getConfiguration('sptIdLens', resource ?? getActiveConfigResource());
+  const isTrusted = vscode.workspace.isTrusted;
+  const rawExtra = cfg.get<unknown>('extraIdFiles', []);
+  const extraIdFiles =
+    isTrusted && Array.isArray(rawExtra)
+      ? rawExtra
+          .filter((v): v is string => typeof v === 'string')
+          .map((v) => v.trim())
+          .filter((v) => v.length > 0)
+      : [];
   return {
     dataSource: cfg.get<string>('dataSource', '').trim(),
     locale: cfg.get<string>('locale', 'en').trim() || 'en',
     autoDetect: cfg.get<boolean>('autoDetect', true),
     inlineLabelsEnabled: cfg.get<boolean>('inlineLabels.enabled', true),
     diagnosticsEnabled: cfg.get<boolean>('diagnostics.enabled', true),
+    extraIdFiles,
+    indexInstalledMods: isTrusted && cfg.get<boolean>('indexInstalledMods', false),
   };
 }
 
@@ -68,6 +81,9 @@ export function readSettings(resource?: vscode.Uri): ExtensionSettings {
  * (never Global/User scope and never a sibling folder's `workspaceFolderValue`).
  */
 export function readWorkspaceDataSourceForFolder(folderUri: vscode.Uri): string | undefined {
+  if (!vscode.workspace.isTrusted) {
+    return undefined;
+  }
   const folderInspect = vscode.workspace
     .getConfiguration('sptIdLens', folderUri)
     .inspect<string>('dataSource');
@@ -88,6 +104,9 @@ export function readWorkspaceDataSourceForFolder(folderUri: vscode.Uri): string 
  * in unrelated non-SPT workspaces.
  */
 export function readWorkspaceScopedDataSource(): string | undefined {
+  if (!vscode.workspace.isTrusted) {
+    return undefined;
+  }
   const rootInspect = vscode.workspace
     .getConfiguration('sptIdLens')
     .inspect<string>('dataSource');
@@ -131,6 +150,7 @@ export async function initializeDataSource(
 
   const discovered = discoverSptInstalls({
     workspaceFolders: getWorkspaceFolderPaths(),
+    allowWorkspaceDotEnv: vscode.workspace.isTrusted,
   });
 
   if (discovered.length === 1 && discovered[0]) {
@@ -223,6 +243,7 @@ export async function runSelectDataSource(
       preDiscovered ??
       discoverSptInstalls({
         workspaceFolders: getWorkspaceFolderPaths(),
+        allowWorkspaceDotEnv: vscode.workspace.isTrusted,
       });
 
     type PickItem = vscode.QuickPickItem & {
@@ -401,6 +422,8 @@ export async function runReloadDatabase(
 
   await Promise.all([
     loadAndReport(client, currentSource, settings.locale, output, { bypassCache: true }),
-    workspaceContext ? workspaceContext.refresh({ forceSelfIds: true }) : Promise.resolve(),
+    workspaceContext
+      ? workspaceContext.refresh({ forceSelfIds: true, forceExternalMods: true })
+      : Promise.resolve(),
   ]);
 }

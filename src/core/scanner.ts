@@ -75,10 +75,25 @@ function normalizeComparePath(p: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+const UNC_OR_DEVICE_PATH_RE = /^(?:\\\\|\/\/)/;
+
+/**
+ * Returns true for Windows UNC network paths (`\\server\share`, `//server/share`, `\\?\UNC\...`)
+ * and Windows device paths (`\\.\...`, `\\?\...`). Call strictly BEFORE any `fs.*` call to
+ * prevent outbound SMB/NTLM handshakes.
+ */
+export function isUncOrDevicePath(filePath: string): boolean {
+  const trimmed = filePath.trim();
+  return UNC_OR_DEVICE_PATH_RE.test(trimmed);
+}
+
 /**
  * Verifies that `targetPath` resolves inside `rootDir` (after resolving symlinks on existing paths).
  */
 export function isPathContainedInRoot(targetPath: string, rootDir: string): boolean {
+  if (isUncOrDevicePath(targetPath) || isUncOrDevicePath(rootDir)) {
+    return false;
+  }
   try {
     const realRoot = realpathSync(resolve(rootDir));
     const realTarget = realpathSync(resolve(targetPath));
@@ -93,9 +108,52 @@ export function isPathContainedInRoot(targetPath: string, rootDir: string): bool
 }
 
 /**
+ * Returns true iff `filePath` is a non-UNC regular non-symlink file whose realpath matches
+ * its resolved path (blocking intermediate parent symlinks / Windows junctions).
+ */
+export function isSafeExternalFile(filePath: string): boolean {
+  if (isUncOrDevicePath(filePath)) {
+    return false;
+  }
+  try {
+    const resolved = resolve(filePath);
+    const st = lstatSync(resolved);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return false;
+    }
+    return normalizeComparePath(realpathSync(resolved)) === normalizeComparePath(resolved);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true iff `dirPath` is a non-UNC real non-symlink directory whose realpath matches
+ * its resolved path (blocking intermediate parent symlinks / Windows junctions).
+ */
+export function isSafeExternalDirectory(dirPath: string): boolean {
+  if (isUncOrDevicePath(dirPath)) {
+    return false;
+  }
+  try {
+    const resolved = resolve(dirPath);
+    const st = lstatSync(resolved);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      return false;
+    }
+    return normalizeComparePath(realpathSync(resolved)) === normalizeComparePath(resolved);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Returns true iff `filePath` exists as a regular non-symlink file whose real path stays inside `rootDir`.
  */
 export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: string): boolean {
+  if (isUncOrDevicePath(filePath) || isUncOrDevicePath(rootDir)) {
+    return false;
+  }
   try {
     const st = lstatSync(filePath);
     if (st.isSymbolicLink() || !st.isFile()) {
@@ -109,9 +167,12 @@ export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: str
 
 /**
  * Reads a regular non-symlink UTF-8 file only if its size is within `maxBytes`.
- * Returns `null` when the file is missing, a symlink/directory, unreadable, or exceeds `maxBytes`.
+ * Returns `null` when the file is UNC/device, missing, a symlink/directory, unreadable, or exceeds `maxBytes`.
  */
 export function readUtf8FileCapped(filePath: string, maxBytes: number): string | null {
+  if (isUncOrDevicePath(filePath)) {
+    return null;
+  }
   try {
     const st = lstatSync(filePath);
     if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {

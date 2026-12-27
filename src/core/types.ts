@@ -114,7 +114,17 @@ export interface ScanWorkspaceRequest {
   workspaceFolders: string[];
   openFileOverrides?: Array<{ filePath: string; text: string }>;
   catalogIds?: string[];
+  /** Custom IDs from trusted external sources (kept separate from vanilla catalogIds). */
+  externalCustomIds?: string[];
   includeTests?: boolean;
+}
+
+export interface IndexExternalModsRequest {
+  type: 'indexExternalMods';
+  requestId: number;
+  extraIdFiles: string[];
+  installedModsDir?: string | null;
+  workspaceFolders?: string[];
 }
 
 export interface ExtractRawEntityHint {
@@ -136,7 +146,8 @@ export type WorkerRequest =
   | LoadIndexRequest
   | CollectSelfIdsRequest
   | ScanWorkspaceRequest
-  | ExtractRawEntityRequest;
+  | ExtractRawEntityRequest
+  | IndexExternalModsRequest;
 
 export interface WorkerSuccessResponse {
   type: 'loaded';
@@ -172,6 +183,16 @@ export interface WorkerRawEntityResponse {
   elapsedMs: number;
 }
 
+export interface WorkerExternalModsResponse {
+  type: 'externalMods';
+  requestId: number;
+  entities: CompactEntity[];
+  locations: Record<string, EntityLocation>;
+  filesLoaded: string[];
+  warnings: string[];
+  elapsedMs: number;
+}
+
 export interface WorkerErrorResponse {
   type: 'error';
   requestId: number;
@@ -184,6 +205,7 @@ export type WorkerResponse =
   | WorkerSelfIdsResponse
   | WorkerWorkspaceScanResponse
   | WorkerRawEntityResponse
+  | WorkerExternalModsResponse
   | WorkerErrorResponse;
 
 export const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {

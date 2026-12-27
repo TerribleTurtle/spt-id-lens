@@ -16,6 +16,10 @@ import {
   SptDiagnosticsProvider,
   type WorkspaceScanSummary,
 } from './vscode/diagnosticsProvider.js';
+import {
+  runExportSptIdsFromMod,
+  type ExportSptIdsFromModArgs,
+} from './vscode/exportSptIds.js';
 import { SptHoverProvider, type EntityLookup } from './vscode/hoverProvider.js';
 import { IndexClient } from './vscode/indexClient.js';
 import {
@@ -53,8 +57,10 @@ export interface StatusViewItemSnapshot {
 
 export interface WorkspaceStateSnapshot {
   readonly isSptWorkspace: boolean;
+  readonly isWorkspaceTrusted: boolean;
   readonly reasons: readonly string[];
   readonly customEntityCount: number;
+  readonly externalCustomEntityCount: number;
   readonly ignoredIdCount: number;
   readonly watchedIdCount: number;
   readonly watchedParentCount: number;
@@ -259,9 +265,22 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       (arg?: string | OpenRawJsonArgs, kindArg?: EntityKind) =>
         runOpenRawJson(client, workspaceContext, arg, kindArg)
     ),
+    vscode.commands.registerCommand(
+      'sptIdLens.exportSptIdsFromMod',
+      (arg?: ExportSptIdsFromModArgs) =>
+        runExportSptIdsFromMod(client, workspaceContext, output, arg)
+    ),
     vscode.commands.registerCommand(INTERNAL_CMD_COPY_ID, (rawId: unknown) =>
       runCopyId(rawId)
     ),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      const settings = readSettings();
+      if (settings.dataSource) {
+        void loadAndReport(client, settings.dataSource, settings.locale, output);
+      } else if (client.getStatus().state === 'unconfigured') {
+        void initializeDataSource(context, client, output);
+      }
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (
         e.affectsConfiguration('sptIdLens.dataSource') ||
@@ -322,8 +341,10 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       const sig = workspaceContext.getSignal();
       return {
         isSptWorkspace: sig.isSptWorkspace,
+        isWorkspaceTrusted: vscode.workspace.isTrusted,
         reasons: [...sig.reasons],
         customEntityCount: workspaceContext.getCustomEntities().size,
+        externalCustomEntityCount: workspaceContext.getExternalCustomEntityCount(),
         ignoredIdCount: workspaceContext.getIgnoredIds().size,
         watchedIdCount: workspaceContext.getWatchedIds().size,
         watchedParentCount: workspaceContext.getWatchedParents().size,
