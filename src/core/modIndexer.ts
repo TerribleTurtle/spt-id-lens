@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs';
 import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseTree, type Node as JsoncNode, type ParseError } from 'jsonc-parser';
 import {
+  hasUncOrDeviceTarget,
   isPathContainedInRoot,
   isSafeExternalDirectory,
   isSafeExternalFile,
@@ -917,7 +918,7 @@ export function indexExternalIdSources(
         ? resolve(baseFolder, trimmed)
         : resolve(trimmed);
 
-    if (isUncOrDevicePath(candidate)) {
+    if (hasUncOrDeviceTarget(candidate)) {
       warnings.push(`Blocked extraIdFiles UNC/device path: ${trimmed}`);
       continue;
     }

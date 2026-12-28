@@ -175,13 +175,10 @@ export function isPathContainedInRoot(targetPath: string, rootDir: string): bool
  * its resolved path (blocking intermediate parent symlinks / Windows junctions).
  */
 export function isSafeExternalFile(filePath: string): boolean {
-  if (isUncOrDevicePath(filePath)) {
+  if (hasUncOrDeviceTarget(filePath)) {
     return false;
   }
   const resolved = resolve(filePath);
-  if (isUncOrDevicePath(resolved)) {
-    return false;
-  }
   try {
     const st = lstatSync(resolved);
     if (st.isSymbolicLink() || !st.isFile()) {
@@ -198,13 +195,10 @@ export function isSafeExternalFile(filePath: string): boolean {
  * its resolved path (blocking intermediate parent symlinks / Windows junctions).
  */
 export function isSafeExternalDirectory(dirPath: string): boolean {
-  if (isUncOrDevicePath(dirPath)) {
+  if (hasUncOrDeviceTarget(dirPath)) {
     return false;
   }
   const resolved = resolve(dirPath);
-  if (isUncOrDevicePath(resolved)) {
-    return false;
-  }
   try {
     const st = lstatSync(resolved);
     if (st.isSymbolicLink() || !st.isDirectory()) {
@@ -220,13 +214,10 @@ export function isSafeExternalDirectory(dirPath: string): boolean {
  * Returns true iff `filePath` exists as a regular non-symlink file whose real path stays inside `rootDir`.
  */
 export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: string): boolean {
-  if (isUncOrDevicePath(filePath) || isUncOrDevicePath(rootDir)) {
+  if (hasUncOrDeviceTarget(filePath) || hasUncOrDeviceTarget(rootDir)) {
     return false;
   }
   const resolvedFile = resolve(filePath);
-  if (isUncOrDevicePath(resolvedFile)) {
-    return false;
-  }
   try {
     const st = lstatSync(resolvedFile);
     if (st.isSymbolicLink() || !st.isFile()) {
@@ -243,13 +234,10 @@ export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: str
  * Returns `null` when the file is UNC/device, missing, a symlink/directory, unreadable, or exceeds `maxBytes`.
  */
 export function readUtf8FileCapped(filePath: string, maxBytes: number): string | null {
-  if (isUncOrDevicePath(filePath)) {
+  if (hasUncOrDeviceTarget(filePath)) {
     return null;
   }
   const resolved = resolve(filePath);
-  if (isUncOrDevicePath(resolved)) {
-    return null;
-  }
   try {
     const st = lstatSync(resolved);
     if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {

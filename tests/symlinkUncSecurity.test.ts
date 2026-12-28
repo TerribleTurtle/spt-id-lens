@@ -22,6 +22,8 @@ interface MockFsState {
   existingDirs: Set<string>;
   dirEntries: Map<string, MockDirent[]>;
   statCalls: string[];
+  lstatCalls: string[];
+  readFileCalls: string[];
   existsCalls: string[];
   readdirCalls: string[];
   realpathCalls: string[];
@@ -34,6 +36,8 @@ const mockState: MockFsState = {
   existingDirs: new Set(),
   dirEntries: new Map(),
   statCalls: [],
+  lstatCalls: [],
+  readFileCalls: [],
   existsCalls: [],
   readdirCalls: [],
   realpathCalls: [],
@@ -58,6 +62,7 @@ vi.mock('node:fs', async () => {
   return {
     ...actual,
     lstatSync: (p: string) => {
+      mockState.lstatCalls.push(p);
       const key = normKey(p);
       if (mockState.symlinkTargets.has(key) || mockState.unreadableSymlinks.has(key)) {
         return makeStats({ symlink: true });
@@ -66,6 +71,10 @@ vi.mock('node:fs', async () => {
         return makeStats({ dir: true });
       }
       return actual.lstatSync(p);
+    },
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      mockState.readFileCalls.push(String(args[0]));
+      return actual.readFileSync(...args);
     },
     readlinkSync: (p: string) => {
       const key = normKey(p);
@@ -117,8 +126,13 @@ vi.mock('node:fs', async () => {
 
 import {
   hasUncOrDeviceTarget,
+  isRegularNonSymlinkFileInsideRoot,
+  isSafeExternalDirectory,
+  isSafeExternalFile,
+  readUtf8FileCapped,
   walkWorkspaceFiles,
 } from '../src/core/fsSecurity.js';
+import { indexExternalIdSources } from '../src/core/modIndexer.js';
 import { detectDataSource, resolveSptDataPaths } from '../src/core/paths.js';
 import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 import { createSptMcpTools } from '../src/mcp/tools.js';
@@ -133,6 +147,8 @@ describe('Symlink-to-UNC & reparse-point blocking before fs traversal', () => {
     mockState.existingDirs.clear();
     mockState.dirEntries.clear();
     mockState.statCalls.length = 0;
+    mockState.lstatCalls.length = 0;
+    mockState.readFileCalls.length = 0;
     mockState.existsCalls.length = 0;
     mockState.readdirCalls.length = 0;
     mockState.realpathCalls.length = 0;
@@ -262,5 +278,37 @@ describe('Symlink-to-UNC & reparse-point blocking before fs traversal', () => {
       matchFile: () => true,
     }).map((e) => e.filePath);
     expect(uncontained).toEqual([insideFile, escapedFile]);
+  });
+
+  it('blocks intermediate symlink-to-UNC paths before lstatSync/readFileSync in external file, dir, root, capped-read, and extraIdFiles guards', () => {
+    const uncLink = join(fakeRoot, 'unc-parent');
+    mockState.symlinkTargets.set(normKey(uncLink), '\\\\evil-server.invalid\\share');
+
+    const childFile = join(uncLink, 'ids.sptids.jsonc');
+    const childDir = join(uncLink, 'user', 'mods');
+    const childWatch = join(uncLink, 'mod.watch.jsonc');
+    const childDotEnv = join(uncLink, '.env');
+
+    expect(isSafeExternalFile(childFile)).toBe(false);
+    expect(isSafeExternalDirectory(childDir)).toBe(false);
+    expect(isRegularNonSymlinkFileInsideRoot(childWatch, fakeRoot)).toBe(false);
+    expect(readUtf8FileCapped(childDotEnv, 1024)).toBeNull();
+
+    const externalResult = indexExternalIdSources({
+      extraIdFiles: [childFile],
+      workspaceFolders: [fakeRoot],
+    });
+    expect(externalResult.entities.size).toBe(0);
+    expect(externalResult.warnings.some((w) => /Blocked extraIdFiles UNC\/device path/i.test(w))).toBe(
+      true
+    );
+
+    // Must stop at unc-parent via top-down lstatSync/readlinkSync and NEVER lstatSync/readFileSync any child path beneath it
+    const normalizedLstats = mockState.lstatCalls.map((p) => normKey(p));
+    for (const forbidden of [childFile, childDir, childWatch, childDotEnv]) {
+      expect(normalizedLstats).not.toContain(normKey(forbidden));
+    }
+    expect(mockState.readFileCalls).toEqual([]);
+    expect(mockState.statCalls).toEqual([]);
   });
 });

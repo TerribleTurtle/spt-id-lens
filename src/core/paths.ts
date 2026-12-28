@@ -500,7 +500,7 @@ export function discoverSptInstallsDetailed(options: DiscoverOptions = {}): SptD
     }
     const seenParents = new Set<string>();
     for (const parent of probeParents) {
-      if (isUncOrDevicePath(parent)) {
+      if (hasUncOrDeviceTarget(parent)) {
         continue;
       }
       const parentKey = normalizePathKey(parent);

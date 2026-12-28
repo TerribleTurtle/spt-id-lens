@@ -3,8 +3,8 @@ import { dirname, extname, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { extractMongoIdAtColumn } from '../core/compactIndex.js';
 import {
+  hasUncOrDeviceTarget,
   isPathContainedInRoot,
-  isUncOrDevicePath,
   normalizePathKey,
   readUtf8FileCapped,
 } from '../core/fsSecurity.js';
@@ -244,13 +244,10 @@ export function inspectSafeWorkspaceJsoncFile(
   options: { maxBytes?: number } = {}
 ): InspectedWorkspaceJsoncFile {
   const maxBytes = options.maxBytes ?? MAX_JSONC_EDIT_BYTES;
-  if (isUncOrDevicePath(targetPath) || isUncOrDevicePath(rootDir)) {
+  if (hasUncOrDeviceTarget(targetPath) || hasUncOrDeviceTarget(rootDir)) {
     throw new Error(`Refused to access UNC or device path "${targetPath}".`);
   }
   const resolvedTarget = resolve(targetPath);
-  if (isUncOrDevicePath(resolvedTarget)) {
-    throw new Error(`Refused to access UNC or device path "${resolvedTarget}".`);
-  }
 
   let exists = false;
   try {

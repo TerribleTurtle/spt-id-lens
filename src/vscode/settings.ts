@@ -72,7 +72,10 @@ export function getActiveConfigResource(): vscode.Uri | undefined {
     if (folderDataSource && !hasUncOrDeviceTarget(folderDataSource)) {
       return folder.uri;
     }
-    if (detectSptWorkspaceSignal({ workspaceFolders: [folder.uri.fsPath] }).isSptWorkspace) {
+    if (
+      folder.uri.scheme === 'file' &&
+      detectSptWorkspaceSignal({ workspaceFolders: [folder.uri.fsPath] }).isSptWorkspace
+    ) {
       return folder.uri;
     }
   }
