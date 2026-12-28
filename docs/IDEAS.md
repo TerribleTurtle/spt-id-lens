@@ -46,7 +46,7 @@ This document captures alternative user perspectives, concrete gaps observed in 
 - **Status:** `Refuted`
 - **Perspective:** Players and support volunteers debugging `user/profiles/*.json` save files.
 - **Current Gap:** Minified profile files exceed `MAX_SCAN_LINE_LENGTH` and mix instance `_id`s with template `_tpl`s.
-- **Decision Notes:** **Refuted.** Because `SPT ID Lens` intentionally does not scan compiled `.dll` or `user/mods/` runtime databases (and works in snapshot mode), valid items/quests from active mods look "unknown" against the vanilla DB. Flagging them inside a save-repair tool risks misleading users into deleting active modded gear and corrupting profiles.
+- **Decision Notes:** **Refuted.** Because `SPT ID Lens` does not scan compiled `.dll` plugins or runtime-generated items (and works in snapshot mode without installed mods), valid items/quests from active mods can look "unknown" against the vanilla DB. Flagging them inside a save-repair tool risks misleading users into deleting active modded gear and corrupting profiles.
 
 ---
 
