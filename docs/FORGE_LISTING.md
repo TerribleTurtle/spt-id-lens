@@ -1,4 +1,4 @@
-# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.0.0`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.1.0`)
 
 Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
@@ -23,16 +23,16 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
 | Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Create Mod Version form fields (`1.0.0`, single-build `Tools` release)
+## 2. Create Mod Version form fields (`1.1.0`, single-build `Tools` release)
 
 | Field | Rule | Value to enter |
 | :--- | :--- | :--- |
-| Version Number | Required (bare SemVer, max 50 chars) | `1.0.0` |
+| Version Number | Required (bare SemVer, max 50 chars) | `1.1.0` |
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
-| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.0.0/spt-id-lens-1.0.0-forge.zip` |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.1.0/spt-id-lens-1.1.0-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | `https://www.virustotal.com/gui/file/8f5e359f5a4837b0f1e0cca2355392e449abe5e8aed1eee7038091949301dec7` |
-| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.0.0-forge.zip` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Pending `v1.1.0` GitHub Release checksum |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.1.0-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
 | Publish Date | Optional | `Now` |
@@ -57,7 +57,7 @@ An offline VS Code extension and local MCP server for SPT 3.11-5.0 modders. Poin
 ### What It Does
 
 - Inline labels and log readability: shows `/* ShortName */` labels next to recognized 24-hex IDs across JSON, JSONC, C#, TypeScript, and config files, plus `[Name]` labels in `.log`, `.txt`, `.md`, and untitled log pastes without raising warnings on log files.
-- Rich hover cards and raw JSON viewer: hover any ID for item ballistics, weapon and armor stats, medical, food, key, mag, and mod values, quest chains, or hideout recipes. Use `Ctrl+Click`, `F12`, or `Alt+F12` to open read-only `spt-id-lens://` raw JSON tabs for vanilla IDs or jump straight to custom `.sptids*` and mod declarations.
+- Rich hover cards and raw JSON viewer: hover any ID for item ballistics, flea blacklist and stack sizes, weapon and armor zones, stim buffs, grenades, scopes, filtered containers, quest unlocks, hideout crafts and Scav Case yields, maps, traders, suits, customizations, or presets. Use `Ctrl+Click`, `F12`, or `Alt+F12` to open read-only `spt-id-lens://` raw JSON tabs for vanilla IDs or jump straight to custom `.sptids*` and mod declarations.
 - Category browser and bulk insert: explore Template Nodes, Handbook Categories (including uncategorized items), and Entity Kinds in the Browser sidebar with live filtering, counts, 200-item paging, and one-click Descendant Peek or bulk insert.
 - Custom IDs and mod indexing: reads `.sptids`, `.sptids.json`, and `.sptids.jsonc` files (including nested-locale layouts) and existing language settings out of the box without modifying existing `.sptids` files, and supports opt-in per-workspace indexing of external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts) plus comment-safe `.sptids.jsonc` export.
 - Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT mod workspaces (never unrelated repos, bare `BepInEx`, or `user/profiles`), runs off-thread workspace scans, offers comment-safe Quick Fixes, Quick Search with kind and parent filters, quote autocomplete, Copy Selection with Resolved Names, and monotonic MongoId generation.
@@ -96,15 +96,15 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 
 ---
 
-## 4. Version Notes for `1.0.0` (Paste into Create Mod Version -> Description)
+## 4. Version Notes for `1.1.0` (Paste into Create Mod Version -> Description)
 
 ```markdown
-Offline SPT 3.11-5.0 ID resolution in VS Code from your local SPT install or snapshots, with inline labels, hover stats, raw JSON inspection, category browsing, unknown-ID checks, WTT mod indexing, and a local MCP server.
+Richer offline hover cards for maps, traders, suits, presets, stims, grenades, optics, and filtered containers, plus readable language names in the locale picker.
 
-- Smarter install detection: honors valid explicit `SPT_DATA_DIR` and trusted `.env` paths over other drive installs, warns once on stale paths, and shows parent install folder labels in pickers and tooltips.
-- Portable snapshot setup: adds a one-line `spt-data-diff` snapshot tip right in the data source picker for machines without a full SPT install.
-- Quieter onboarding notices: adds dismissible SPT-only notices for missing installs and overlapping ID hover providers, staying completely silent outside SPT workspaces and in Restricted Mode.
-- Broad `.sptids` support: reads nested-locale `.sptids` files, suffix keys, and existing language preferences with zero schema warnings, routing Quick Fix edits to sibling `.sptids.jsonc` files.
+- Locations and traders: hover cards now show raid timers, bot caps, extract counts, access keys, bosses, loyalty tiers, active insurance and repair services, and outfit counts.
+- More entity types: adds compact hover details for Scav Case costs and yields, trader suit unlock requirements, customization parts and sides, and item preset part counts.
+- Smarter item, quest, and hideout cards: flags flea-blacklisted items, stack sizes, armor coverage zones, filtered containers, stim buffs, grenades, scopes, split quest unlocks, and locked crafts without cluttering tooltips.
+- Readable locale picker: shows friendly language names alongside raw SPT locale codes and refreshes cached data automatically on first load.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```

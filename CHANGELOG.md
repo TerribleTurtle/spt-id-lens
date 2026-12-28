@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-28
 
 ### Added
 - Compact offline hover metadata (identical across live `SPT_Data` and v2 snapshots, zero extra disk I/O) for Locations (raid timer, bot cap, non-default level cap, extract/secret counts, access key, and boss roles), Traders (loyalty tiers, in-raid flag, suit count, and active insurance/repair services), Scav Case recipes (input cost, duration, and non-zero yields), Trader Suits (unlock requirements and cost, also merged onto matching `suiteId` customizations), Customizations (`BodyPart` and sorted `Side`), and Item Presets (part count and default-build badge).
