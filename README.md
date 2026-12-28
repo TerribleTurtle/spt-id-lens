@@ -17,9 +17,9 @@ Recognized 24-hex IDs get non-intrusive inline labels in your editor viewport wi
 
 ```jsonc
 {
-  "weapon": "5447a9cd4bdc2dbd208b4567",   // -> Colt M4A1 5.56x45 assault rifle
-  "ammo":   "59e690b686f7746c9f75e848",   // -> 5.56x45mm M995
-  "med":    "544fb45d4bdc2dee738b4568"    // -> Salewa first aid kit
+  "weapon": "5447a9cd4bdc2dbd208b4567" /* M4A1 */,
+  "ammo":   "59e690b686f7746c9f75e848" /* M995 */,
+  "med":    "544fb45d4bdc2dee738b4568" /* Salewa */
 }
 ```
 
@@ -29,11 +29,17 @@ Works in `.json`, `.jsonc`, `.cs`, `.ts`, `.js`, `.cfg`, `.ini`, `.toml`, `.yaml
 Hover any 24-hex ID for instant offline stats and clickable actions:
 
 > **Ars Arma CPC MOD.1 plate carrier (A-TACS FG)** (CPC MOD.1)  
-> `Item` · `5e4ac41886f77406a511c9a8`  
-> **Parent:** PlateCarrier (`6ae864769f8be12373086334`)  
-> **Handbook:** 3,450 ₽ · **Flea:** 79,099 ₽ · **Size:** 4×3  
+> `Item` · `5e4ac41886f77406a511c9a8`
+>
+> **Parent:** Chest rig (`5448e5284bdc2dcb718b4567`)  
+> **Handbook:** 3,950 ₽  
+> **Flea:** 210,360 ₽  
+> **Size:** 4×3  
 > **Armor:** Plates Class 5 · Soft Class 3 · Dur 240  
-> **Penalties:** Ergo -1 · **Capacity:** 23 slots (11 grids) · **Weight:** 2.75 kg  
+> **Penalties:** Ergo -1  
+> **Capacity:** 23 slots (11 grids)  
+> **Weight:** 2.75 kg
+>
 > `Inspect Raw JSON` | `Copy ID` | `Inspect Parent`
 
 Covers ammo ballistics (including accurate `ProjectileCount` pellets vs slugs), weapon caliber/RPM/ergo/recoil/default ammo, hard-plate + soft-armor carriers and helmets, medical HP/use time/treated conditions, consumables, keys, mags, weapon mods, quest prerequisites/objectives/rewards, and hideout area stages & craft recipes.
@@ -47,6 +53,7 @@ Covers ammo ballistics (including accurate `ProjectileCount` pellets vs slugs), 
 3. **Start Modding:**
    - Hover any 24-hex ID for stats, or **`Ctrl+Click` / `F12` / `Alt+F12`** to open or inline-peek its read-only `spt-id-lens://` raw SPT JSON (or jump straight to your `.sptids*` / C# / TS / JSON declaration).
    - Open the **SPT ID Lens** Activity Bar icon to browse **Template Nodes**, **Handbook Categories**, and **Entity Kinds**, scan your entire workspace for unknown IDs, export `.sptids.jsonc` from a mod, or copy your offline MCP server config.
+   - **JSON-only mod folders:** To stay dormant in unrelated repos, SPT ID Lens intentionally does not auto-activate on generic `*.json` files. If your workspace contains only loose `.json` files (no `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data`, `user/mods/`, or `BepInEx/plugins/spt*/`), click the **SPT ID Lens** sidebar icon or run any **SPT ID Lens** command once to activate it.
 
 ---
 
@@ -83,7 +90,7 @@ Run **SPT ID Lens: Copy MCP Server Config** (Command Palette or Status Sidebar) 
 }
 ```
 
-Or run it directly from any terminal (`node dist/mcp-server.js` or `spt-id-lens-mcp`):
+Or run it directly from any terminal via `node <path-to-extension>/dist/mcp-server.js` (**Copy MCP Server Config** fills in the installed VSIX path automatically; VSIX installs do not add `spt-id-lens-mcp` to `PATH`, though `spt-id-lens-mcp` is available as an npm bin when installed or linked from source):
 
 | Tool | Purpose |
 | :--- | :--- |

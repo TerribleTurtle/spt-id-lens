@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CompactIndex } from '../src/core/compactIndex.js';
+import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
   collectWorkspaceSelfIds,
   discoverScannableWorkspaceFiles,
@@ -688,5 +688,35 @@ describe('False-positive guards, self-IDs, and precedence', () => {
     expect(selfIds.has('cccccccccccc000000000012')).toBe(false);
     expect(selfIds.has('cccccccccccc000000000013')).toBe(false);
     expect(selfIds.has('cccccccccccc000000000014')).toBe(false);
+  });
+
+  it('rejects Object.prototype property names as .sptids kind values without crashing hover rendering', () => {
+    const parsed = parseSptIdsText(
+      JSON.stringify({
+        schemaVersion: 1,
+        cccccccccccc000000000021: { name: 'Proto Constructor', kind: 'constructor' },
+        cccccccccccc000000000022: { name: 'Proto ToString', kind: 'toString' },
+        cccccccccccc000000000023: { name: 'Proto HasOwn', kind: 'hasOwnProperty' },
+        cccccccccccc000000000024: { name: 'Valid Item Kind', kind: 'item' },
+      })
+    );
+
+    const ctorEntity = parsed.get('cccccccccccc000000000021');
+    expect(ctorEntity?.kind).toBe('custom');
+    expect(ctorEntity?.meta?.['Category']).toBe('constructor');
+    expect(() => formatHoverMarkdown(ctorEntity!)).not.toThrow();
+    expect(formatHoverMarkdown(ctorEntity!)).toContain('Custom (.sptids)');
+
+    const toStringEntity = parsed.get('cccccccccccc000000000022');
+    expect(toStringEntity?.kind).toBe('custom');
+    expect(toStringEntity?.meta?.['Category']).toBe('toString');
+    expect(() => formatHoverMarkdown(toStringEntity!)).not.toThrow();
+
+    const hasOwnEntity = parsed.get('cccccccccccc000000000023');
+    expect(hasOwnEntity?.kind).toBe('custom');
+    expect(hasOwnEntity?.meta?.['Category']).toBe('hasOwnProperty');
+    expect(() => formatHoverMarkdown(hasOwnEntity!)).not.toThrow();
+
+    expect(parsed.get('cccccccccccc000000000024')?.kind).toBe('item');
   });
 });

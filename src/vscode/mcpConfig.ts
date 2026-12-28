@@ -61,8 +61,20 @@ export async function runCopyMcpConfig(
   });
 
   await vscode.env.clipboard.writeText(json);
+  const notes: string[] = [];
+  if (!dataSource) {
+    notes.push('--data-source omitted (select a data source or add it manually)');
+  }
+  if (workspaceFolders.length === 0) {
+    notes.push(
+      vscode.workspace.isTrusted
+        ? '--workspace omitted (no workspace folder open)'
+        : '--workspace omitted (Restricted Mode)'
+    );
+  }
+  const suffix = notes.length > 0 ? ` Note: ${notes.join('; ')}.` : '';
   void vscode.window.showInformationMessage(
-    'SPT ID Lens: Copied offline MCP server config JSON to clipboard.'
+    `SPT ID Lens: Copied offline MCP server config JSON to clipboard.${suffix}`
   );
   return json;
 }

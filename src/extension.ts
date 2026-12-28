@@ -29,6 +29,7 @@ import {
   SptDiagnosticsProvider,
   type WorkspaceScanSummary,
 } from './vscode/diagnosticsProvider.js';
+import { insertOrCopyText } from './vscode/editorInsert.js';
 import {
   runExportSptIdsFromMod,
   type ExportSptIdsFromModArgs,
@@ -113,27 +114,11 @@ export interface SptIdLensApi {
 let activeClient: IndexClient | undefined;
 
 async function runGenerateMongoId(): Promise<void> {
-  const editor = vscode.window.activeTextEditor;
-  if (editor) {
-    const applied = await editor.edit((editBuilder) => {
-      for (const sel of editor.selections) {
-        const id = generateMongoId();
-        if (sel.isEmpty) {
-          editBuilder.insert(sel.active, id);
-        } else {
-          editBuilder.replace(sel, id);
-        }
-      }
-    });
-    if (applied) {
-      return;
-    }
-  }
-
-  const id = generateMongoId();
-  await vscode.env.clipboard.writeText(id);
-  void vscode.window.showInformationMessage(
-    `SPT ID Lens: Copied new MongoId ${id} to clipboard.`
+  const fallbackId = generateMongoId();
+  await insertOrCopyText(
+    fallbackId,
+    `SPT ID Lens: Copied new MongoId ${fallbackId} to clipboard.`,
+    () => generateMongoId()
   );
 }
 
@@ -191,6 +176,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     treeDataProvider: browserView,
     showCollapseAll: true,
   });
+  browserView.attachTreeView(browserTreeView);
 
   const lookupEntity = (id: string): CompactEntity | undefined =>
     client.getIndex()?.get(id) ?? workspaceContext.getCustomEntity(id);

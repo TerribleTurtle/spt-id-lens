@@ -23,10 +23,13 @@ import {
 } from './snapshotLoader.js';
 import {
   ENTITY_KIND_LABELS,
+  isValidEntityKind,
   type DataSourceKind,
   type EntityKind,
   type ExtractRawEntityHint,
 } from './types.js';
+
+export { isValidEntityKind } from './types.js';
 
 export const RAW_ENTITY_SCHEME = 'spt-id-lens';
 export const RAW_ENTITY_AUTHORITY = 'entity';
@@ -36,9 +39,6 @@ export const SNAPSHOT_PRUNED_BANNER =
   '// Pruned snapshot entry — switch to live SPT_Data for full raw JSON';
 export const MAX_RAW_ENTITY_JSON_BYTES = 8 * 1024 * 1024; // 8 MB IPC/viewer cap
 
-const VALID_ENTITY_KINDS: ReadonlySet<string> = new Set<string>(
-  Object.keys(ENTITY_KIND_LABELS)
-);
 const VIRTUAL_URI_PATH_RE = /^\/([a-zA-Z]+)\/([0-9a-fA-F]{24})\.jsonc$/;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
 const SLOT_CONTAINER_KEYS: readonly string[] = [
@@ -56,10 +56,6 @@ export interface RawEntityExtractionResult {
   sourceRelPath?: string;
   rawJson?: string;
   reason?: string;
-}
-
-export function isValidEntityKind(value: unknown): value is EntityKind {
-  return typeof value === 'string' && VALID_ENTITY_KINDS.has(value);
 }
 
 export function buildRawEntityUriString(kind: EntityKind, id: string): string | null {

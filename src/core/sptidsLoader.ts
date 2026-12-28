@@ -23,7 +23,7 @@ import {
   resolveNearestWorkspaceConfigFile,
 } from './scanner.js';
 import {
-  ENTITY_KIND_LABELS,
+  isValidEntityKind,
   type CompactEntity,
   type EntityKind,
   type EntityLocation,
@@ -108,10 +108,6 @@ const DEFAULT_FORMATTING: FormattingOptions = {
   eol: '\n',
 };
 
-function isKnownEntityKind(value: string): value is EntityKind {
-  return value in ENTITY_KIND_LABELS;
-}
-
 export function parseSptIdsText(text: string, sourceLabel = '.sptids.jsonc'): Map<string, CompactEntity> {
   const map = new Map<string, CompactEntity>();
   const parsed = parseJsoncText(text, sourceLabel);
@@ -149,9 +145,9 @@ export function parseSptIdsText(text: string, sourceLabel = '.sptids.jsonc'): Ma
       const shortName = getNonEmptyString(value, 'shortName');
       const description = getNonEmptyString(value, 'description');
       const rawKind = getNonEmptyString(value, 'kind');
-      const kind: EntityKind = rawKind && isKnownEntityKind(rawKind) ? rawKind : 'custom';
+      const kind: EntityKind = rawKind && isValidEntityKind(rawKind) ? rawKind : 'custom';
       const meta: Record<string, string | number | boolean> = {};
-      if (rawKind && !isKnownEntityKind(rawKind)) {
+      if (rawKind && !isValidEntityKind(rawKind)) {
         meta['Category'] = rawKind;
       }
       map.set(id, {

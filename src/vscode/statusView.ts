@@ -196,8 +196,12 @@ export class SptStatusViewProvider
               label: 'Workspace Trust',
               description: 'Restricted Mode (external IDs & user/mods disabled)',
               tooltip:
-                'Trust this workspace to enable sptIdLens.extraIdFiles, sptIdLens.indexInstalledMods, workspace dataSource, and .env auto-discovery.',
+                'Click to manage Workspace Trust and enable sptIdLens.extraIdFiles, sptIdLens.indexInstalledMods, workspace dataSource, and .env auto-discovery.',
               iconId: 'lock',
+              command: {
+                command: 'workbench.trust.manage',
+                title: 'Manage Workspace Trust',
+              },
             },
           ]
         : []),

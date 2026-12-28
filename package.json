@@ -1,7 +1,7 @@
 {
   "name": "spt-id-lens",
   "displayName": "SPT ID Lens",
-  "description": "Offline hover tooltips, inline labels, quiet diagnostics, search, autocomplete, and MongoId generation for SPT 24-hex IDs.",
+  "description": "Offline SPT 24-hex ID workbench & bundled MCP server: hover stats, inline labels, Go-to-Definition, raw JSON viewer, category browser, quiet diagnostics, and MongoId tools.",
   "version": "0.1.0",
   "publisher": "terribleturtle",
   "license": "MIT",
@@ -26,10 +26,14 @@
     "spt",
     "mongoid",
     "modding",
+    "mcp",
     "json",
     "jsonc",
+    "csharp",
     "hover",
-    "diagnostics"
+    "diagnostics",
+    "go-to-definition",
+    "offline"
   ],
   "main": "./dist/extension.js",
   "bin": {
@@ -323,6 +327,11 @@
         "view": "sptIdLens.status",
         "when": "!sptIdLens.hasDataSource",
         "contents": "SPT ID Lens works 100% offline with zero bundled game data.\n\nPoint it to your local SPT installation (SPT_Data) or an spt-data-diff .json.gz snapshot to enable hover tooltips, inline labels, diagnostics, search, and autocomplete.\n[Select SPT Data Source](command:sptIdLens.selectDataSource)"
+      },
+      {
+        "view": "sptIdLens.browser",
+        "when": "!sptIdLens.hasDataSource",
+        "contents": "No SPT data source is loaded yet.\n\nSelect your local SPT installation (SPT_Data) or an spt-data-diff .json.gz snapshot to browse Template Nodes, Handbook Categories, and Entity Kinds.\n[Select SPT Data Source](command:sptIdLens.selectDataSource)"
       }
     ]
   },

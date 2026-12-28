@@ -202,6 +202,10 @@ describe('v0.1.0 locked public contract smoke', () => {
         view: 'sptIdLens.status',
         when: '!sptIdLens.hasDataSource',
       }),
+      expect.objectContaining({
+        view: 'sptIdLens.browser',
+        when: '!sptIdLens.hasDataSource',
+      }),
     ]);
 
     // Locked sptids.v1.schema.json contract

@@ -1,4 +1,3 @@
-import { extname } from 'node:path';
 import * as vscode from 'vscode';
 import {
   BULK_PARENT_KINDS,
@@ -6,11 +5,14 @@ import {
   collectCombinedEntities,
   DEFAULT_SEARCH_LIMIT,
   findTransitiveDescendants,
-  formatBulkDescendantsSnippet,
-  formatCommentedIdSnippet,
   searchEntities,
 } from '../core/search.js';
 import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
+import {
+  insertOrCopyBulkDescendants,
+  insertOrCopyCommentedId,
+  insertOrCopyText,
+} from './editorInsert.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
@@ -31,64 +33,10 @@ const BTN_INSERT_COMMENTED: vscode.QuickInputButton = {
   tooltip: 'Insert "<id>", // Name',
 };
 
-function getSelectionLeadingIndent(editor: vscode.TextEditor, sel: vscode.Selection): string {
-  const lineText = editor.document.lineAt(sel.start.line).text;
-  const before = lineText.slice(0, sel.start.character);
-  const m = /^([ \t]*)/.exec(before);
-  return m?.[1] ?? '';
-}
-
-function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
-  const ext = doc.uri.scheme === 'file' ? extname(doc.uri.fsPath).toLowerCase() : '';
-  return ext === '.json' || doc.languageId.toLowerCase() === 'json';
-}
-
-async function insertOrCopyText(
-  text: string,
-  clipboardNotice: string,
-  perSelectionFormatter?: (editor: vscode.TextEditor, sel: vscode.Selection) => string
-): Promise<string> {
-  const editor = vscode.window.activeTextEditor;
-  if (editor) {
-    let insertedSample = text;
-    const applied = await editor.edit((editBuilder) => {
-      for (let i = 0; i < editor.selections.length; i++) {
-        const sel = editor.selections[i]!;
-        const value = perSelectionFormatter ? perSelectionFormatter(editor, sel) : text;
-        if (i === 0) {
-          insertedSample = value;
-        }
-        if (sel.isEmpty) {
-          editBuilder.insert(sel.active, value);
-        } else {
-          editBuilder.replace(sel, value);
-        }
-      }
-    });
-    if (applied) {
-      return insertedSample;
-    }
-  }
-
-  await vscode.env.clipboard.writeText(text);
-  void vscode.window.showInformationMessage(clipboardNotice);
-  return text;
-}
-
 async function insertOrCopyEntityId(entity: CompactEntity): Promise<string> {
   return insertOrCopyText(
     entity.id,
     `SPT ID Lens: Copied ${entity.id} (${entity.name}) to clipboard.`
-  );
-}
-
-async function insertOrCopyCommentedSnippet(entity: CompactEntity): Promise<string> {
-  const editor = vscode.window.activeTextEditor;
-  const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
-  const snippet = strictJson ? `"${entity.id}",` : formatCommentedIdSnippet(entity);
-  return insertOrCopyText(
-    snippet,
-    `SPT ID Lens: Copied ${snippet} to clipboard.`
   );
 }
 
@@ -105,30 +53,9 @@ async function insertOrCopyDescendants(
     return undefined;
   }
 
-  const fallbackText = formatBulkDescendantsSnippet(descendants);
-  const editor = vscode.window.activeTextEditor;
-  if (!editor) {
-    await vscode.env.clipboard.writeText(fallbackText);
-    void vscode.window.showInformationMessage(
-      `SPT ID Lens: Copied ${descendants.length} descendant ID(s) of ${entity.name} to clipboard.`
-    );
-    return fallbackText;
-  }
-
-  const strictJson = isStrictJsonDocument(editor.document);
-  const eol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
-  const formatStrictJsonDescendants = (indent: string): string =>
-    descendants
-      .map((item, idx) => (idx === 0 ? `"${item.id}",` : `${indent}"${item.id}",`))
-      .join(eol);
-
-  return insertOrCopyText(
-    strictJson ? formatStrictJsonDescendants('') : fallbackText,
-    `SPT ID Lens: Copied ${descendants.length} descendant ID(s) of ${entity.name} to clipboard.`,
-    (ed, sel) =>
-      strictJson
-        ? formatStrictJsonDescendants(getSelectionLeadingIndent(ed, sel))
-        : formatBulkDescendantsSnippet(descendants, eol, getSelectionLeadingIndent(ed, sel))
+  return insertOrCopyBulkDescendants(
+    descendants,
+    `SPT ID Lens: Copied ${descendants.length} descendant ID(s) of ${entity.name} to clipboard.`
   );
 }
 
@@ -220,7 +147,7 @@ export async function runQuickSearch(
       return undefined;
     }
     if (arg.mode === 'commented') {
-      return insertOrCopyCommentedSnippet(chosen);
+      return insertOrCopyCommentedId(chosen);
     }
     if (arg.mode === 'descendants') {
       return insertOrCopyDescendants(chosen, allEntities, parentChildrenMap);
@@ -269,7 +196,7 @@ export async function runQuickSearch(
       const item = event.item;
       qp.hide();
       if (event.button === BTN_INSERT_COMMENTED) {
-        await insertOrCopyCommentedSnippet(item.entity);
+        await insertOrCopyCommentedId(item.entity);
         return;
       }
       if (item.descendantsButton && event.button === item.descendantsButton) {

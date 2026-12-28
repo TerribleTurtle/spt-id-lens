@@ -231,3 +231,11 @@ export const ENTITY_KIND_LABELS: Readonly<Record<EntityKind, string>> = {
   config: 'Config ID',
   custom: 'Custom (.sptids)',
 };
+
+const VALID_ENTITY_KINDS: ReadonlySet<string> = new Set<string>(
+  Object.keys(ENTITY_KIND_LABELS)
+);
+
+export function isValidEntityKind(value: unknown): value is EntityKind {
+  return typeof value === 'string' && VALID_ENTITY_KINDS.has(value);
+}

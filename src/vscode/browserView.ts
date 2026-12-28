@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import { extractMongoIdAtColumn } from '../core/compactIndex.js';
 import {
@@ -11,10 +12,13 @@ import { CMD_OPEN_RAW_JSON } from '../core/rawEntityExtractor.js';
 import {
   BULK_PARENT_KINDS,
   collectCombinedEntities,
-  formatBulkDescendantsSnippet,
-  formatCommentedIdSnippet,
 } from '../core/search.js';
 import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
+import {
+  insertOrCopyBulkDescendants,
+  insertOrCopyCommentedId,
+  insertOrCopyText,
+} from './editorInsert.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
@@ -53,42 +57,6 @@ const MODE_LABELS: Readonly<Record<BrowserMode, string>> = {
   kinds: 'Entity Kinds',
 };
 
-function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
-  if (doc.languageId === 'jsonc') {
-    return false;
-  }
-  const lowerPath = doc.uri.fsPath.toLowerCase();
-  return doc.languageId === 'json' || lowerPath.endsWith('.json');
-}
-
-async function insertOrCopyText(text: string, label: string): Promise<void> {
-  const editor = vscode.window.activeTextEditor;
-  if (editor && (editor.document.uri.scheme === 'file' || editor.document.uri.scheme === 'untitled')) {
-    const applied = await editor.edit((builder) => {
-      for (const sel of editor.selections) {
-        if (sel.isEmpty) {
-          builder.insert(sel.active, text);
-        } else {
-          builder.replace(sel, text);
-        }
-      }
-    });
-    if (applied) {
-      return;
-    }
-  }
-  await vscode.env.clipboard.writeText(text);
-  void vscode.window.showInformationMessage(`SPT ID Lens: Copied ${label} to clipboard.`);
-}
-
-function formatBulkSnippetForEditor(descendants: readonly CompactEntity[]): string {
-  const editor = vscode.window.activeTextEditor;
-  const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
-  return strictJson
-    ? descendants.map((d) => `"${d.id}"`).join(',\n')
-    : formatBulkDescendantsSnippet(descendants);
-}
-
 export class SptBrowserViewProvider
   implements vscode.TreeDataProvider<BrowserNode>, vscode.Disposable
 {
@@ -100,6 +68,8 @@ export class SptBrowserViewProvider
   private filter = '';
   private model: HierarchyBrowserModel | null = null;
   private modelDirty = true;
+  private treeView: vscode.TreeView<BrowserNode> | undefined;
+  private visibilityListener: vscode.Disposable | undefined;
   private readonly pageLimits = new Map<string, number>();
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -114,9 +84,79 @@ export class SptBrowserViewProvider
     );
   }
 
+  public attachTreeView(treeView: vscode.TreeView<BrowserNode>): void {
+    this.visibilityListener?.dispose();
+    this.treeView = treeView;
+    this.visibilityListener = treeView.onDidChangeVisibility((e) => {
+      if (e.visible) {
+        this.syncTreeViewChrome();
+      }
+    });
+    this.syncTreeViewChrome();
+  }
+
+  private updateReadyMessage(rootCount: number): void {
+    if (!this.treeView) {
+      return;
+    }
+    if (rootCount === 0) {
+      this.treeView.message = this.filter
+        ? `No matches for "${this.filter}".`
+        : `No entries in ${MODE_LABELS[this.mode]}.`;
+    } else {
+      this.treeView.message = undefined;
+    }
+  }
+
+  private syncTreeViewChrome(): void {
+    if (!this.treeView) {
+      return;
+    }
+
+    const modeLabel = MODE_LABELS[this.mode];
+    this.treeView.description = this.filter
+      ? `${modeLabel} · Filter: ${this.filter}`
+      : modeLabel;
+
+    const status = this.client.getStatus();
+    if (status.state === 'unconfigured') {
+      this.treeView.message = undefined;
+      return;
+    }
+    if (status.state === 'loading') {
+      this.treeView.message = `Indexing ${basename(status.sourcePath)}...`;
+      return;
+    }
+    if (status.state === 'error') {
+      this.treeView.message = `Load error: ${status.message}`;
+      return;
+    }
+
+    if (!this.treeView.visible) {
+      this.treeView.message = undefined;
+      return;
+    }
+
+    const model = this.getModel();
+    if (!model) {
+      this.treeView.message = undefined;
+      return;
+    }
+
+    const roots = model.getRoots({
+      mode: this.mode,
+      filter: this.filter,
+      showStructural: false,
+      offset: 0,
+      pageSize: 1,
+    });
+    this.updateReadyMessage(roots.length);
+  }
+
   public invalidate(): void {
     this.modelDirty = true;
     this.pageLimits.clear();
+    this.syncTreeViewChrome();
     this.emitter.fire(undefined);
   }
 
@@ -132,6 +172,7 @@ export class SptBrowserViewProvider
     if (this.mode !== next) {
       this.mode = next;
       this.pageLimits.clear();
+      this.syncTreeViewChrome();
       this.emitter.fire(undefined);
     }
   }
@@ -141,6 +182,7 @@ export class SptBrowserViewProvider
     if (this.filter !== clean) {
       this.filter = clean;
       this.pageLimits.clear();
+      this.syncTreeViewChrome();
       this.emitter.fire(undefined);
     }
   }
@@ -237,13 +279,15 @@ export class SptBrowserViewProvider
         ? `filter:${this.filter.toLowerCase()}`
         : `roots:${this.mode}`;
       const limit = this.pageLimits.get(parentKey) ?? BROWSER_PAGE_SIZE;
-      return model.getRoots({
+      const roots = model.getRoots({
         mode: this.mode,
         filter: this.filter,
         showStructural: false,
         offset: 0,
         pageSize: limit,
       });
+      this.updateReadyMessage(roots.length);
+      return roots;
     }
 
     const parentKey =
@@ -317,6 +361,9 @@ export class SptBrowserViewProvider
   }
 
   public dispose(): void {
+    this.visibilityListener?.dispose();
+    this.visibilityListener = undefined;
+    this.treeView = undefined;
     for (const d of this.disposables) {
       d.dispose();
     }
@@ -380,7 +427,10 @@ export async function runBrowserInsertId(node?: BrowserNode): Promise<void> {
   if (!node || node.type !== 'entity') {
     return;
   }
-  await insertOrCopyText(node.entity.id, node.entity.id);
+  await insertOrCopyText(
+    node.entity.id,
+    `SPT ID Lens: Copied ${node.entity.id} to clipboard.`
+  );
 }
 
 export async function runBrowserCopyId(node?: BrowserNode): Promise<void> {
@@ -409,8 +459,10 @@ export async function runBrowserBulkInsert(
     );
     return 0;
   }
-  const snippet = formatBulkSnippetForEditor(descendants);
-  await insertOrCopyText(snippet, `${descendants.length} descendant ID(s)`);
+  await insertOrCopyBulkDescendants(
+    descendants,
+    `SPT ID Lens: Copied ${descendants.length} descendant ID(s) to clipboard.`
+  );
   return descendants.length;
 }
 
@@ -482,8 +534,10 @@ export async function runPeekDescendants(
   }
 
   if (mode === 'insertAll') {
-    const snippet = formatBulkSnippetForEditor(descendants);
-    await insertOrCopyText(snippet, `${descendants.length} descendant ID(s)`);
+    await insertOrCopyBulkDescendants(
+      descendants,
+      `SPT ID Lens: Copied ${descendants.length} descendant ID(s) to clipboard.`
+    );
     return { parentId, parentName, count: descendants.length, ids: descendants.map((d) => d.id) };
   }
 
@@ -536,10 +590,7 @@ export async function runPeekDescendants(
           kind: entity.kind,
         });
       } else {
-        const editor = vscode.window.activeTextEditor;
-        const strictJson = editor ? isStrictJsonDocument(editor.document) : false;
-        const text = strictJson ? `"${entity.id}"` : formatCommentedIdSnippet(entity);
-        void insertOrCopyText(text, entity.id);
+        void insertOrCopyCommentedId(entity);
       }
     });
 
@@ -550,10 +601,15 @@ export async function runPeekDescendants(
         return;
       }
       if (selected.isInsertAll) {
-        const snippet = formatBulkSnippetForEditor(descendants);
-        void insertOrCopyText(snippet, `${descendants.length} descendant ID(s)`);
+        void insertOrCopyBulkDescendants(
+          descendants,
+          `SPT ID Lens: Copied ${descendants.length} descendant ID(s) to clipboard.`
+        );
       } else if (selected.entity) {
-        void insertOrCopyText(selected.entity.id, selected.entity.id);
+        void insertOrCopyText(
+          selected.entity.id,
+          `SPT ID Lens: Copied ${selected.entity.id} to clipboard.`
+        );
       }
     });
 
