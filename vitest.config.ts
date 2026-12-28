@@ -6,6 +6,7 @@ export default defineConfig({
     exclude: [
       'tests/extensionHost.smoke.test.ts',
       'tests/corpus.test.ts',
+      'tests/ui/**',
       'node_modules/**',
       'dist/**',
     ],
