@@ -719,4 +719,64 @@ describe('False-positive guards, self-IDs, and precedence', () => {
 
     expect(parsed.get('cccccccccccc000000000024')?.kind).toBe('item');
   });
+
+  it('emits sptIdLens.vanillaShadow warnings inside legacy nested-locale and suffix .sptids files and suppresses unknown IDs', () => {
+    const index = loadFixtureIndex();
+    const legacyText = [
+      '{',
+      '  "en": {',
+      '    "100000000000000000000002": { "Name": "Shadowed Rifle" },',
+      '    "100000000000000000000003 Name": "Shadowed Slot",',
+      '    "cccccccccccc000000000031 Name": "Legacy Custom",',
+      '    "cccccccccccc000000000031 ShortName": "LC"',
+      '  },',
+      '  "fr": {',
+      '    "cccccccccccc000000000031 Name": "Personnalise FR"',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+
+    const shadowDiags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/.sptids',
+      workspaceRoot: 'C:/mod',
+      text: legacyText,
+      isSptWorkspace: true,
+      index,
+    });
+    expect(shadowDiags).toHaveLength(2);
+    expect(shadowDiags[0]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(shadowDiags[0]?.id).toBe('100000000000000000000002');
+    expect(shadowDiags[0]?.line).toBe(2);
+    expect(shadowDiags[0]?.startCol).toBe(5);
+    expect(shadowDiags[0]?.endCol).toBe(29);
+    expect(shadowDiags[1]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(shadowDiags[1]?.id).toBe('100000000000000000000003');
+    expect(shadowDiags[1]?.line).toBe(3);
+    expect(shadowDiags[1]?.startCol).toBe(5);
+    expect(shadowDiags[1]?.endCol).toBe(29);
+
+    // Locale fallback: preferred 'fr' -> 'en' -> first locale
+    const parsedFr = parseSptIdsText(legacyText, '.sptids', 'fr');
+    expect(parsedFr.get('cccccccccccc000000000031')?.name).toBe('Personnalise FR');
+    const parsedFirstOnly = parseSptIdsText(
+      JSON.stringify({
+        de: { 'cccccccccccc000000000032': { Name: 'Nur Deutsch' } },
+      }),
+      '.sptids',
+      'jp'
+    );
+    expect(parsedFirstOnly.get('cccccccccccc000000000032')?.name).toBe('Nur Deutsch');
+
+    // Legacy custom ID suppresses unknown-ID diagnostics cleanly
+    const codeDiags = evaluateFileDiagnostics({
+      filePath: 'C:/mod/src/mod.ts',
+      workspaceRoot: 'C:/mod',
+      text: 'const id = "cccccccccccc000000000031";',
+      isSptWorkspace: true,
+      index,
+      customEntities: parsedFr,
+    });
+    expect(codeDiags).toEqual([]);
+  });
 });

@@ -2,20 +2,10 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/schemas/sptids.v1.schema.json",
   "title": "SPT ID Lens Custom IDs (.sptids)",
-  "description": "Maps custom 24-hex MongoIds to human-readable labels and suppresses unknown-ID diagnostics.",
+  "description": "Maps custom 24-hex MongoIds to human-readable labels and suppresses unknown-ID diagnostics. Supports SPT ID Lens v1 and legacy SPT ID Highlighter .sptids formats.",
   "type": "object",
-  "properties": {
-    "$schema": {
-      "type": "string",
-      "description": "Optional JSON Schema reference."
-    },
-    "schemaVersion": {
-      "const": 1,
-      "description": "Schema format version (1)."
-    }
-  },
-  "patternProperties": {
-    "^[0-9a-fA-F]{24}$": {
+  "definitions": {
+    "v1Entry": {
       "oneOf": [
         {
           "type": "string",
@@ -47,7 +37,123 @@
           }
         }
       ]
+    },
+    "legacyEntityObject": {
+      "type": "object",
+      "anyOf": [
+        { "required": ["Name"] },
+        { "required": ["name"] }
+      ],
+      "properties": {
+        "Name": { "type": "string", "minLength": 1 },
+        "ShortName": { "type": "string" },
+        "Description": { "type": "string" },
+        "Type": { "type": "string" },
+        "Parent": { "type": "string" },
+        "ParentID": { "type": "string", "pattern": "^[0-9a-fA-F]{24}$" },
+        "name": { "type": "string", "minLength": 1 },
+        "shortName": { "type": "string" },
+        "description": { "type": "string" },
+        "kind": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "legacyLocaleEntry": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "$ref": "#/definitions/legacyEntityObject" }
+      ]
+    },
+    "legacyLocaleMapForId": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,4})?$": {
+          "$ref": "#/definitions/legacyLocaleEntry"
+        }
+      },
+      "additionalProperties": false
+    },
+    "legacyLocaleBlock": {
+      "type": "object",
+      "patternProperties": {
+        "^[0-9a-fA-F]{24}$": {
+          "$ref": "#/definitions/legacyLocaleEntry"
+        },
+        "^[0-9a-fA-F]{24} (?:Name|ShortName|Description|name|shortName|description)$": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
     }
   },
-  "additionalProperties": false
+  "anyOf": [
+    {
+      "title": "SPT ID Lens v1 format",
+      "type": "object",
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "description": "Optional JSON Schema reference."
+        },
+        "schemaVersion": {
+          "const": 1,
+          "description": "Schema format version (1)."
+        }
+      },
+      "patternProperties": {
+        "^[0-9a-fA-F]{24}$": {
+          "$ref": "#/definitions/v1Entry"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Legacy SPT ID Highlighter ID-keyed format",
+      "type": "object",
+      "not": {
+        "required": ["schemaVersion"]
+      },
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "description": "Optional JSON Schema reference."
+        }
+      },
+      "patternProperties": {
+        "^[0-9a-fA-F]{24}$": {
+          "anyOf": [
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/definitions/legacyEntityObject" },
+            { "$ref": "#/definitions/legacyLocaleMapForId" }
+          ]
+        },
+        "^[0-9a-fA-F]{24} (?:Name|ShortName|Description|name|shortName|description)$": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "title": "Legacy SPT ID Highlighter locale-keyed format",
+      "type": "object",
+      "not": {
+        "required": ["schemaVersion"]
+      },
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "description": "Optional JSON Schema reference."
+        }
+      },
+      "patternProperties": {
+        "^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,4})?$": {
+          "$ref": "#/definitions/legacyLocaleBlock"
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
 }

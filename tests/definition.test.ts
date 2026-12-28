@@ -144,6 +144,85 @@ describe('Phase 1: Declaration location tracking & Go-to-Definition engine', () 
     });
   });
 
+  it('tracks exact Go-to-Definition locations inside legacy nested-locale and suffix .sptids files with locale priority', () => {
+    const root = makeTempDir('spt-id-lens-legacy-sptids-loc-');
+    const idNested = '690000000000000000000111';
+    const idSuffix = '690000000000000000000112';
+    const idOuter = '690000000000000000000113';
+
+    const localeOuterPath = join(root, '.sptids');
+    const localeOuterText = [
+      '{',
+      '  "en": {',
+      `    "${idNested}": { "Name": "English Rifle", "ShortName": "ER" },`,
+      `    "${idSuffix} ShortName": "ES",`,
+      `    "${idSuffix} Name": "English Suffix"`,
+      '  },',
+      '  "fr": {',
+      `    "${idNested}": { "Name": "Fusil FR", "ShortName": "FF" }`,
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    writeFileSync(localeOuterPath, localeOuterText, 'utf8');
+
+    const loadedFr = loadWorkspaceSptIds([root], undefined, 'fr');
+    expect(loadedFr.entities.get(idNested)?.name).toBe('Fusil FR');
+    expect(loadedFr.entities.get(idSuffix)?.name).toBe('English Suffix');
+    expect(loadedFr.entities.get(idSuffix)?.shortName).toBe('ES');
+    // Preferred locale 'fr' location wins for idNested; fallback 'en' Name key (line 4, not ShortName line 3) wins for idSuffix
+    expect(loadedFr.locations.get(idNested)).toEqual({
+      filePath: localeOuterPath,
+      line: 7,
+      startCol: 5,
+      endCol: 29,
+    });
+    expect(loadedFr.locations.get(idSuffix)).toEqual({
+      filePath: localeOuterPath,
+      line: 4,
+      startCol: 5,
+      endCol: 29,
+    });
+
+    // ID-outer per-ID locale map format (DrakiaXYZ 2.0.0 / Refringe 1.2.0)
+    const root2 = makeTempDir('spt-id-lens-legacy-id-outer-');
+    const idOuterPath = join(root2, '.sptids');
+    writeFileSync(
+      idOuterPath,
+      [
+        '{',
+        `  "${idOuter}": {`,
+        '    "en": { "Name": "Custom AR", "ShortName": "CAR", "Type": "Item", "Parent": "AssaultRifle", "ParentID": "5447b5f14bdc2d61278b4567" },',
+        '    "de": { "Name": "Eigenes Gewehr", "ShortName": "EG" }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    const loadedDe = loadWorkspaceSptIds([root2], undefined, 'de');
+    expect(loadedDe.entities.get(idOuter)).toMatchObject({
+      id: idOuter,
+      name: 'Eigenes Gewehr',
+      shortName: 'EG',
+    });
+    expect(loadedDe.locations.get(idOuter)).toEqual({
+      filePath: idOuterPath,
+      line: 1,
+      startCol: 3,
+      endCol: 27,
+    });
+    const loadedFallback = loadWorkspaceSptIds([root2], undefined, 'jp');
+    expect(loadedFallback.entities.get(idOuter)).toMatchObject({
+      id: idOuter,
+      kind: 'item',
+      name: 'Custom AR',
+      shortName: 'CAR',
+      parentName: 'AssaultRifle',
+      parentId: '5447b5f14bdc2d61278b4567',
+    });
+  });
+
   it('collects workspace self-ID locations in diagnosticsEngine and worker RPC', async () => {
     const root = makeTempDir('spt-id-lens-worker-selfloc-');
     const srcDir = join(root, 'src');

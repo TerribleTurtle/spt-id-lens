@@ -21,6 +21,8 @@ import { parseJsoncText } from '../src/core/json.js';
 import {
   detectDataSource,
   discoverSptInstalls,
+  discoverSptInstallsDetailed,
+  formatInstallLabel,
   resolveSptDataPaths,
 } from '../src/core/paths.js';
 import {
@@ -123,6 +125,65 @@ describe('SPT_Data path resolution & auto-discovery', () => {
     expect(found).toContain(parentInstall);
     expect(found).toContain(join(driveFake, 'SPT_50', 'SPT_Data'));
     expect(found).toContain(join(driveFake, 'Games', 'SPT_40', 'SPT_Runtime', 'SPT_Data'));
+  });
+
+  it('distinguishes explicit env/.env matches, stale explicit paths, and drive probes while formatting distinguishing install labels', () => {
+    const sandbox = makeTempDir('spt-discover-detailed-');
+    const envInstall = join(sandbox, 'SPT_5.0.1', 'SPT_Runtime', 'SPT_Data');
+    mkdirSync(join(envInstall, 'database'), { recursive: true });
+
+    const driveFake = join(sandbox, 'drive');
+    const driveInstall = join(driveFake, 'SPT_4.0', 'SPT', 'SPT_Data');
+    mkdirSync(join(driveInstall, 'database'), { recursive: true });
+
+    const wsRoot = join(sandbox, 'ws');
+    mkdirSync(wsRoot, { recursive: true });
+    const missingDotEnvPath = join(sandbox, 'deleted_spt_311');
+    writeFileSync(join(wsRoot, '.env'), `SPT_DATA_DIR="${missingDotEnvPath}"\n`, 'utf8');
+
+    // Valid env SPT_DATA_DIR + stale workspace .env + drive-probe install
+    const report = discoverSptInstallsDetailed({
+      workspaceFolders: [wsRoot],
+      env: { SPT_DATA_DIR: envInstall },
+      driveRoots: [driveFake],
+      allowWorkspaceDotEnv: true,
+    });
+
+    expect(report.explicitMatches).toEqual([{ dataRoot: envInstall, origin: 'env' }]);
+    expect(report.staleExplicitPaths).toEqual([
+      {
+        rawValue: missingDotEnvPath,
+        resolvedPath: missingDotEnvPath,
+        origin: 'dotenv',
+      },
+    ]);
+    expect(report.installs.map((i) => i.origin)).toEqual(['env', 'drive-probe']);
+
+    // Stale env SPT_DATA_DIR + untrusted workspace (skips .env)
+    const missingEnvPath = join(sandbox, 'missing_env_spt');
+    const staleEnvReport = discoverSptInstallsDetailed({
+      workspaceFolders: [wsRoot],
+      env: { SPT_DATA_DIR: missingEnvPath },
+      driveRoots: [driveFake],
+      allowWorkspaceDotEnv: false,
+    });
+    expect(staleEnvReport.explicitMatches).toEqual([]);
+    expect(staleEnvReport.staleExplicitPaths).toEqual([
+      {
+        rawValue: missingEnvPath,
+        resolvedPath: missingEnvPath,
+        origin: 'env',
+      },
+    ]);
+    expect(staleEnvReport.installs).toEqual([{ dataRoot: driveInstall, origin: 'drive-probe' }]);
+
+    // Distinguishing install labels across SPT 3.x / 4.x / 5.x and snapshots
+    expect(formatInstallLabel('C:\\Games\\SPT_5.0.1\\SPT_Runtime\\SPT_Data')).toBe('SPT_5.0.1');
+    expect(formatInstallLabel('C:\\Games\\SPT_4.0\\SPT\\SPT_Data')).toBe('SPT_4.0');
+    expect(formatInstallLabel('C:\\SPT_3.11\\Aki_Data\\Server\\database')).toBe('SPT_3.11');
+    expect(formatInstallLabel('C:\\SPT\\SPT_Data')).toBe('SPT');
+    expect(formatInstallLabel('D:\\Games\\SPT\\SPT_Data')).toBe('SPT');
+    expect(formatInstallLabel('C:\\snapshots\\spt-5.0.1.json.gz')).toBe('spt-5.0.1.json.gz');
   });
 });
 

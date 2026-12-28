@@ -318,10 +318,21 @@ export function registerQuickFixCommands(
       }
 
       const docPath = docUri.scheme === 'file' ? docUri.fsPath : undefined;
+      const openOverrides = new Map<string, string>();
+      for (const openDoc of vscode.workspace.textDocuments) {
+        if (openDoc.uri.scheme === 'file') {
+          const key =
+            process.platform === 'win32'
+              ? openDoc.uri.fsPath.toLowerCase()
+              : openDoc.uri.fsPath;
+          openOverrides.set(key, openDoc.getText());
+        }
+      }
       const targetPath = resolveTargetSptIdsFile(
         folder,
         docPath,
-        workspaceContext.getLoadedSptIdsFiles()
+        workspaceContext.getLoadedSptIdsFiles(),
+        openOverrides
       );
       try {
         const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) =>

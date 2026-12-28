@@ -12,6 +12,12 @@ import {
 } from '../src/core/modIndexer.js';
 import { detectDataSource, discoverSptInstalls, resolveInstalledModsDir } from '../src/core/paths.js';
 import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/scanner.js';
+import {
+  isLegacySptIdsText,
+  resolveTargetSptIdsFile,
+  resolveWritableSptIdsTarget,
+  upsertSptIdsEntry,
+} from '../src/core/sptidsLoader.js';
 import type { CompactEntity } from '../src/core/types.js';
 
 const tempDirs: string[] = [];
@@ -470,5 +476,59 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
     );
     const csIndexed = indexModDirectory(csModDir);
     expect(csIndexed.entities.get(csItemId)?.name).toBe('Verbatim Safe Item');
+  });
+
+  it('indexes legacy .sptids files in mods and routes Quick Fix / export writes to sibling .sptids.jsonc without corrupting legacy files', () => {
+    const ws = makeTempDir('spt-id-lens-legacy-route-');
+    const legacyId = '695000000000000000000001';
+    const legacyPath = join(ws, '.sptids');
+    const legacyText = JSON.stringify(
+      {
+        [legacyId]: {
+          en: {
+            Name: 'Legacy Mod Gun',
+            ShortName: 'LMG',
+            Type: 'Item',
+          },
+          fr: {
+            Name: 'Fusil Heritage',
+            ShortName: 'FH',
+          },
+        },
+      },
+      null,
+      2
+    );
+    writeFileSync(legacyPath, legacyText, 'utf8');
+
+    expect(isLegacySptIdsText(legacyText)).toBe(true);
+    expect(isLegacySptIdsText('{"schemaVersion": 1, "695000000000000000000001": "Flat"}')).toBe(
+      false
+    );
+
+    // Mod indexer respects preferredLocale on legacy .sptids
+    const modIndexed = indexModDirectory(ws, { preferredLocale: 'fr' });
+    expect(modIndexed.entities.get(legacyId)?.name).toBe('Fusil Heritage');
+
+    // resolveTargetSptIdsFile & resolveWritableSptIdsTarget route away from legacy .sptids to sibling .sptids.jsonc
+    const siblingJsonc = join(ws, '.sptids.jsonc');
+    expect(resolveWritableSptIdsTarget(legacyPath)).toBe(siblingJsonc);
+    expect(resolveTargetSptIdsFile(ws, join(ws, 'mod.ts'), [legacyPath])).toBe(siblingJsonc);
+
+    // Direct writes into legacy .sptids text MUST throw instead of producing corrupt hybrid JSON
+    expect(() =>
+      upsertSptIdsEntry(legacyText, '695000000000000000000002', 'New Custom')
+    ).toThrow(/legacy \.sptids/i);
+    expect(() =>
+      exportModToSptIdsJsonc({
+        existingText: legacyText,
+        extracted: new Map<string, CompactEntity>([
+          [
+            '695000000000000000000002',
+            { id: '695000000000000000000002', kind: 'item', name: 'New', source: 'sptids' },
+          ],
+        ]),
+      })
+    ).toThrow(/legacy \.sptids/i);
   });
 });

@@ -213,41 +213,157 @@ function getWindowsDriveRoots(): string[] {
   return roots;
 }
 
-export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
-  const seenDb = new Set<string>();
-  const discovered: string[] = [];
+export type SptInstallOrigin = 'env' | 'dotenv' | 'workspace-parent' | 'drive-probe';
 
-  const tryAdd = (candidatePath: string | null | undefined, baseDir?: string): void => {
-    if (!candidatePath) {
+export interface DiscoveredSptInstall {
+  dataRoot: string;
+  origin: SptInstallOrigin;
+}
+
+export interface StaleExplicitSptPath {
+  rawValue: string;
+  resolvedPath: string;
+  origin: 'env' | 'dotenv';
+}
+
+export interface SptDiscoveryReport {
+  installs: DiscoveredSptInstall[];
+  explicitMatches: DiscoveredSptInstall[];
+  staleExplicitPaths: StaleExplicitSptPath[];
+}
+
+const GENERIC_SPT_INTERIOR_SEGMENTS: ReadonlySet<string> = new Set([
+  'database',
+  'server',
+  'spt_data',
+  'aki_data',
+  'spt_runtime',
+]);
+
+const GENERIC_CONTAINER_SEGMENTS: ReadonlySet<string> = new Set([
+  'games',
+]);
+
+function stripTrailingSlashes(p: string): string {
+  const trimmed = p.trim();
+  if (trimmed.length <= 1) {
+    return trimmed;
+  }
+  // Preserve Windows drive roots like "C:\" or "C:/"
+  if (/^[A-Za-z]:[\\/]+$/.test(trimmed)) {
+    return `${trimmed.slice(0, 2)}${trimmed.charAt(2)}`;
+  }
+  return trimmed.replace(/[\\/]+$/, '');
+}
+
+/**
+ * Formats a distinguishing human-readable label for a live SPT data source or snapshot
+ * (e.g. `SPT_5.0.1` instead of bare `SPT_Data`, or `spt-5.0.1.json.gz` for snapshots).
+ */
+export function formatInstallLabel(sourcePath: string): string {
+  const cleaned = stripTrailingSlashes(sourcePath);
+  if (cleaned.length === 0) {
+    return '';
+  }
+  const normalized = cleaned.replace(/\\/g, '/');
+  const lastSlash = normalized.lastIndexOf('/');
+  const leaf = lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+  if (leaf.toLowerCase().endsWith('.gz')) {
+    return leaf;
+  }
+
+  const parts = normalized.split('/').filter((seg) => seg.length > 0);
+  // Keep drive prefix like "C:" out of candidate labels
+  const minIndex = parts.length > 0 && /^[A-Za-z]:$/.test(parts[0]!) ? 1 : 0;
+  let idx = parts.length - 1;
+
+  while (idx > minIndex) {
+    const seg = parts[idx]!.toLowerCase();
+    if (GENERIC_SPT_INTERIOR_SEGMENTS.has(seg)) {
+      idx--;
+      continue;
+    }
+    // Step above an interior `SPT/` folder (e.g. `C:\Games\SPT_4.0\SPT\SPT_Data` -> `SPT_4.0`),
+    // but keep `SPT` when its parent is root or a generic container like `Games` (`D:\Games\SPT\SPT_Data`).
+    if (seg === 'spt') {
+      const parentIdx = idx - 1;
+      const parentSeg = parts[parentIdx]!.toLowerCase();
+      if (parentIdx >= minIndex && !GENERIC_CONTAINER_SEGMENTS.has(parentSeg)) {
+        idx--;
+        continue;
+      }
+    }
+    break;
+  }
+
+  return parts[idx] ?? leaf ?? cleaned;
+}
+
+export function discoverSptInstallsDetailed(options: DiscoverOptions = {}): SptDiscoveryReport {
+  const seenDb = new Set<string>();
+  const seenExplicitDb = new Set<string>();
+  const installs: DiscoveredSptInstall[] = [];
+  const explicitMatches: DiscoveredSptInstall[] = [];
+  const staleExplicitPaths: StaleExplicitSptPath[] = [];
+
+  const tryAdd = (
+    candidatePath: string | null | undefined,
+    origin: SptInstallOrigin,
+    baseDir?: string
+  ): void => {
+    const rawTrimmed = candidatePath?.trim();
+    if (!rawTrimmed) {
       return;
     }
-    const resolvedInput = baseDir ? resolve(baseDir, candidatePath) : resolve(candidatePath);
+    if (isUncOrDevicePath(rawTrimmed)) {
+      if (origin === 'env' || origin === 'dotenv') {
+        staleExplicitPaths.push({
+          rawValue: rawTrimmed,
+          resolvedPath: rawTrimmed,
+          origin,
+        });
+      }
+      return;
+    }
+    const resolvedInput = baseDir ? resolve(baseDir, rawTrimmed) : resolve(rawTrimmed);
     const resolved = resolveSptDataPaths(resolvedInput);
     if (!resolved) {
+      if (origin === 'env' || origin === 'dotenv') {
+        staleExplicitPaths.push({
+          rawValue: rawTrimmed,
+          resolvedPath: resolvedInput,
+          origin,
+        });
+      }
       return;
     }
     const dbKey =
       process.platform === 'win32'
         ? resolved.databaseDir.toLowerCase()
         : resolved.databaseDir;
+    const entry: DiscoveredSptInstall = { dataRoot: resolved.dataRoot, origin };
+    if ((origin === 'env' || origin === 'dotenv') && !seenExplicitDb.has(dbKey)) {
+      seenExplicitDb.add(dbKey);
+      explicitMatches.push(entry);
+    }
     if (seenDb.has(dbKey)) {
       return;
     }
     seenDb.add(dbKey);
-    discovered.push(resolved.dataRoot);
+    installs.push(entry);
   };
 
   const env = options.env ?? process.env;
   // 1. SPT_DATA_DIR environment variable
-  tryAdd(env['SPT_DATA_DIR']);
+  tryAdd(env['SPT_DATA_DIR'], 'env');
 
   // 2. Workspace .env files (disabled in untrusted workspaces)
   const folders = options.workspaceFolders ?? [];
   if (options.allowWorkspaceDotEnv !== false) {
     for (const folder of folders) {
       const envVal = readDotEnvValue(join(folder, '.env'), 'SPT_DATA_DIR');
-      if (envVal && !isUncOrDevicePath(envVal)) {
-        tryAdd(envVal, folder);
+      if (envVal) {
+        tryAdd(envVal, 'dotenv', folder);
       }
     }
   }
@@ -257,7 +373,7 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
     for (const folder of folders) {
       let current = resolve(folder);
       for (let depth = 0; depth < 6; depth++) {
-        tryAdd(current);
+        tryAdd(current, 'workspace-parent');
         const parent = dirname(current);
         if (parent === current) {
           break;
@@ -286,13 +402,17 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
           if (!entry.name.toLowerCase().startsWith('spt')) {
             continue;
           }
-          tryAdd(join(parent, entry.name));
+          tryAdd(join(parent, entry.name), 'drive-probe');
         }
       }
     }
   }
 
-  return discovered;
+  return { installs, explicitMatches, staleExplicitPaths };
+}
+
+export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
+  return discoverSptInstallsDetailed(options).installs.map((item) => item.dataRoot);
 }
 
 /**

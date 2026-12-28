@@ -156,7 +156,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
         const idx = new CompactIndex(payload);
         const sptids =
           allowedWorkspaces.length > 0
-            ? loadWorkspaceSptIds(allowedWorkspaces)
+            ? loadWorkspaceSptIds(allowedWorkspaces, undefined, locale)
             : { entities: new Map<string, CompactEntity>() };
         const combined = collectCombinedEntities(idx, sptids.entities);
 
@@ -439,6 +439,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
         const scan = scanWorkspaceFoldersForDiagnostics(targetOrError, index, {
           includeTests,
           maxFiles: MAX_MCP_SCAN_FILES,
+          preferredLocale: locale,
         });
 
         const cappedResults = scan.results.slice(0, MAX_MCP_SCAN_RESULTS);

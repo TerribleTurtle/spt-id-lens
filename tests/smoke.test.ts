@@ -208,17 +208,14 @@ describe('v0.1.0 locked public contract smoke', () => {
       }),
     ]);
 
-    // Locked sptids.v1.schema.json contract
+    // Locked sptids.v1.schema.json contract (strict anyOf: v1 + legacy .sptids parity)
     const schemaPath = join(root, 'schemas', 'sptids.v1.schema.json');
     expect(existsSync(schemaPath)).toBe(true);
     const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as {
       $schema?: string;
       type?: string;
-      additionalProperties?: boolean;
-      properties?: Record<string, { type?: string; const?: unknown }>;
-      patternProperties?: Record<
-        string,
-        {
+      definitions?: {
+        v1Entry?: {
           oneOf?: Array<{
             type?: string;
             minLength?: number;
@@ -226,28 +223,45 @@ describe('v0.1.0 locked public contract smoke', () => {
             additionalProperties?: boolean;
             properties?: Record<string, unknown>;
           }>;
-        }
-      >;
+        };
+      };
+      anyOf?: Array<{
+        type?: string;
+        additionalProperties?: boolean;
+        not?: { required?: string[] };
+        properties?: Record<string, { type?: string; const?: unknown }>;
+        patternProperties?: Record<string, unknown>;
+      }>;
     };
     expect(schema.$schema).toBe('http://json-schema.org/draft-07/schema#');
     expect(schema.type).toBe('object');
-    expect(schema.additionalProperties).toBe(false);
-    expect(schema.properties?.['$schema']?.type).toBe('string');
-    expect(schema.properties?.['schemaVersion']?.const).toBe(1);
-    const idRule = schema.patternProperties?.['^[0-9a-fA-F]{24}$'];
-    expect(idRule?.oneOf).toHaveLength(2);
-    expect(idRule?.oneOf?.[0]).toMatchObject({ type: 'string', minLength: 1 });
-    expect(idRule?.oneOf?.[1]).toMatchObject({
+    expect(schema.anyOf).toHaveLength(3);
+    const v1Branch = schema.anyOf?.[0];
+    expect(v1Branch?.additionalProperties).toBe(false);
+    expect(v1Branch?.properties?.['$schema']?.type).toBe('string');
+    expect(v1Branch?.properties?.['schemaVersion']?.const).toBe(1);
+    expect(v1Branch?.patternProperties?.['^[0-9a-fA-F]{24}$']).toEqual({
+      $ref: '#/definitions/v1Entry',
+    });
+    const v1Entry = schema.definitions?.v1Entry;
+    expect(v1Entry?.oneOf).toHaveLength(2);
+    expect(v1Entry?.oneOf?.[0]).toMatchObject({ type: 'string', minLength: 1 });
+    expect(v1Entry?.oneOf?.[1]).toMatchObject({
       type: 'object',
       required: ['name'],
       additionalProperties: false,
     });
-    expect(Object.keys(idRule?.oneOf?.[1]?.properties ?? {})).toEqual([
+    expect(Object.keys(v1Entry?.oneOf?.[1]?.properties ?? {})).toEqual([
       'name',
       'shortName',
       'kind',
       'description',
     ]);
+    // Both legacy branches must disallow schemaVersion and reject arbitrary root keys
+    expect(schema.anyOf?.[1]?.not).toEqual({ required: ['schemaVersion'] });
+    expect(schema.anyOf?.[1]?.additionalProperties).toBe(false);
+    expect(schema.anyOf?.[2]?.not).toEqual({ required: ['schemaVersion'] });
+    expect(schema.anyOf?.[2]?.additionalProperties).toBe(false);
 
     // Locked virtual read-only scheme contract
     expect(RAW_ENTITY_SCHEME).toBe('spt-id-lens');

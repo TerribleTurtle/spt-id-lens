@@ -323,6 +323,8 @@ export interface WorkspaceScanOptions {
   /** Optional upper bound on discovered workspace files (enforced during directory traversal). */
   maxFiles?: number;
   openFileOverrides?: ReadonlyMap<string, string>;
+  /** Preferred locale for legacy `.sptids` custom ID files (defaults to `'en'`). */
+  preferredLocale?: string;
   /**
    * Optional custom entities from trusted external sources (`extraIdFiles` / `user/mods/`).
    * Kept strictly separate from vanilla `index.hasCatalogId` so `.sptids*` entries overriding
@@ -353,7 +355,11 @@ export function scanWorkspaceFoldersForDiagnostics(
     }
   }
 
-  const sptids = loadWorkspaceSptIds(workspaceFolders, normalizedOverrides);
+  const sptids = loadWorkspaceSptIds(
+    workspaceFolders,
+    normalizedOverrides,
+    options.preferredLocale
+  );
   const watch = loadWorkspaceWatchProfiles(workspaceFolders, normalizedOverrides);
 
   // Merge external custom entities below workspace .sptids (workspace .sptids wins)

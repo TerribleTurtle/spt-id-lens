@@ -7,6 +7,7 @@ import {
   isSafeExternalDirectory,
   isUncOrDevicePath,
 } from '../core/scanner.js';
+import { resolveWritableSptIdsTarget } from '../core/sptidsLoader.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
@@ -95,7 +96,48 @@ export async function runExportSptIdsFromMod(
     );
     return null;
   }
-  const targetPath = rawTarget ? resolve(modDir, rawTarget) : resolve(modDir, '.sptids.jsonc');
+  const inspectTargetFile = (
+    candidatePath: string
+  ): { exists: boolean; openDoc: vscode.TextDocument | undefined; text: string | null } | null => {
+    let exists = false;
+    try {
+      const st = lstatSync(candidatePath);
+      if (st.isSymbolicLink() || !st.isFile() || !isPathContainedInRoot(candidatePath, modDir)) {
+        void vscode.window.showErrorMessage(
+          `SPT ID Lens: Refusing to overwrite symlink or non-file "${candidatePath}".`
+        );
+        return null;
+      }
+      exists = true;
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+          ? err.code
+          : undefined;
+      if (code !== 'ENOENT') {
+        void vscode.window.showErrorMessage(
+          `SPT ID Lens: Cannot inspect export target "${candidatePath}".`
+        );
+        return null;
+      }
+    }
+
+    const openDoc = vscode.workspace.textDocuments.find(
+      (d) =>
+        d.uri.scheme === 'file' &&
+        (process.platform === 'win32'
+          ? d.uri.fsPath.toLowerCase() === candidatePath.toLowerCase()
+          : d.uri.fsPath === candidatePath)
+    );
+    const text = openDoc
+      ? openDoc.getText()
+      : exists
+        ? readFileSync(candidatePath, 'utf8')
+        : null;
+    return { exists, openDoc, text };
+  };
+
+  let targetPath = rawTarget ? resolve(modDir, rawTarget) : resolve(modDir, '.sptids.jsonc');
   if (
     isUncOrDevicePath(targetPath) ||
     !isPathContainedInRoot(dirname(targetPath), modDir)
@@ -106,26 +148,26 @@ export async function runExportSptIdsFromMod(
     return null;
   }
 
-  // Always check via lstatSync directly (not existsSync) so dangling symlinks are caught too
-  let targetExists = false;
-  try {
-    const st = lstatSync(targetPath);
-    if (st.isSymbolicLink() || !st.isFile() || !isPathContainedInRoot(targetPath, modDir)) {
+  let targetState = inspectTargetFile(targetPath);
+  if (!targetState) {
+    return null;
+  }
+
+  // Never corrupt a legacy nested .sptids file: route writes to sibling .sptids.jsonc.
+  const writablePath = resolveWritableSptIdsTarget(targetPath, targetState.text);
+  if (writablePath !== targetPath) {
+    targetPath = writablePath;
+    if (
+      isUncOrDevicePath(targetPath) ||
+      !isPathContainedInRoot(dirname(targetPath), modDir)
+    ) {
       void vscode.window.showErrorMessage(
-        `SPT ID Lens: Refusing to overwrite symlink or non-file "${targetPath}".`
+        `SPT ID Lens: Export target "${targetPath}" must stay inside the selected mod folder.`
       );
       return null;
     }
-    targetExists = true;
-  } catch (err) {
-    const code =
-      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
-        ? err.code
-        : undefined;
-    if (code !== 'ENOENT') {
-      void vscode.window.showErrorMessage(
-        `SPT ID Lens: Cannot inspect export target "${targetPath}".`
-      );
+    targetState = inspectTargetFile(targetPath);
+    if (!targetState) {
       return null;
     }
   }
@@ -136,18 +178,7 @@ export async function runExportSptIdsFromMod(
   }
 
   const targetUri = vscode.Uri.file(targetPath);
-  const openDoc = vscode.workspace.textDocuments.find(
-    (d) =>
-      d.uri.scheme === 'file' &&
-      (process.platform === 'win32'
-        ? d.uri.fsPath.toLowerCase() === targetPath.toLowerCase()
-        : d.uri.fsPath === targetPath)
-  );
-  const existingText = openDoc
-    ? openDoc.getText()
-    : targetExists
-      ? readFileSync(targetPath, 'utf8')
-      : null;
+  const { openDoc, text: existingText } = targetState;
 
   const vanillaIndex = client.getIndex();
   const exported = exportModToSptIdsJsonc({

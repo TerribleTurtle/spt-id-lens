@@ -368,9 +368,78 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
     ).toBe(true);
     expect(validateSptIds({ schemaVersion: 2 })).toBe(false);
     expect(validateSptIds({ schemaVersion: 1, notAnId: 'Bad Key' })).toBe(false);
+    expect(validateSptIds({ notAnId: 'Bad Key' })).toBe(false);
     expect(validateSptIds({ schemaVersion: 1, '66f000000000000000000001': '' })).toBe(false);
     expect(
       validateSptIds({ schemaVersion: 1, '66f000000000000000000001': { shortName: 'MissingName' } })
+    ).toBe(false);
+    expect(
+      validateSptIds({ '66f000000000000000000001': { shortName: 'MissingName' } })
+    ).toBe(false);
+
+    // Legacy SPT ID Highlighter (.sptids) formats validate cleanly without schemaVersion
+    expect(
+      validateSptIds({
+        '66a0f0a1b2c3d4e5f6a7b8c9': {
+          en: {
+            Name: 'My Custom Rifle',
+            ShortName: 'MCR',
+            Type: 'Item',
+            Parent: 'AssaultRifle',
+            ParentID: '5447b5f14bdc2d61278b4567',
+            Weight: 3.2,
+            FleaBlacklisted: true,
+          },
+          fr: {
+            Name: 'Mon Fusil',
+            ShortName: 'MF',
+          },
+        },
+      })
+    ).toBe(true);
+    expect(
+      validateSptIds({
+        en: {
+          '66a0f0a1b2c3d4e5f6a7b8c9 Name': 'Suffix Rifle',
+          '66a0f0a1b2c3d4e5f6a7b8c9 ShortName': 'SR',
+          '66a0f0a1b2c3d4e5f6a7b8c9 Description': 'Legacy suffix entry',
+          '66a0f0a1b2c3d4e5f6a7b8ca': {
+            Name: 'Locale-Outer Object',
+            ShortName: 'LOO',
+          },
+        },
+      })
+    ).toBe(true);
+    expect(
+      validateSptIds({
+        '66a0f0a1b2c3d4e5f6a7b8c9 Name': 'Root Suffix Rifle',
+        '66a0f0a1b2c3d4e5f6a7b8c9 ShortName': 'RSR',
+      })
+    ).toBe(true);
+
+    // Legacy branches MUST reject schemaVersion and hybrid/invalid structures
+    expect(
+      validateSptIds({
+        schemaVersion: 1,
+        en: {
+          '66a0f0a1b2c3d4e5f6a7b8c9': { Name: 'Hybrid Rejected' },
+        },
+      })
+    ).toBe(false);
+    expect(
+      validateSptIds({
+        en: {
+          notAnId: 'Invalid Nested Key',
+        },
+      })
+    ).toBe(false);
+    expect(
+      validateSptIds({
+        en: {
+          '66a0f0a1b2c3d4e5f6a7b8c9': { Name: 'Locale Outer' },
+        },
+        '66a0f0a1b2c3d4e5f6a7b8ca': 'Hybrid Root Key Rejected',
+      })
     ).toBe(false);
   });
 

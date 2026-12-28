@@ -32,6 +32,7 @@ import {
 import { extractSelfIdLocationsFromFile } from './selfIds.js';
 import {
   extractSptIdsKeyLocations,
+  isLegacySptIdsText,
   isSptIdsFilename,
   parseSptIdsText,
 } from './sptidsLoader.js';
@@ -410,7 +411,7 @@ function extractCSharpCloneItemMetadata(
  */
 export function indexModDirectory(
   modDir: string,
-  options: { maxFiles?: number } = {}
+  options: { maxFiles?: number; preferredLocale?: string } = {}
 ): IndexedModData {
   const entities = new Map<string, CompactEntity>();
   const locations = new Map<string, EntityLocation>();
@@ -915,18 +916,21 @@ export function indexModDirectory(
   }
 
   // Pass 3: .sptids* files inside the mod take highest precedence within that mod
+  const preferredLocale = options.preferredLocale ?? 'en';
   for (const fullPath of sptidsFiles) {
     const text = readUtf8FileCapped(fullPath, 2 * 1024 * 1024);
     if (text === null) {
       continue;
     }
     try {
-      const parsed = parseSptIdsText(text, fullPath);
+      const parsed = parseSptIdsText(text, fullPath, preferredLocale);
       for (const [id, entity] of parsed) {
         entities.set(id, entity);
       }
-      for (const loc of extractSptIdsKeyLocations(text)) {
-        if (parsed.has(loc.id)) {
+      const seenLocsInFile = new Set<string>();
+      for (const loc of extractSptIdsKeyLocations(text, preferredLocale)) {
+        if (parsed.has(loc.id) && !seenLocsInFile.has(loc.id)) {
+          seenLocsInFile.add(loc.id);
           locations.set(loc.id, {
             filePath: fullPath,
             line: loc.line,
@@ -949,6 +953,7 @@ export interface IndexExternalSourcesInput {
   extraIdFiles: readonly string[];
   installedModsDir?: string | null;
   workspaceFolders?: readonly string[];
+  preferredLocale?: string;
 }
 
 /**
@@ -1008,7 +1013,10 @@ export function indexExternalIdSources(
           MAX_INSTALLED_MOD_FILES_PER_MOD,
           MAX_TOTAL_INSTALLED_MOD_FILES - totalModFiles
         );
-        const modData = indexModDirectory(modPath, { maxFiles: remaining });
+        const modData = indexModDirectory(modPath, {
+          maxFiles: remaining,
+          preferredLocale: input.preferredLocale,
+        });
         totalModFiles += modData.filesLoaded.length;
         mergeModData(modData);
       }
@@ -1044,12 +1052,15 @@ export function indexExternalIdSources(
         continue;
       }
       try {
-        const parsed = parseSptIdsText(text, candidate);
+        const preferredLocale = input.preferredLocale ?? 'en';
+        const parsed = parseSptIdsText(text, candidate, preferredLocale);
         for (const [id, entity] of parsed) {
           entities.set(id, entity);
         }
-        for (const loc of extractSptIdsKeyLocations(text)) {
-          if (parsed.has(loc.id)) {
+        const seenLocsInFile = new Set<string>();
+        for (const loc of extractSptIdsKeyLocations(text, preferredLocale)) {
+          if (parsed.has(loc.id) && !seenLocsInFile.has(loc.id)) {
+            seenLocsInFile.add(loc.id);
             locations.set(loc.id, {
               filePath: candidate,
               line: loc.line,
@@ -1064,7 +1075,7 @@ export function indexExternalIdSources(
         warnings.push(`Failed to load extraIdFiles entry ${candidate}: ${msg}`);
       }
     } else if (isSafeExternalDirectory(candidate)) {
-      mergeModData(indexModDirectory(candidate));
+      mergeModData(indexModDirectory(candidate, { preferredLocale: input.preferredLocale }));
     } else {
       warnings.push(
         `Skipped extraIdFiles entry ${trimmed}: missing, symlink/junction, or inaccessible.`
@@ -1134,6 +1145,11 @@ export function exportModToSptIdsJsonc(
   input: ExportModSptIdsInput
 ): ExportModSptIdsResult {
   const overwriteExisting = input.overwriteExisting ?? false;
+  if (input.existingText !== null && isLegacySptIdsText(input.existingText)) {
+    throw new Error(
+      'Cannot export v1 entries into a legacy .sptids file; export to sibling .sptids.jsonc instead.'
+    );
+  }
   let text =
     input.existingText !== null && input.existingText.trim().length > 0
       ? input.existingText
