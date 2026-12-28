@@ -84,7 +84,7 @@ Install from whichever channel you prefer:
 
 Auto-detection checks `SPT_DATA_DIR`, trusted workspace `.env`, a unique parent SPT install enclosing your open folder, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `~/SPT*`, `~/Games/SPT*`, and `~/Desktop/SPT*`). You can also open the Command Palette (`Ctrl+Shift+P`) and run `SPT ID Lens: Select Data Source` to pick a detected install (saved as your User default, with a per-workspace option), browse for your SPT root folder (containing `SPT_Runtime/`) or `SPT_Data` folder, or load a portable `spt-data-diff` `.json.gz` v2 snapshot.
 
-Editing a single standalone `config.json` or compiled mod folder (no `.csproj`, `package.json`, `.sptids*`, or `SPT_Data` inside)? Click the **SPT ID Lens** magnifying-glass icon in the left Activity Bar once to activate it — the extension stays quiet in unrelated repos until you do.
+Editing a single standalone `config.json` or compiled mod folder (no `.csproj`, `package.json`, `.sptids*`, or `SPT_Data` inside)? Click the **SPT ID Lens** magnifying-glass icon in the left Activity Bar once to activate it; the extension stays quiet in unrelated repos until you do.
 
 Modding on a laptop without a full SPT install? Generate a portable v2 snapshot once from any SPT install and select the `.json.gz` file in `SPT ID Lens: Select Data Source`:
 
@@ -114,9 +114,10 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 One-click installed mod indexing in the Status sidebar, a faster Handbook-first Category Browser, right-click editor actions, and quieter behavior outside SPT workspaces.
 
 - Status sidebar and menus: toggle installed mod indexing in one click, launch search or reload from the Status title bar, open loaded custom ID files, and use the new Status Bar action menu and right-click editor menu.
-- Better hover cards, Category Browser, and search: hover cards put Inspect Raw JSON, Copy ID, and Inspect Parent above compact stats so links stay above the fold; category IDs show real names inline instead of `Item`; Category Browser opens on Handbook Categories by default with clickable raw JSON/declaration opens and bulk-insert confirmation above 50 IDs; Quick Search shows match counts and quoted parent filters.
+- Hover cards and node labels: hover cards place Inspect Raw JSON, Copy ID, and Inspect Parent above compact Price and Size lines so links stay above the fold, and category nodes show real names inline.
+- Category Browser and search: opens on Handbook Categories by default with clickable raw JSON and declaration opens, bulk-insert confirmation above 50 IDs, and Quick Search match counts with quoted parent filters.
 - Self-ID hovers and VS Code MCP copy: workspace self-declared IDs show file-and-line hovers with Go to Declaration jumps, Peek Descendants resolves an item's parent automatically, and MCP copy supports `.vscode/mcp.json`.
-- Smarter setup and reliability: opening a folder inside one of your SPT installs loads it automatically, ambiguous multi-install setups show the detected count in the Status Bar, detected installs appear first in the picker and save as your default, load errors offer a Retry button, and unrelated workspaces stay quiet on startup and background reloads.
+- Smarter setup and quiet reliability: enclosing SPT installs load automatically, detected installs appear first and save as your default, multi-install setups show a Status Bar count, load errors add Retry, and unrelated repos stay quiet.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
