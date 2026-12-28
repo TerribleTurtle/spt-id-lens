@@ -31,7 +31,7 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
 | Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.1.0/spt-id-lens-1.1.0-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Pending `v1.1.0` GitHub Release checksum |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | `https://www.virustotal.com/gui/file/de0d1ce1d9309aa1046b4d7da6d7f02f70ba619cbe07007f0889cf2ddadade07` |
 | VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.1.0-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
