@@ -53,22 +53,22 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 
 To stay quiet in non-SPT repositories, the extension does not auto-activate on generic `*.json` files. If your workspace contains only loose `.json` files (no `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data`, `user/mods/`, or `BepInEx/plugins/spt*/`), click the SPT ID Lens sidebar icon or run any SPT ID Lens command once to activate it.
 
-## Switching from SPT ID Highlighter?
+## Compatibility with SPT ID Highlighter
 
-SPT ID Lens is built as a drop-in upgrade if you are moving over from `refringe.spt-id-highlighter` or `drakiaxyz.sptushonka-id-highlighter`:
+If you already have a workspace set up for `refringe.spt-id-highlighter` or `drakiaxyz.sptushonka-id-highlighter`, SPT ID Lens supports those conventions out of the box:
 
-- **Existing `.sptids` files work as-is:** Legacy nested-locale `.sptids` objects (both per-ID locale maps like `{ "<id>": { "en": { "Name": "..." } } }` and locale-outer maps), PascalCase `Name`/`ShortName`/`Description` fields, and `<id> Name`/`<id> ShortName` suffix keys all resolve for hover, inline labels, and Go-to-Definition with zero JSON schema warnings. When you run a Quick Fix or export in a folder that already has a legacy `.sptids`, SPT ID Lens writes new entries to a sibling `.sptids.jsonc` so your legacy file is never altered.
-- **Language setting carried over automatically:** If you have not explicitly set `sptIdLens.locale`, SPT ID Lens falls back read-only to your existing `spt-id-highlighter.language` (or `sptushonka-id-highlighter.language`) setting across both live `SPT_Data` and legacy `.sptids` entries.
-- **Why local `SPT_Data` beats bundled dumps:** Instead of shipping a single frozen database snapshot inside the extension, SPT ID Lens reads directly from your own SPT 3.11-5.0 `SPT_Data` folder (or a portable snapshot). You always get exact names, prices, ballistics, quests, and locales for the SPT version you are actually modding, while keeping the extension under 500 KB and free of bundled game files.
-- **Working on a laptop without SPT installed?** Generate a compact portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and point `SPT ID Lens: Select Data Source` at the `.json.gz` file:
+- Existing `.sptids` files work as-is: nested-locale `.sptids` objects (both per-ID locale maps like `{ "<id>": { "en": { "Name": "..." } } }` and locale-outer maps), PascalCase `Name`/`ShortName`/`Description` fields, and `<id> Name`/`<id> ShortName` suffix keys all resolve for hover, inline labels, and Go-to-Definition with zero JSON schema warnings. When you run a Quick Fix or export in a folder that already has a `.sptids` file in that format, SPT ID Lens writes new entries to a sibling `.sptids.jsonc` so your existing `.sptids` file stays untouched.
+- Language setting reused automatically: if you have not explicitly set `sptIdLens.locale`, SPT ID Lens reads your existing `spt-id-highlighter.language` (or `sptushonka-id-highlighter.language`) setting without modifying it, across both live `SPT_Data` and `.sptids` entries.
+- Uses your local SPT data: SPT ID Lens reads directly from your own SPT 3.11-5.0 `SPT_Data` folder (or a portable snapshot) rather than bundling game data inside the extension. That lets it stay aligned with whichever SPT version, server edits, and locales you have installed while keeping the package under 500 KB.
+- Working on a laptop without SPT installed: generate a compact portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and point `SPT ID Lens: Select Data Source` at the `.json.gz` file:
 
   ```bash
   spt-data-diff snapshot <SPT_Data> <out.json.gz>
   ```
 
-- **Want hover and inline labels without unknown-ID warnings?** Set `"sptIdLens.diagnostics.enabled": false` in User or Workspace settings.
-- **Editing a folder of loose `.json` files?** Click the SPT ID Lens Activity Bar icon or run any `SPT ID Lens:` command once to activate it in JSON-only folders.
-- **Avoid duplicate hovers:** Disable or uninstall the older highlighter extension once SPT ID Lens is active (SPT ID Lens also shows a dismissible notice in SPT workspaces if both are enabled).
+- Want hover and inline labels without unknown-ID warnings: set `"sptIdLens.diagnostics.enabled": false` in User or Workspace settings.
+- Editing a folder of loose `.json` files: click the SPT ID Lens Activity Bar icon or run any `SPT ID Lens:` command once to activate it in JSON-only folders.
+- Running both extensions: VS Code shows hover cards from every active hover provider, so if you have both extensions installed, you may want to keep only one enabled per workspace to avoid duplicate hover cards (SPT ID Lens also shows a dismissible notice if both are enabled).
 
 ## What it does
 
