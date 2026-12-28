@@ -14,6 +14,10 @@
   },
   "homepage": "https://github.com/TerribleTurtle/spt-id-lens#readme",
   "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#161B20",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -104,30 +108,40 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "description": "Path to a local SPT installation, SPT_Data folder, or spt-data-diff .json.gz snapshot."
+          "order": 1,
+          "description": "Path to a local SPT installation, SPT_Data folder, or spt-data-diff .json.gz snapshot.",
+          "markdownDescription": "Path to a local SPT installation, `SPT_Data` folder, or `spt-data-diff` `.json.gz` v2 snapshot."
         },
         "sptIdLens.locale": {
           "type": "string",
           "default": "en",
           "scope": "resource",
-          "description": "Preferred locale code for live SPT_Data display names (snapshots always use English display names)."
+          "order": 2,
+          "description": "Preferred locale code for live SPT_Data display names (snapshots always use English display names).",
+          "markdownDescription": "Preferred locale code for live `SPT_Data` display names (snapshots always use English display names)."
         },
         "sptIdLens.autoDetect": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically discover a local SPT installation when sptIdLens.dataSource is not set."
+          "order": 3,
+          "description": "Automatically discover a local SPT installation when sptIdLens.dataSource is not set.",
+          "markdownDescription": "Automatically discover a local SPT installation when `#sptIdLens.dataSource#` is not set."
         },
         "sptIdLens.inlineLabels.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Show inline entity name labels next to recognized 24-hex SPT IDs in the active editor."
+          "order": 4,
+          "description": "Show inline entity name labels next to recognized 24-hex SPT IDs in the active editor.",
+          "markdownDescription": "Show inline entity name labels next to recognized 24-hex SPT IDs in the active editor."
         },
         "sptIdLens.diagnostics.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Highlight unrecognized 24-hex IDs in SPT mod workspaces."
+          "order": 5,
+          "description": "Highlight unrecognized 24-hex IDs in SPT mod workspaces.",
+          "markdownDescription": "Highlight unrecognized 24-hex IDs in SPT mod workspaces (stays quiet in non-SPT workspaces)."
         },
         "sptIdLens.extraIdFiles": {
           "type": "array",
@@ -136,73 +150,93 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "Opt-in external .sptids* files or mod directories to index for custom IDs (requires Workspace Trust)."
+          "order": 6,
+          "description": "Opt-in external .sptids* files or mod directories to index for custom IDs (requires Workspace Trust).",
+          "markdownDescription": "Opt-in external `.sptids*` files or mod directories to index for custom IDs (requires Workspace Trust)."
         },
         "sptIdLens.indexInstalledMods": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "description": "Opt-in indexing of installed user/mods/ folders (including WTT db/* mods) under your live SPT installation (requires Workspace Trust)."
+          "order": 7,
+          "description": "Opt-in indexing of installed user/mods/ folders (including WTT db/* mods) under your live SPT installation (requires Workspace Trust).",
+          "markdownDescription": "Opt-in indexing of installed `user/mods/` folders (including WTT `db/*` mods) under your live SPT installation (requires Workspace Trust)."
         }
       }
     },
     "commands": [
       {
         "command": "sptIdLens.selectDataSource",
-        "title": "SPT ID Lens: Select Data Source"
+        "category": "SPT ID Lens",
+        "title": "Select Data Source"
       },
       {
         "command": "sptIdLens.selectLocale",
-        "title": "SPT ID Lens: Select Locale"
+        "category": "SPT ID Lens",
+        "title": "Select Locale"
       },
       {
         "command": "sptIdLens.reloadDatabase",
-        "title": "SPT ID Lens: Reload Database"
+        "category": "SPT ID Lens",
+        "title": "Reload Database",
+        "icon": "$(refresh)"
       },
       {
         "command": "sptIdLens.toggleInlineLabels",
-        "title": "SPT ID Lens: Toggle Inline Labels"
+        "category": "SPT ID Lens",
+        "title": "Toggle Inline Labels"
       },
       {
         "command": "sptIdLens.toggleIndexInstalledMods",
-        "title": "SPT ID Lens: Toggle Installed Mods Indexing"
+        "category": "SPT ID Lens",
+        "title": "Toggle Installed Mods Indexing"
       },
       {
         "command": "sptIdLens.quickSearch",
-        "title": "SPT ID Lens: Search & Insert ID"
+        "category": "SPT ID Lens",
+        "title": "Search & Insert ID",
+        "icon": "$(search)"
       },
       {
         "command": "sptIdLens.generateMongoId",
-        "title": "SPT ID Lens: Generate MongoId"
+        "category": "SPT ID Lens",
+        "title": "Generate MongoId"
       },
       {
         "command": "sptIdLens.copySelectionWithNames",
-        "title": "SPT ID Lens: Copy Selection with Resolved Names"
+        "category": "SPT ID Lens",
+        "title": "Copy Selection with Resolved Names"
       },
       {
         "command": "sptIdLens.scanWorkspace",
-        "title": "SPT ID Lens: Scan Workspace for Unknown IDs"
+        "category": "SPT ID Lens",
+        "title": "Scan Workspace for Unknown IDs"
       },
       {
         "command": "sptIdLens.openRawJson",
-        "title": "SPT ID Lens: Open Raw SPT JSON",
+        "category": "SPT ID Lens",
+        "title": "Open Raw SPT JSON",
         "icon": "$(json)"
       },
       {
         "command": "sptIdLens.exportSptIdsFromMod",
-        "title": "SPT ID Lens: Export .sptids.jsonc from Mod"
+        "category": "SPT ID Lens",
+        "title": "Export .sptids.jsonc from Mod"
       },
       {
         "command": "sptIdLens.browseCategories",
-        "title": "SPT ID Lens: Browse Categories"
+        "category": "SPT ID Lens",
+        "title": "Browse Categories"
       },
       {
         "command": "sptIdLens.peekDescendants",
-        "title": "SPT ID Lens: Peek Descendants"
+        "category": "SPT ID Lens",
+        "title": "Peek Descendants"
       },
       {
         "command": "sptIdLens.copyMcpConfig",
-        "title": "SPT ID Lens: Copy MCP Server Config"
+        "category": "SPT ID Lens",
+        "title": "Copy MCP Server Config"
       },
       {
         "command": "sptIdLens.browserSwitchMode",
@@ -245,6 +279,7 @@
       "editor/context": [
         {
           "submenu": "sptIdLens.editorMenu",
+          "when": "sptIdLens.inSptContext || resourceScheme == 'spt-id-lens'",
           "group": "navigation@99"
         }
       ],
@@ -298,6 +333,16 @@
         }
       ],
       "view/title": [
+        {
+          "command": "sptIdLens.quickSearch",
+          "when": "view == sptIdLens.status",
+          "group": "navigation@1"
+        },
+        {
+          "command": "sptIdLens.reloadDatabase",
+          "when": "view == sptIdLens.status",
+          "group": "navigation@2"
+        },
         {
           "command": "sptIdLens.browserSwitchMode",
           "when": "view == sptIdLens.browser",

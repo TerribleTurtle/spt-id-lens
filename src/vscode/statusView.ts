@@ -4,11 +4,93 @@ import {
   formatLocaleDisplayName,
   resolveInstalledModsDir,
 } from '../core/paths.js';
+import { isSptIdsFilename } from '../core/sptidsLoader.js';
 import { ENTITY_KIND_LABELS } from '../core/types.js';
 import type { SptDiagnosticsProvider } from './diagnosticsProvider.js';
 import type { IndexClient } from './indexClient.js';
 import { formatSourceOriginHint, readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
+
+export const INTERNAL_CMD_OPEN_CUSTOM_IDS = 'sptIdLens._openCustomIds';
+
+function collectLoadedSptIdsFiles(workspaceContext: WorkspaceContext): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const add = (filePath: string): void => {
+    const key = process.platform === 'win32' ? filePath.toLowerCase() : filePath;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(filePath);
+    }
+  };
+  for (const f of workspaceContext.getLoadedSptIdsFiles()) {
+    add(f);
+  }
+  for (const f of workspaceContext.getLoadedExternalModFiles()) {
+    if (isSptIdsFilename(f)) {
+      add(f);
+    }
+  }
+  return result;
+}
+
+export async function runOpenCustomIds(
+  workspaceContext: WorkspaceContext
+): Promise<vscode.Uri | undefined> {
+  const files = collectLoadedSptIdsFiles(workspaceContext);
+  if (files.length === 0) {
+    await vscode.commands.executeCommand(
+      'workbench.action.openSettings',
+      'sptIdLens.extraIdFiles'
+    );
+    return undefined;
+  }
+  if (files.length === 1) {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(files[0]!));
+    await vscode.window.showTextDocument(doc, { preview: false });
+    return doc.uri;
+  }
+
+  interface CustomIdFilePick extends vscode.QuickPickItem {
+    filePath?: string;
+    openSettings?: boolean;
+  }
+
+  const items: CustomIdFilePick[] = files.map((filePath) => ({
+    label: `$(json) ${vscode.workspace.asRelativePath(filePath, true)}`,
+    detail: filePath,
+    filePath,
+  }));
+  items.push(
+    { label: '', kind: vscode.QuickPickItemKind.Separator },
+    {
+      label: '$(gear) Configure sptIdLens.extraIdFiles...',
+      description: 'Open Settings',
+      openSettings: true,
+    }
+  );
+
+  const picked = await vscode.window.showQuickPick(items, {
+    title: 'SPT ID Lens: Open Loaded .sptids* File',
+    placeHolder: 'Pick a loaded .sptids* file to open',
+  });
+  if (!picked) {
+    return undefined;
+  }
+  if (picked.openSettings) {
+    await vscode.commands.executeCommand(
+      'workbench.action.openSettings',
+      'sptIdLens.extraIdFiles'
+    );
+    return undefined;
+  }
+  if (picked.filePath) {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(picked.filePath));
+    await vscode.window.showTextDocument(doc, { preview: false });
+    return doc.uri;
+  }
+  return undefined;
+}
 
 interface StatusNode {
   id: string;
@@ -192,6 +274,7 @@ export class SptStatusViewProvider
     const friendlyLocale = formatLocaleDisplayName(s.locale);
     const allWarnings = [...s.warnings, ...this.workspaceContext.getWarnings()];
 
+    const loadedSptIds = collectLoadedSptIdsFiles(this.workspaceContext);
     const loadedCustomFiles = [
       ...this.workspaceContext.getLoadedSptIdsFiles(),
       ...this.workspaceContext.getLoadedExternalModFiles(),
@@ -203,6 +286,12 @@ export class SptStatusViewProvider
         : loadedCustomFiles.length <= MAX_TOOLTIP_FILES
           ? loadedCustomFiles.join('\n')
           : `${loadedCustomFiles.slice(0, MAX_TOOLTIP_FILES).join('\n')}\n… and ${(loadedCustomFiles.length - MAX_TOOLTIP_FILES).toLocaleString('en-US')} more files`;
+    const customClickHint =
+      loadedSptIds.length === 1
+        ? `Click to open ${vscode.workspace.asRelativePath(loadedSptIds[0]!, false)}`
+        : loadedSptIds.length > 1
+          ? 'Click to pick a loaded .sptids* file to open'
+          : 'Click to configure sptIdLens.extraIdFiles';
 
     const nodes: StatusNode[] = [
       {
@@ -249,12 +338,11 @@ export class SptStatusViewProvider
           externalCount > 0
             ? `${customCount.toLocaleString('en-US')} (${wsSptIdsCount} workspace, ${externalCount} external)`
             : `${customCount.toLocaleString('en-US')}`,
-        tooltip: `${customFilesPreview}\nClick to open SPT ID Lens settings`,
+        tooltip: `${customFilesPreview}\n${customClickHint}`,
         iconId: 'tag',
         command: {
-          command: 'workbench.action.openSettings',
-          title: 'Open SPT ID Lens Settings',
-          arguments: ['@ext:terribleturtle.spt-id-lens'],
+          command: INTERNAL_CMD_OPEN_CUSTOM_IDS,
+          title: 'Open Custom IDs',
         },
       },
       {
@@ -365,24 +453,6 @@ export class SptStatusViewProvider
         },
       },
       {
-        id: 'action-search',
-        label: 'Search & Insert ID',
-        iconId: 'search',
-        command: {
-          command: 'sptIdLens.quickSearch',
-          title: 'Search & Insert ID',
-        },
-      },
-      {
-        id: 'action-mongoid',
-        label: 'Generate MongoId',
-        iconId: 'sparkle',
-        command: {
-          command: 'sptIdLens.generateMongoId',
-          title: 'Generate MongoId',
-        },
-      },
-      {
         id: 'action-scan-workspace',
         label: 'Scan Workspace',
         description: lastScan
@@ -400,35 +470,44 @@ export class SptStatusViewProvider
         },
       },
       {
-        id: 'action-export-sptids',
-        label: 'Export .sptids.jsonc from Mod',
-        tooltip:
-          'Scan a mod folder (including WTT db/* mods) and export/merge its custom IDs into .sptids.jsonc',
-        iconId: 'export',
-        command: {
-          command: 'sptIdLens.exportSptIdsFromMod',
-          title: 'Export .sptids.jsonc from Mod',
-        },
-      },
-      {
-        id: 'action-copy-mcp-config',
-        label: 'Copy MCP Server Config',
-        tooltip:
-          'Copy ready-to-paste offline stdio MCP server JSON config for AI coding assistants',
-        iconId: 'plug',
-        command: {
-          command: 'sptIdLens.copyMcpConfig',
-          title: 'Copy MCP Server Config',
-        },
-      },
-      {
-        id: 'action-reload',
-        label: 'Reload Database',
-        iconId: 'refresh',
-        command: {
-          command: 'sptIdLens.reloadDatabase',
-          title: 'Reload Database',
-        },
+        id: 'tools',
+        label: 'Tools',
+        description: '3 actions',
+        tooltip: 'Generate MongoId, Export .sptids.jsonc from Mod, Copy MCP Server Config',
+        iconId: 'tools',
+        children: [
+          {
+            id: 'action-mongoid',
+            label: 'Generate MongoId',
+            iconId: 'sparkle',
+            command: {
+              command: 'sptIdLens.generateMongoId',
+              title: 'Generate MongoId',
+            },
+          },
+          {
+            id: 'action-export-sptids',
+            label: 'Export .sptids.jsonc from Mod',
+            tooltip:
+              'Scan a mod folder (including WTT db/* mods) and export/merge its custom IDs into .sptids.jsonc',
+            iconId: 'export',
+            command: {
+              command: 'sptIdLens.exportSptIdsFromMod',
+              title: 'Export .sptids.jsonc from Mod',
+            },
+          },
+          {
+            id: 'action-copy-mcp-config',
+            label: 'Copy MCP Server Config',
+            tooltip:
+              'Copy ready-to-paste offline stdio MCP server JSON config for AI coding assistants',
+            iconId: 'plug',
+            command: {
+              command: 'sptIdLens.copyMcpConfig',
+              title: 'Copy MCP Server Config',
+            },
+          },
+        ],
       },
     ];
     return nodes;

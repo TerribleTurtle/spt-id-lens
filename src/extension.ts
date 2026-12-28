@@ -62,8 +62,16 @@ import {
   runOpenRawJson,
   type OpenRawJsonArgs,
 } from './vscode/rawEntityProvider.js';
-import { SptStatusBar } from './vscode/statusBar.js';
-import { SptStatusViewProvider } from './vscode/statusView.js';
+import {
+  INTERNAL_CMD_STATUS_BAR_MENU,
+  runStatusBarMenu,
+  SptStatusBar,
+} from './vscode/statusBar.js';
+import {
+  INTERNAL_CMD_OPEN_CUSTOM_IDS,
+  runOpenCustomIds,
+  SptStatusViewProvider,
+} from './vscode/statusView.js';
 import { WorkspaceContext } from './vscode/workspaceContext.js';
 
 export interface StatusViewItemSnapshot {
@@ -114,6 +122,8 @@ export interface SptIdLensApi {
   getShownOnboardingNotices(): readonly OnboardingNoticeKind[];
   hasCustomEntity(id: string): boolean;
   hasWorkspaceSelfId(id: string): boolean;
+  isStatusBarVisible(): boolean;
+  getStatusBarCommand(): string | undefined;
 }
 
 let activeClient: IndexClient | undefined;
@@ -177,6 +187,9 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const inlineLabels = new InlineLabelsController(client, workspaceContext);
   const statusBar = new SptStatusBar(client, workspaceContext);
   const statusView = new SptStatusViewProvider(client, workspaceContext, diagnosticsProvider);
+  const statusTreeView = vscode.window.createTreeView('sptIdLens.status', {
+    treeDataProvider: statusView,
+  });
   const browserView = new SptBrowserViewProvider(client, workspaceContext);
   const browserTreeView = vscode.window.createTreeView('sptIdLens.browser', {
     treeDataProvider: browserView,
@@ -184,10 +197,33 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   });
   browserView.attachTreeView(browserTreeView);
 
+  let lastInSptContext: boolean | undefined;
+  const syncSptUiContext = (): void => {
+    const activeEditor = vscode.window.activeTextEditor;
+    const isRawTab = activeEditor?.document.uri.scheme === RAW_ENTITY_SCHEME;
+    const hasRecognizedIds = inlineLabels.hasRecognizedIds(activeEditor?.document.uri);
+    const isSidebarVisible = statusTreeView.visible || browserTreeView.visible;
+    const inSptContext =
+      workspaceContext.isSptWorkspace() ||
+      isRawTab ||
+      hasRecognizedIds ||
+      isSidebarVisible;
+    statusBar.setVisible(inSptContext);
+    if (lastInSptContext !== inSptContext) {
+      lastInSptContext = inSptContext;
+      void vscode.commands.executeCommand(
+        'setContext',
+        'sptIdLens.inSptContext',
+        inSptContext
+      );
+    }
+  };
+  syncSptUiContext();
+
   const lookupEntity = (id: string): CompactEntity | undefined =>
     client.getIndex()?.get(id) ?? workspaceContext.getCustomEntity(id);
 
-  // Precedence: vanilla DB -> .sptids custom definitions
+  // Precedence: vanilla DB -> .sptids/external custom definitions -> workspace self-IDs
   const lookup: EntityLookup = (id: string) => {
     const index = client.getIndex();
     if (index) {
@@ -207,6 +243,20 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
         isSnapshot: false,
         locale: readSettings().locale,
         customLocation: workspaceContext.getCustomEntityLocation(id),
+      };
+    }
+    const selfIdLocations = workspaceContext.getSelfIdLocations(id);
+    if (selfIdLocations.length > 0) {
+      return {
+        entity: {
+          id: id.toLowerCase(),
+          kind: 'custom',
+          name: 'Workspace Self-ID',
+        },
+        isSnapshot: false,
+        locale: readSettings().locale,
+        selfIdLocations,
+        isSelfId: true,
       };
     }
     return null;
@@ -234,14 +284,19 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     inlineLabels,
     statusBar,
     statusView,
+    statusTreeView,
     browserView,
     browserTreeView,
     rawEntityProvider,
+    workspaceContext.onDidChange(syncSptUiContext),
+    inlineLabels.onDidChangeRecognizedIds(syncSptUiContext),
+    vscode.window.onDidChangeActiveTextEditor(syncSptUiContext),
+    statusTreeView.onDidChangeVisibility(syncSptUiContext),
+    browserTreeView.onDidChangeVisibility(syncSptUiContext),
     vscode.workspace.registerTextDocumentContentProvider(
       RAW_ENTITY_SCHEME,
       rawEntityProvider
     ),
-    vscode.window.registerTreeDataProvider('sptIdLens.status', statusView),
     vscode.languages.registerHoverProvider(docSelector, hoverProvider),
     vscode.languages.registerDefinitionProvider(docSelector, definitionProvider),
     vscode.languages.registerCodeActionsProvider(docSelector, codeActionProvider, {
@@ -316,7 +371,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     }),
     vscode.commands.registerCommand(
       CMD_PEEK_DESCENDANTS,
-      (arg?: string | PeekDescendantsArgs | BrowserNode) =>
+      (arg?: string | PeekDescendantsArgs | BrowserNode | vscode.Uri) =>
         runPeekDescendants(browserView, arg)
     ),
     vscode.commands.registerCommand('sptIdLens.copyMcpConfig', (arg?: CopyMcpConfigArgs) =>
@@ -347,6 +402,12 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     }),
     vscode.commands.registerCommand(INTERNAL_CMD_COPY_ID, (rawId: unknown) =>
       runCopyId(rawId)
+    ),
+    vscode.commands.registerCommand(INTERNAL_CMD_STATUS_BAR_MENU, () =>
+      runStatusBarMenu(client, workspaceContext)
+    ),
+    vscode.commands.registerCommand(INTERNAL_CMD_OPEN_CUSTOM_IDS, () =>
+      runOpenCustomIds(workspaceContext)
     ),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       void initializeDataSource(context, client, output, workspaceContext, noticeTracker);
@@ -443,6 +504,8 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     getShownOnboardingNotices: () => [...noticeTracker.shown],
     hasCustomEntity: (id: string) => workspaceContext.getCustomEntity(id) !== undefined,
     hasWorkspaceSelfId: (id: string) => workspaceContext.getWorkspaceSelfIds().has(id.toLowerCase()),
+    isStatusBarVisible: () => statusBar.isVisible(),
+    getStatusBarCommand: () => statusBar.getCommand(),
   });
 }
 

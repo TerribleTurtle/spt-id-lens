@@ -16,6 +16,7 @@ describe('v1.0.0 locked public contract smoke', () => {
       name: string;
       version: string;
       publisher: string;
+      galleryBanner?: { color?: string; theme?: string };
       engines?: { vscode?: string };
       bin?: Record<string, string>;
       capabilities?: {
@@ -28,8 +29,14 @@ describe('v1.0.0 locked public contract smoke', () => {
       contributes: {
         languages: Array<{ id: string; filenames: string[] }>;
         jsonValidation: Array<{ fileMatch: string[]; url: string }>;
-        commands: Array<{ command: string; title: string }>;
+        commands: Array<{
+          command: string;
+          title: string;
+          category?: string;
+          icon?: string;
+        }>;
         menus?: {
+          'editor/context'?: Array<{ submenu?: string; command?: string; when?: string }>;
           commandPalette?: Array<{ command: string; when?: string }>;
           'view/title'?: Array<{ command: string; when?: string }>;
           'view/item/context'?: Array<{ command: string; when?: string }>;
@@ -37,7 +44,13 @@ describe('v1.0.0 locked public contract smoke', () => {
         configuration: {
           properties: Record<
             string,
-            { type: string; default: unknown; scope?: string }
+            {
+              type: string;
+              default: unknown;
+              scope?: string;
+              order?: number;
+              markdownDescription?: string;
+            }
           >;
         };
         viewsContainers: { activitybar: Array<{ id: string }> };
@@ -49,6 +62,7 @@ describe('v1.0.0 locked public contract smoke', () => {
     expect(pkg.name).toBe('spt-id-lens');
     expect(pkg.publisher).toBe('terribleturtle');
     expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    expect(pkg.galleryBanner).toEqual({ color: '#161B20', theme: 'dark' });
     expect(pkg.engines?.vscode).toBe('^1.85.0');
     expect(pkg.bin).toEqual({ 'spt-id-lens-mcp': './dist/mcp-server.js' });
 
@@ -122,6 +136,27 @@ describe('v1.0.0 locked public contract smoke', () => {
       'sptIdLens.browserBulkInsert',
     ]);
 
+    // 14 public commands use split category + short title; status view/title commands carry icons
+    for (const cmd of pkg.contributes.commands.slice(0, 14)) {
+      expect(cmd.category, `${cmd.command} must set category`).toBe('SPT ID Lens');
+      expect(cmd.title, `${cmd.command} title must not repeat category prefix`).not.toMatch(
+        /^SPT ID Lens:/
+      );
+    }
+    expect(
+      pkg.contributes.commands.find((c) => c.command === 'sptIdLens.quickSearch')?.icon
+    ).toBe('$(search)');
+    expect(
+      pkg.contributes.commands.find((c) => c.command === 'sptIdLens.reloadDatabase')?.icon
+    ).toBe('$(refresh)');
+
+    // Editor context submenu stays quiet outside SPT workspaces / raw tabs / recognized IDs
+    const editorCtxEntry = pkg.contributes.menus?.['editor/context']?.find(
+      (m) => m.submenu === 'sptIdLens.editorMenu'
+    );
+    expect(editorCtxEntry?.when).toContain('sptIdLens.inSptContext');
+    expect(editorCtxEntry?.when).toContain('spt-id-lens');
+
     // View-only browser commands must stay hidden from the Command Palette
     expect(pkg.contributes.menus?.commandPalette).toEqual([
       { command: 'sptIdLens.browserSwitchMode', when: 'false' },
@@ -131,7 +166,19 @@ describe('v1.0.0 locked public contract smoke', () => {
       { command: 'sptIdLens.browserCopyId', when: 'false' },
       { command: 'sptIdLens.browserBulkInsert', when: 'false' },
     ]);
-    expect(pkg.contributes.menus?.['view/title']?.length).toBeGreaterThanOrEqual(3);
+    expect(pkg.contributes.menus?.['view/title']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          command: 'sptIdLens.quickSearch',
+          when: 'view == sptIdLens.status',
+        }),
+        expect.objectContaining({
+          command: 'sptIdLens.reloadDatabase',
+          when: 'view == sptIdLens.status',
+        }),
+      ])
+    );
+    expect(pkg.contributes.menus?.['view/title']?.length).toBeGreaterThanOrEqual(5);
     expect(pkg.contributes.menus?.['view/item/context']?.length).toBeGreaterThanOrEqual(5);
 
     // Locked v1.0.0 settings (keys, types, defaults, and resource scopes)
@@ -179,6 +226,11 @@ describe('v1.0.0 locked public contract smoke', () => {
       type: 'boolean',
       default: false,
       scope: 'resource',
+    });
+    const settingEntries = Object.entries(props);
+    settingEntries.forEach(([key, def], idx) => {
+      expect(def.order, `${key} order`).toBe(idx + 1);
+      expect(def.markdownDescription, `${key} markdownDescription`).toBeTruthy();
     });
 
     // Locked language, schema validation, and sidebar contributions

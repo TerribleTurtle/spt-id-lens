@@ -67,6 +67,7 @@ export interface HoverActionOptions {
   parentEntity?: Pick<CompactEntity, 'id' | 'kind' | 'name'>;
   customSourceLabel?: string;
   canJumpToCustomDeclaration?: boolean;
+  isSelfId?: boolean;
 }
 
 export function encodeCommandUri(commandId: string, args: readonly unknown[]): string {
@@ -80,7 +81,10 @@ export function formatHoverMarkdown(
   entity: CompactEntity,
   options: { isSnapshot?: boolean; locale?: string; actions?: HoverActionOptions } = {}
 ): string {
-  const kindLabel = sanitizeCodeSpan(ENTITY_KIND_LABELS[entity.kind] ?? entity.kind);
+  const isSelfId = Boolean(options.actions?.isSelfId);
+  const kindLabel = sanitizeCodeSpan(
+    isSelfId ? 'Workspace Self-ID' : (ENTITY_KIND_LABELS[entity.kind] ?? entity.kind)
+  );
   const lines: string[] = [];
 
   const isAbstractNode = entity.kind === 'node' || entity.kind === 'customizationNode';
@@ -94,7 +98,11 @@ export function formatHoverMarkdown(
   lines.push(`${title}  `);
 
   const badges: string[] = [`\`${kindLabel}\``, `\`${sanitizeCodeSpan(entity.id)}\``];
-  if (entity.source === 'sptids' || entity.kind === 'custom') {
+  if (isSelfId) {
+    if (options.actions?.customSourceLabel) {
+      badges.push(`\`${sanitizeCodeSpan(options.actions.customSourceLabel)}\``);
+    }
+  } else if (entity.source === 'sptids' || entity.kind === 'custom') {
     const srcLabel = options.actions?.customSourceLabel || '.sptids';
     badges.push(`\`${sanitizeCodeSpan(srcLabel)}\``);
   } else if (options.isSnapshot) {
@@ -147,6 +155,7 @@ export function formatHoverMarkdown(
     const actionLinks: string[] = [];
     if (
       options.actions.openRawJsonCommand &&
+      !isSelfId &&
       entity.source !== 'sptids' &&
       entity.kind !== 'custom'
     ) {
@@ -158,7 +167,7 @@ export function formatHoverMarkdown(
     } else if (
       options.actions.openRawJsonCommand &&
       options.actions.canJumpToCustomDeclaration &&
-      (entity.source === 'sptids' || entity.kind === 'custom')
+      (isSelfId || entity.source === 'sptids' || entity.kind === 'custom')
     ) {
       actionLinks.push(
         `[Go to Declaration](${encodeCommandUri(options.actions.openRawJsonCommand, [

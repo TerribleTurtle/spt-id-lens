@@ -228,7 +228,13 @@ async function runSptWorkspaceMatrix(
       : null
   );
 
-  // 2. Verify Status Sidebar tree items
+  // 2. Verify Status Sidebar tree items & Status Bar ready state
+  assert.equal(api.isStatusBarVisible(), true, 'Status Bar must be visible in SPT workspace');
+  assert.equal(
+    api.getStatusBarCommand(),
+    'sptIdLens._statusBarMenu',
+    'Ready-state Status Bar must open the internal QuickPick action menu'
+  );
   const statusItems = api.getStatusViewItems();
   const byId = new Map(statusItems.map((item) => [item.id, item]));
   assert.ok(byId.get('source'), 'Status view must include source node');
@@ -240,6 +246,32 @@ async function runSptWorkspaceMatrix(
   assert.equal(byId.get('inline-labels')?.description, 'Enabled');
   assert.equal(byId.get('installed-mods')?.description, 'Disabled');
   assert.ok(byId.get('action-scan-workspace'), 'Status view must include Scan Workspace row');
+  assert.equal(
+    byId.has('action-search'),
+    false,
+    'Search & Insert ID should live in Status view/title instead of a bottom tree row'
+  );
+  assert.equal(
+    byId.has('action-reload'),
+    false,
+    'Reload Database should live in Status view/title instead of a bottom tree row'
+  );
+  const toolsNode = byId.get('tools');
+  assert.ok(toolsNode, 'Status view must group secondary actions under Tools node');
+  assert.deepEqual(
+    toolsNode.children?.map((c) => c.id),
+    ['action-mongoid', 'action-export-sptids', 'action-copy-mcp-config']
+  );
+
+  // Clicking Custom IDs when 1 .sptids.jsonc is loaded opens it directly
+  const openedCustomUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    'sptIdLens._openCustomIds'
+  );
+  assert.ok(
+    openedCustomUri?.fsPath.toLowerCase().endsWith('.sptids.jsonc'),
+    `Expected _openCustomIds to open loaded .sptids.jsonc, got: ${openedCustomUri?.toString()}`
+  );
+  await vscode.window.showTextDocument(sampleDoc);
 
   // Toggle Installed Mods indexing on and back off via command + verify Status sidebar updates
   const modsEnabled = await vscode.commands.executeCommand<boolean | null>(
@@ -988,6 +1020,15 @@ async function runSptWorkspaceMatrix(
   );
   assert.deepEqual(hbPeek?.ids, ['100000000000000000000002']);
 
+  // Peek Descendants on a leaf item resolves its parent Node automatically
+  const sampleEditorForPeek = await vscode.window.showTextDocument(sampleDoc);
+  sampleEditorForPeek.selection = new vscode.Selection(1, 16, 1, 16);
+  const leafCursorPeek = await vscode.commands.executeCommand<
+    { parentId: string; count: number; ids: string[] } | undefined
+  >('sptIdLens.peekDescendants', { mode: 'list' });
+  assert.equal(leafCursorPeek?.parentId, '100000000000000000000001');
+  assert.deepEqual(leafCursorPeek?.ids, ['100000000000000000000002']);
+
   // Default Browser mode is Handbook Categories
   assert.equal(api.getBrowserTreeSnapshot().mode, 'handbook');
 
@@ -1082,6 +1123,33 @@ async function runSptWorkspaceMatrix(
   assert.equal(
     providerDocForDef.getText(selfDef0.range).toLowerCase(),
     'bbbb00000000000000000001'
+  );
+
+  // Hover & Go to Declaration for workspace self-ID in src/consumer.ts
+  await vscode.window.showTextDocument(consumerDoc);
+  const selfHoverMds = await waitFor(async () => {
+    const mds = await getHoverMarkdowns(
+      consumerDoc.uri,
+      new vscode.Position(selfRefLine, selfRefCol)
+    );
+    return mds.some((m) => m.value.includes('Workspace Self-ID')) ? mds : null;
+  });
+  const selfHoverMd = selfHoverMds.find((m) => m.value.includes('Workspace Self-ID'))!;
+  assert.ok(selfHoverMd.value.includes('provider.cs:1'));
+  assert.ok(selfHoverMd.value.includes('[Go to Declaration](command:sptIdLens.openRawJson?'));
+  assert.ok(selfHoverMd.value.includes('[Copy ID](command:sptIdLens._copyId?'));
+  assert.equal(selfHoverMd.value.includes('Inspect Raw JSON'), false);
+  assert.notEqual(selfHoverMd.isTrusted, true);
+  assert.ok(typeof selfHoverMd.isTrusted === 'object' && selfHoverMd.isTrusted !== null);
+  assert.deepEqual(selfHoverMd.isTrusted.enabledCommands, [CMD_OPEN_RAW_JSON, CMD_COPY_ID]);
+
+  const jumpedSelfUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON,
+    { id: 'bbbb00000000000000000001', kind: 'custom' }
+  );
+  assert.equal(
+    jumpedSelfUri?.fsPath.toLowerCase(),
+    join(wsRoot, 'src', 'provider.cs').toLowerCase()
   );
 
   // Re-focus rawItemDoc so we can verify live refresh when switching to snapshot mode below
@@ -1382,9 +1450,17 @@ async function runNonSptGlobalScenario(
     false,
     `Non-SPT workspace must remain quiet even with Global dataSource set; reasons=${wsState.reasons.join(', ')}`
   );
+  assert.equal(
+    api.isStatusBarVisible(),
+    false,
+    'Status Bar must stay hidden in non-SPT workspace before any editor with SPT IDs is opened'
+  );
 
   const appDoc = await vscode.workspace.openTextDocument(join(wsRoot, 'app.json'));
   await vscode.window.showTextDocument(appDoc);
+
+  // Opening an editor with a recognized SPT ID shows the Status Bar even outside an SPT workspace
+  await waitFor(() => (api.isStatusBarVisible() ? true : null));
 
   // Hover still works via Global dataSource
   const hoverText = await waitFor(async () => {
@@ -1392,6 +1468,16 @@ async function runNonSptGlobalScenario(
     return text.includes('Test Carbines Mk1') ? text : null;
   });
   assert.ok(hoverText.includes('Test Carbines Mk1'));
+
+  // Switching to an unrelated file with no recognized SPT IDs hides the Status Bar again
+  const plainDoc = await vscode.workspace.openTextDocument({
+    language: 'plaintext',
+    content: 'hello world without any ids\n',
+  });
+  await vscode.window.showTextDocument(plainDoc);
+  await waitFor(() => (!api.isStatusBarVisible() ? true : null));
+  await vscode.window.showTextDocument(appDoc);
+  await waitFor(() => (api.isStatusBarVisible() ? true : null));
 
   // Wait briefly and verify ZERO SPT ID Lens diagnostics are emitted
   await new Promise((r) => setTimeout(r, 800));

@@ -68,6 +68,7 @@ export class SptBrowserViewProvider
   private filter = '';
   private model: HierarchyBrowserModel | null = null;
   private modelDirty = true;
+  private cachedContainers: Array<{ entity: CompactEntity; leafCount: number }> | null = null;
   private treeView: vscode.TreeView<BrowserNode> | undefined;
   private visibilityListener: vscode.Disposable | undefined;
   private readonly pageLimits = new Map<string, number>();
@@ -160,6 +161,7 @@ export class SptBrowserViewProvider
 
   public invalidate(): void {
     this.modelDirty = true;
+    this.cachedContainers = null;
     this.pageLimits.clear();
     this.syncTreeViewChrome();
     this.emitter.fire(undefined);
@@ -210,6 +212,7 @@ export class SptBrowserViewProvider
     const index = this.client.getIndex();
     if (!index) {
       this.model = null;
+      this.cachedContainers = null;
       this.modelDirty = false;
       return null;
     }
@@ -219,9 +222,59 @@ export class SptBrowserViewProvider
         this.workspaceContext.getCustomEntities()
       );
       this.model = new HierarchyBrowserModel(combined);
+      this.cachedContainers = null;
       this.modelDirty = false;
     }
     return this.model;
+  }
+
+  public getContainerEntries(): readonly { entity: CompactEntity; leafCount: number }[] {
+    const model = this.getModel();
+    if (!model) {
+      return [];
+    }
+    if (this.cachedContainers) {
+      return this.cachedContainers;
+    }
+
+    const visited = new Set<string>();
+    const entries: Array<{ entity: CompactEntity; leafCount: number }> = [];
+    const walk = (nodes: readonly BrowserNode[]): void => {
+      for (const node of nodes) {
+        if (node.type !== 'entity' || !BULK_PARENT_KINDS.has(node.entity.kind)) {
+          continue;
+        }
+        if (visited.has(node.entity.id)) {
+          continue;
+        }
+        visited.add(node.entity.id);
+        if (node.leafCount > 0) {
+          entries.push({ entity: node.entity, leafCount: node.leafCount });
+        }
+        if (node.hasChildren) {
+          walk(model.getChildren(node, { offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
+        }
+      }
+    };
+
+    walk(model.getRoots({ mode: 'handbook', offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
+    walk(model.getRoots({ mode: 'nodes', offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
+
+    entries.sort((a, b) => {
+      if (a.entity.kind !== b.entity.kind) {
+        if (a.entity.kind === 'handbookCategory') {
+          return -1;
+        }
+        if (b.entity.kind === 'handbookCategory') {
+          return 1;
+        }
+      }
+      const nameCmp = a.entity.name.localeCompare(b.entity.name);
+      return nameCmp !== 0 ? nameCmp : a.entity.id.localeCompare(b.entity.id);
+    });
+
+    this.cachedContainers = entries;
+    return entries;
   }
 
   public getTreeItem(element: BrowserNode): vscode.TreeItem {
@@ -513,21 +566,50 @@ export async function runBrowserBulkInsert(
   return descendants.length;
 }
 
-function extractParentIdFromArg(arg?: unknown): string | null {
+function extractExplicitParentId(arg?: unknown): string | null {
+  if (arg instanceof vscode.Uri) {
+    return null;
+  }
   if (typeof arg === 'string') {
     return normalizeMongoId(arg);
   }
-  if (arg && typeof arg === 'object') {
-    if ('id' in arg && typeof arg.id === 'string') {
-      return normalizeMongoId(arg.id);
+  if (arg && typeof arg === 'object' && 'id' in arg && typeof arg.id === 'string') {
+    return normalizeMongoId(arg.id);
+  }
+  return null;
+}
+
+function extractCursorId(): string | null {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) {
+    return null;
+  }
+  const pos = editor.selection.active;
+  const tok = extractMongoIdAtColumn(editor.document.lineAt(pos.line).text, pos.character);
+  return tok?.id ?? null;
+}
+
+function resolveContainerParentId(
+  model: HierarchyBrowserModel,
+  candidateId: string
+): string | null {
+  const entity = model.getEntity(candidateId);
+  if (!entity) {
+    return null;
+  }
+  if (BULK_PARENT_KINDS.has(entity.kind)) {
+    return entity.id;
+  }
+  if (entity.parentId) {
+    const parent = model.getEntity(entity.parentId);
+    if (parent && BULK_PARENT_KINDS.has(parent.kind)) {
+      return parent.id;
     }
   }
-  const editor = vscode.window.activeTextEditor;
-  if (editor) {
-    const pos = editor.selection.active;
-    const tok = extractMongoIdAtColumn(editor.document.lineAt(pos.line).text, pos.character);
-    if (tok) {
-      return tok.id;
+  if (entity.handbookCategoryId) {
+    const hbParent = model.getEntity(entity.handbookCategoryId);
+    if (hbParent && BULK_PARENT_KINDS.has(hbParent.kind)) {
+      return hbParent.id;
     }
   }
   return null;
@@ -535,7 +617,7 @@ function extractParentIdFromArg(arg?: unknown): string | null {
 
 export async function runPeekDescendants(
   browserView: SptBrowserViewProvider,
-  arg?: string | PeekDescendantsArgs | BrowserNode
+  arg?: string | PeekDescendantsArgs | BrowserNode | vscode.Uri
 ): Promise<PeekDescendantsListResult | undefined> {
   const model = browserView.getModel();
   if (!model) {
@@ -543,26 +625,60 @@ export async function runPeekDescendants(
     return undefined;
   }
 
-  const parentId = extractParentIdFromArg(arg);
-  if (!parentId) {
-    void vscode.window.showInformationMessage(
-      'SPT ID Lens: Place the cursor on a Node or Handbook Category ID to peek descendants.'
-    );
-    return undefined;
-  }
-
-  const parentEntity = model.getEntity(parentId);
-  const parentName = parentEntity?.name ?? parentId;
-  const descendants = model.getDescendants(parentId);
-
   const mode =
     arg &&
+    !(arg instanceof vscode.Uri) &&
     typeof arg === 'object' &&
     !('type' in arg) &&
     'mode' in arg &&
     (arg.mode === 'pick' || arg.mode === 'insertAll' || arg.mode === 'list')
       ? arg.mode
       : 'pick';
+
+  const explicitId = extractExplicitParentId(arg);
+  let parentId: string | null = null;
+  if (explicitId) {
+    parentId = resolveContainerParentId(model, explicitId) ?? explicitId;
+  } else {
+    const cursorId = extractCursorId();
+    if (cursorId) {
+      parentId = resolveContainerParentId(model, cursorId);
+    }
+  }
+
+  if (!parentId) {
+    if (mode !== 'pick') {
+      return undefined;
+    }
+    const containers = browserView.getContainerEntries();
+    if (containers.length === 0) {
+      void vscode.window.showInformationMessage(
+        'SPT ID Lens: No Template Nodes or Handbook Categories with items are available.'
+      );
+      return undefined;
+    }
+    const picked = await vscode.window.showQuickPick(
+      containers.map(({ entity, leafCount }) => ({
+        label: entity.name,
+        description: `${ENTITY_KIND_LABELS[entity.kind] ?? entity.kind} · ${leafCount.toLocaleString('en-US')} items · ${entity.id}`,
+        detail: entity.parentName ? `Parent: ${entity.parentName}` : undefined,
+        entity,
+      })),
+      {
+        title: 'SPT ID Lens: Peek Descendants',
+        placeHolder: 'Pick a Handbook Category or Template Node to inspect its descendants',
+        matchOnDescription: true,
+      }
+    );
+    if (!picked) {
+      return undefined;
+    }
+    parentId = picked.entity.id;
+  }
+
+  const parentEntity = model.getEntity(parentId);
+  const parentName = parentEntity?.name ?? parentId;
+  const descendants = model.getDescendants(parentId);
 
   if (mode === 'list') {
     return {

@@ -18,6 +18,7 @@ import {
   ENTITY_KIND_LABELS,
   type CompactEntity,
   type EntityKind,
+  type EntityLocation,
   type ExtractRawEntityHint,
 } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
@@ -110,20 +111,79 @@ export class RawEntityContentProvider
   }
 }
 
+async function openEntityLocation(loc: EntityLocation): Promise<vscode.Uri> {
+  const targetUri = vscode.Uri.file(loc.filePath);
+  const targetDoc = await vscode.workspace.openTextDocument(targetUri);
+  const selection = new vscode.Range(loc.line, loc.startCol, loc.line, loc.endCol);
+  await vscode.window.showTextDocument(targetDoc, {
+    preview: true,
+    preserveFocus: false,
+    selection,
+  });
+  return targetDoc.uri;
+}
+
+function normalizePathCompare(filePath: string): string {
+  const norm = filePath.replace(/\\/g, '/');
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
+
+async function openSelfIdDeclaration(
+  selfLocs: readonly EntityLocation[]
+): Promise<vscode.Uri | undefined> {
+  if (selfLocs.length === 0) {
+    return undefined;
+  }
+  if (selfLocs.length === 1) {
+    return openEntityLocation(selfLocs[0]!);
+  }
+
+  let candidates = selfLocs;
+  const activeEditor = vscode.window.activeTextEditor;
+  if (activeEditor && activeEditor.document.uri.scheme === 'file') {
+    const curPath = normalizePathCompare(activeEditor.document.uri.fsPath);
+    const curPos = activeEditor.selection.active;
+    const filtered = selfLocs.filter(
+      (loc) =>
+        !(
+          normalizePathCompare(loc.filePath) === curPath &&
+          loc.line === curPos.line &&
+          curPos.character >= loc.startCol &&
+          curPos.character <= loc.endCol
+        )
+    );
+    if (filtered.length > 0) {
+      candidates = filtered;
+    }
+  }
+
+  if (candidates.length === 1) {
+    return openEntityLocation(candidates[0]!);
+  }
+
+  const picked = await vscode.window.showQuickPick(
+    candidates.map((loc) => ({
+      label: `${vscode.workspace.asRelativePath(loc.filePath, false).replace(/\\/g, '/')}:${loc.line + 1}`,
+      detail: loc.filePath,
+      loc,
+    })),
+    {
+      title: 'SPT ID Lens: Go to Self-ID Declaration',
+      placeHolder: 'Pick a workspace declaration to open',
+    }
+  );
+  if (!picked) {
+    return undefined;
+  }
+  return openEntityLocation(picked.loc);
+}
+
 export async function runOpenRawJson(
   client: IndexClient,
   workspaceContext: WorkspaceContext,
   arg?: string | OpenRawJsonArgs,
   kindArg?: EntityKind
 ): Promise<vscode.Uri | undefined> {
-  const index = client.getIndex();
-  if (!index) {
-    void vscode.window.showInformationMessage(
-      'SPT ID Lens: Select a data source first to inspect raw SPT JSON.'
-    );
-    return undefined;
-  }
-
   const rawArg = arg instanceof vscode.Uri ? undefined : arg;
   let rawId: string | undefined;
   let explicitKind: EntityKind | undefined;
@@ -144,6 +204,23 @@ export async function runOpenRawJson(
   }
 
   let normalizedId = normalizeMongoId(rawId);
+  const index = client.getIndex();
+  if (!index) {
+    if (normalizedId) {
+      const customLoc = workspaceContext.getCustomEntityLocation(normalizedId);
+      if (customLoc) {
+        return openEntityLocation(customLoc);
+      }
+      const selfLocs = workspaceContext.getSelfIdLocations(normalizedId);
+      if (selfLocs.length > 0) {
+        return openSelfIdDeclaration(selfLocs);
+      }
+    }
+    void vscode.window.showInformationMessage(
+      'SPT ID Lens: Select a data source first to inspect raw SPT JSON.'
+    );
+    return undefined;
+  }
   if (!normalizedId && rawArg === undefined) {
     const allEntities = collectCombinedEntities(index, workspaceContext.getCustomEntities());
     const parentChildrenMap = buildParentChildrenMap(allEntities);
@@ -227,25 +304,16 @@ export async function runOpenRawJson(
     if (workspaceContext.getCustomEntity(normalizedId)) {
       const customLoc = workspaceContext.getCustomEntityLocation(normalizedId);
       if (customLoc) {
-        const targetUri = vscode.Uri.file(customLoc.filePath);
-        const targetDoc = await vscode.workspace.openTextDocument(targetUri);
-        const selection = new vscode.Range(
-          customLoc.line,
-          customLoc.startCol,
-          customLoc.line,
-          customLoc.endCol
-        );
-        await vscode.window.showTextDocument(targetDoc, {
-          preview: true,
-          preserveFocus: false,
-          selection,
-        });
-        return targetDoc.uri;
+        return openEntityLocation(customLoc);
       }
       void vscode.window.showInformationMessage(
         `SPT ID Lens: "${normalizedId}" is a custom entry with no vanilla SPT JSON.`
       );
     } else {
+      const selfLocs = workspaceContext.getSelfIdLocations(normalizedId);
+      if (selfLocs.length > 0) {
+        return openSelfIdDeclaration(selfLocs);
+      }
       void vscode.window.showInformationMessage(
         `SPT ID Lens: "${normalizedId}" was not found in the loaded SPT database.`
       );

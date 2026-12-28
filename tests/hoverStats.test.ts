@@ -966,6 +966,29 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     );
     expect(custMd).toContain('**Parent:** Body (`5cc0868e14c02e000c6bea68`)');
 
+    // Workspace self-ID hover renders Workspace Self-ID badge, source file:line badge, and Go to Declaration
+    const selfMd = formatHoverMarkdown(
+      {
+        id: 'bbbb00000000000000000001',
+        kind: 'custom',
+        name: 'Workspace Self-ID',
+      },
+      {
+        actions: {
+          openRawJsonCommand: 'sptIdLens.openRawJson',
+          copyIdCommand: 'sptIdLens._copyId',
+          customSourceLabel: 'src/provider.cs:1',
+          canJumpToCustomDeclaration: true,
+          isSelfId: true,
+        },
+      }
+    );
+    expect(selfMd).toContain('`Workspace Self-ID` · `bbbb00000000000000000001` · `src/provider.cs:1`');
+    expect(selfMd).not.toContain('Custom (.sptids)');
+    expect(selfMd).toContain('[Go to Declaration](command:sptIdLens.openRawJson?');
+    expect(selfMd).toContain('[Copy ID](command:sptIdLens._copyId?');
+    expect(selfMd).not.toContain('Inspect Raw JSON');
+
     // String-encoded productionTime parses cleanly for live/snapshot parity
     const strRecipeMeta = buildHideoutRecipeHoverMeta({ productionTime: '3600' });
     expect(strRecipeMeta['Craft Time']).toBe('1h');

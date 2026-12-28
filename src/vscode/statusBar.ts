@@ -1,20 +1,23 @@
 import * as vscode from 'vscode';
-import { formatInstallLabel } from '../core/paths.js';
+import { formatInstallLabel, formatLocaleDisplayName } from '../core/paths.js';
 import type { IndexClient } from './indexClient.js';
-import { formatSourceOriginHint } from './onboarding.js';
+import { formatSourceOriginHint, readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
+
+export const INTERNAL_CMD_STATUS_BAR_MENU = 'sptIdLens._statusBarMenu';
 
 export class SptStatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
   private readonly disposables: vscode.Disposable[] = [];
+  private visible = false;
+  private currentCommand: string | undefined = 'sptIdLens.selectDataSource';
 
   public constructor(
     private readonly client: IndexClient,
     private readonly workspaceContext: WorkspaceContext
   ) {
     this.item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-    this.item.command = 'sptIdLens.selectDataSource';
-    this.item.show();
+    this.item.command = this.currentCommand;
 
     this.disposables.push(
       this.item,
@@ -25,19 +28,46 @@ export class SptStatusBar implements vscode.Disposable {
     this.update();
   }
 
+  public setVisible(visible: boolean): void {
+    if (this.visible === visible) {
+      return;
+    }
+    this.visible = visible;
+    if (visible) {
+      this.update();
+      this.item.show();
+    } else {
+      this.item.hide();
+    }
+  }
+
+  public isVisible(): boolean {
+    return this.visible;
+  }
+
+  public getCommand(): string | undefined {
+    return this.currentCommand;
+  }
+
   public update(): void {
     const status = this.client.getStatus();
     if (status.state === 'unconfigured') {
+      this.currentCommand = 'sptIdLens.selectDataSource';
+      this.item.command = this.currentCommand;
       this.item.text = '$(database) SPT: Select Data Source';
       this.item.tooltip = 'Click to choose an SPT_Data directory or .json.gz snapshot';
       return;
     }
     if (status.state === 'loading') {
+      this.currentCommand = 'sptIdLens.selectDataSource';
+      this.item.command = this.currentCommand;
       this.item.text = '$(sync~spin) SPT: Indexing...';
       this.item.tooltip = `Indexing ${status.sourcePath}`;
       return;
     }
     if (status.state === 'error') {
+      this.currentCommand = 'sptIdLens.selectDataSource';
+      this.item.command = this.currentCommand;
       this.item.text = '$(error) SPT: Load Error';
       this.item.tooltip = status.message;
       return;
@@ -49,6 +79,8 @@ export class SptStatusBar implements vscode.Disposable {
     const originHint = formatSourceOriginHint(this.client.getSourceOrigin());
     const badge =
       s.source.kind === 'snapshot' ? 'Snapshot (en)' : s.locale;
+    this.currentCommand = INTERNAL_CMD_STATUS_BAR_MENU;
+    this.item.command = this.currentCommand;
     this.item.text = `$(database) SPT: ${s.entityCount.toLocaleString('en-US')} IDs (${badge})`;
 
     const lines = [
@@ -62,7 +94,7 @@ export class SptStatusBar implements vscode.Disposable {
     }
     lines.push(
       `Diagnostics: ${this.workspaceContext.isSptWorkspace() ? 'Active (SPT workspace)' : 'Quiet (non-SPT workspace)'}`,
-      'Click to switch SPT data source'
+      'Click for SPT ID Lens actions'
     );
     this.item.tooltip = lines.join('\n');
   }
@@ -72,4 +104,93 @@ export class SptStatusBar implements vscode.Disposable {
       d.dispose();
     }
   }
+}
+
+interface StatusBarActionItem extends vscode.QuickPickItem {
+  commandId: string;
+}
+
+export async function runStatusBarMenu(
+  client: IndexClient,
+  workspaceContext: WorkspaceContext
+): Promise<void> {
+  const status = client.getStatus();
+  if (status.state !== 'ready') {
+    await vscode.commands.executeCommand('sptIdLens.selectDataSource');
+    return;
+  }
+
+  const s = status.index.summary;
+  const settings = readSettings();
+  const isSnapshot = s.source.kind === 'snapshot';
+  const isTrusted = vscode.workspace.isTrusted;
+  const installLabel = formatInstallLabel(s.source.rootPath);
+  const friendlyLocale = formatLocaleDisplayName(s.locale);
+  const localeDesc = isSnapshot
+    ? 'en (snapshot)'
+    : friendlyLocale
+      ? `${friendlyLocale} (${s.locale})`
+      : s.locale;
+
+  const items: StatusBarActionItem[] = [
+    {
+      label: '$(search) Search & Insert ID',
+      description: 'Quick Search across items, quests, traders, and custom IDs',
+      commandId: 'sptIdLens.quickSearch',
+    },
+    {
+      label: '$(list-tree) Browse Categories',
+      description: 'Open Handbook Categories, Template Nodes, and Entity Kinds',
+      commandId: 'sptIdLens.browseCategories',
+    },
+    {
+      label: '$(database) Select Data Source',
+      description: isSnapshot ? 'Snapshot (en)' : installLabel,
+      commandId: 'sptIdLens.selectDataSource',
+    },
+    {
+      label: '$(globe) Select Locale',
+      description: localeDesc,
+      commandId: 'sptIdLens.selectLocale',
+    },
+    {
+      label: '$(symbol-text) Toggle Inline Labels',
+      description: settings.inlineLabelsEnabled ? 'Enabled' : 'Disabled',
+      commandId: 'sptIdLens.toggleInlineLabels',
+    },
+    {
+      label: '$(package) Toggle Installed Mods Indexing',
+      description: !isTrusted
+        ? 'Restricted Mode'
+        : isSnapshot
+          ? 'Unavailable (snapshot)'
+          : settings.indexInstalledMods
+            ? 'Enabled'
+            : 'Disabled',
+      commandId: 'sptIdLens.toggleIndexInstalledMods',
+    },
+  ];
+
+  if (workspaceContext.isSptWorkspace()) {
+    items.push({
+      label: '$(checklist) Scan Workspace for Unknown IDs',
+      description: 'Scan all mod files in workspace',
+      commandId: 'sptIdLens.scanWorkspace',
+    });
+  }
+
+  items.push({
+    label: '$(refresh) Reload Database',
+    description: 'Rebuild index from disk',
+    commandId: 'sptIdLens.reloadDatabase',
+  });
+
+  const picked = await vscode.window.showQuickPick(items, {
+    title: 'SPT ID Lens',
+    placeHolder: `${installLabel} · ${s.entityCount.toLocaleString('en-US')} IDs (${isSnapshot ? 'Snapshot' : s.locale})`,
+  });
+  if (!picked) {
+    return;
+  }
+  await vscode.commands.executeCommand(picked.commandId);
 }

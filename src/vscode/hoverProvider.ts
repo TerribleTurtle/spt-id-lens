@@ -11,6 +11,8 @@ export type EntityLookup = (id: string) => {
   isSnapshot: boolean;
   locale: string;
   customLocation?: EntityLocation;
+  selfIdLocations?: readonly EntityLocation[];
+  isSelfId?: boolean;
 } | null;
 
 function formatCustomSourceLabel(filePath: string): string {
@@ -20,6 +22,13 @@ function formatCustomSourceLabel(filePath: string): string {
     return `user/mods/${modsMatch[1]}`;
   }
   return basename(filePath) || '.sptids';
+}
+
+function formatSelfIdSourceLabel(locations: readonly EntityLocation[]): string {
+  const first = locations[0]!;
+  const rel = vscode.workspace.asRelativePath(first.filePath, false).replace(/\\/g, '/');
+  const base = `${rel}:${first.line + 1}`;
+  return locations.length > 1 ? `${base} (+${locations.length - 1})` : base;
 }
 
 export class SptHoverProvider implements vscode.HoverProvider {
@@ -50,17 +59,21 @@ export class SptHoverProvider implements vscode.HoverProvider {
         : null;
     const parentVanilla =
       parentFound &&
+      !parentFound.isSelfId &&
       parentFound.entity.source !== 'sptids' &&
       parentFound.entity.kind !== 'custom'
         ? parentFound.entity
         : undefined;
 
+    const isSelfId = Boolean(found.isSelfId);
     const isCustom =
-      found.entity.source === 'sptids' || found.entity.kind === 'custom';
+      isSelfId || found.entity.source === 'sptids' || found.entity.kind === 'custom';
     const canInspectRaw = !isCustom;
-    const canJumpToCustomDeclaration = isCustom && found.customLocation !== undefined;
+    const canJumpToCustomDeclaration = isSelfId
+      ? Boolean(found.selfIdLocations && found.selfIdLocations.length > 0)
+      : isCustom && found.customLocation !== undefined;
     const canInspectParent = parentVanilla !== undefined;
-    const canPeekDescendants = BULK_PARENT_KINDS.has(found.entity.kind);
+    const canPeekDescendants = !isSelfId && BULK_PARENT_KINDS.has(found.entity.kind);
 
     const enabledCommands: string[] = [];
     if (canInspectRaw || canJumpToCustomDeclaration || canInspectParent) {
@@ -70,6 +83,13 @@ export class SptHoverProvider implements vscode.HoverProvider {
     if (canPeekDescendants) {
       enabledCommands.push(CMD_PEEK_DESCENDANTS);
     }
+
+    const customSourceLabel =
+      isSelfId && found.selfIdLocations && found.selfIdLocations.length > 0
+        ? formatSelfIdSourceLabel(found.selfIdLocations)
+        : isCustom && found.customLocation
+          ? formatCustomSourceLabel(found.customLocation.filePath)
+          : undefined;
 
     const md = new vscode.MarkdownString(
       formatHoverMarkdown(found.entity, {
@@ -83,11 +103,9 @@ export class SptHoverProvider implements vscode.HoverProvider {
           copyIdCommand: INTERNAL_CMD_COPY_ID,
           peekDescendantsCommand: canPeekDescendants ? CMD_PEEK_DESCENDANTS : undefined,
           parentEntity: parentVanilla,
-          customSourceLabel:
-            isCustom && found.customLocation
-              ? formatCustomSourceLabel(found.customLocation.filePath)
-              : undefined,
+          customSourceLabel,
           canJumpToCustomDeclaration,
+          isSelfId,
         },
       })
     );

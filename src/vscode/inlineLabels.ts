@@ -63,6 +63,10 @@ export class InlineLabelsController implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly strippedDocCache = new Map<string, CachedStrippedDoc>();
   private readonly appliedLabelsByUri = new Map<string, readonly InlineLabelDecoration[]>();
+  private readonly recognizedIdsByUri = new Map<string, boolean>();
+  private readonly recognizedIdsEmitter = new vscode.EventEmitter<void>();
+  public readonly onDidChangeRecognizedIds: vscode.Event<void> =
+    this.recognizedIdsEmitter.event;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
   public constructor(
@@ -80,6 +84,7 @@ export class InlineLabelsController implements vscode.Disposable {
 
     this.disposables.push(
       this.decorationType,
+      this.recognizedIdsEmitter,
       this.client.onDidChangeStatus(() => this.scheduleUpdateAll()),
       this.workspaceContext.onDidChange(() => this.scheduleUpdateAll()),
       vscode.window.onDidChangeActiveTextEditor(() => this.scheduleUpdateAll()),
@@ -99,6 +104,7 @@ export class InlineLabelsController implements vscode.Disposable {
         const key = doc.uri.toString();
         this.strippedDocCache.delete(key);
         this.appliedLabelsByUri.delete(key);
+        this.recognizedIdsByUri.delete(key);
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('sptIdLens.inlineLabels.enabled')) {
@@ -161,8 +167,15 @@ export class InlineLabelsController implements vscode.Disposable {
   public updateVisibleEditors(): void {
     const index = this.client.getIndex();
     const hasCustom = this.workspaceContext.getCustomEntities().size > 0;
+    const activeEditor = vscode.window.activeTextEditor;
+    const activeKey = activeEditor?.document.uri.toString();
+    const prevActiveHasIds = activeKey ? (this.recognizedIdsByUri.get(activeKey) ?? false) : false;
     const visibleKeys = new Set<string>();
+    const nextRecognizedByUri = new Map<string, boolean>();
     let anyEnabled = false;
+
+    const lookup = (id: string): CompactEntity | undefined =>
+      index?.get(id) ?? this.workspaceContext.getCustomEntity(id);
 
     for (const editor of vscode.window.visibleTextEditors) {
       const doc = editor.document;
@@ -172,17 +185,19 @@ export class InlineLabelsController implements vscode.Disposable {
       if (settings.inlineLabelsEnabled) {
         anyEnabled = true;
       }
-      if (!settings.inlineLabelsEnabled || (!index && !hasCustom)) {
+
+      const supportedScheme =
+        doc.uri.scheme === 'file' ||
+        doc.uri.scheme === 'untitled' ||
+        doc.uri.scheme === RAW_ENTITY_SCHEME;
+
+      if (!supportedScheme || (!index && !hasCustom)) {
         editor.setDecorations(this.decorationType, []);
         this.appliedLabelsByUri.delete(docKey);
         continue;
       }
 
-      if (
-        doc.uri.scheme !== 'file' &&
-        doc.uri.scheme !== 'untitled' &&
-        doc.uri.scheme !== RAW_ENTITY_SCHEME
-      ) {
+      if (!settings.inlineLabelsEnabled && editor !== activeEditor) {
         editor.setDecorations(this.decorationType, []);
         this.appliedLabelsByUri.delete(docKey);
         continue;
@@ -192,10 +207,6 @@ export class InlineLabelsController implements vscode.Disposable {
         startLine: r.start.line,
         endLine: r.end.line,
       }));
-
-      const lookup = (id: string): CompactEntity | undefined =>
-        index?.get(id) ?? this.workspaceContext.getCustomEntity(id);
-
       const ext = resolveDocumentScanExt(doc);
       const stripComments = shouldStripCommentsForInlineLabels(ext, doc.languageId);
       const strippedLines = this.getStrippedLinesForDocument(doc, ext, stripComments);
@@ -207,6 +218,16 @@ export class InlineLabelsController implements vscode.Disposable {
         visibleRanges,
         lookup,
       });
+
+      if (labels.length > 0) {
+        nextRecognizedByUri.set(docKey, true);
+      }
+
+      if (!settings.inlineLabelsEnabled) {
+        editor.setDecorations(this.decorationType, []);
+        this.appliedLabelsByUri.delete(docKey);
+        continue;
+      }
 
       const options: vscode.DecorationOptions[] = labels.map((item) => {
         let endCol = item.endCol;
@@ -239,10 +260,27 @@ export class InlineLabelsController implements vscode.Disposable {
       }
     }
 
+    this.recognizedIdsByUri.clear();
+    for (const [key, val] of nextRecognizedByUri) {
+      this.recognizedIdsByUri.set(key, val);
+    }
+
     if (!anyEnabled) {
-      this.strippedDocCache.clear();
       this.appliedLabelsByUri.clear();
     }
+
+    const nextActiveHasIds = activeKey ? (this.recognizedIdsByUri.get(activeKey) ?? false) : false;
+    if (nextActiveHasIds !== prevActiveHasIds) {
+      this.recognizedIdsEmitter.fire();
+    }
+  }
+
+  public hasRecognizedIds(uri?: vscode.Uri): boolean {
+    const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (!target) {
+      return false;
+    }
+    return this.recognizedIdsByUri.get(target.toString()) ?? false;
   }
 
   public getAppliedLabels(uri?: vscode.Uri): readonly InlineLabelDecoration[] {
@@ -261,6 +299,7 @@ export class InlineLabelsController implements vscode.Disposable {
     }
     this.strippedDocCache.clear();
     this.appliedLabelsByUri.clear();
+    this.recognizedIdsByUri.clear();
     for (const d of this.disposables) {
       d.dispose();
     }
