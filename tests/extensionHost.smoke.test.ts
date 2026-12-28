@@ -79,20 +79,27 @@ async function assertCoreSmoke(
   api: SptIdLensApi,
   wsRoot: string
 ): Promise<vscode.TextDocument> {
-  // 1. Verify all 9 commands are registered
+  // 1. Verify all 20 contributed commands from package.json are registered
   const commands = await vscode.commands.getCommands(true);
-  const expectedCommands = [
-    'sptIdLens.selectDataSource',
-    'sptIdLens.selectLocale',
-    'sptIdLens.reloadDatabase',
-    'sptIdLens.toggleInlineLabels',
-    'sptIdLens.toggleIndexInstalledMods',
-    'sptIdLens.quickSearch',
-    'sptIdLens.generateMongoId',
-    'sptIdLens.copySelectionWithNames',
-    'sptIdLens.scanWorkspace',
-    'sptIdLens.openRawJson',
-  ];
+  const rawPkg: unknown = ext.packageJSON;
+  const rawContributes =
+    typeof rawPkg === 'object' && rawPkg !== null && 'contributes' in rawPkg
+      ? rawPkg.contributes
+      : undefined;
+  const rawCommands =
+    typeof rawContributes === 'object' &&
+    rawContributes !== null &&
+    'commands' in rawContributes &&
+    Array.isArray(rawContributes.commands)
+      ? rawContributes.commands
+      : [];
+  const expectedCommands: string[] = [];
+  for (const entry of rawCommands) {
+    if (typeof entry === 'object' && entry !== null && 'command' in entry && typeof entry.command === 'string') {
+      expectedCommands.push(entry.command);
+    }
+  }
+  assert.equal(expectedCommands.length, 20, `Expected 20 contributed commands, got ${expectedCommands.length}`);
   for (const cmd of expectedCommands) {
     assert.ok(commands.includes(cmd), `Command not registered: ${cmd}`);
   }
@@ -1042,7 +1049,24 @@ async function runSptWorkspaceMatrix(
   assert.equal(leafCursorPeek?.parentId, '100000000000000000000001');
   assert.deepEqual(leafCursorPeek?.ids, ['100000000000000000000002']);
 
-  // Default Browser mode is Handbook Categories
+  // Default Browser mode is Handbook Categories; exercise mode/filter/clear commands
+  assert.equal(api.getBrowserTreeSnapshot().mode, 'handbook');
+  assert.equal(
+    await vscode.commands.executeCommand<string>('sptIdLens.browserSwitchMode', 'nodes'),
+    'nodes'
+  );
+  assert.equal(api.getBrowserTreeSnapshot().mode, 'nodes');
+  assert.equal(
+    await vscode.commands.executeCommand<string>('sptIdLens.browserFilter', 'Carbines'),
+    'Carbines'
+  );
+  assert.equal(api.getBrowserTreeSnapshot().filter, 'Carbines');
+  await vscode.commands.executeCommand('sptIdLens.browserClearFilter');
+  assert.equal(api.getBrowserTreeSnapshot().filter, '');
+  assert.equal(
+    await vscode.commands.executeCommand<string>('sptIdLens.browserSwitchMode', 'handbook'),
+    'handbook'
+  );
   assert.equal(api.getBrowserTreeSnapshot().mode, 'handbook');
 
   // Phase 5: Copy MCP Server Config produces valid JSON pointing to bundled dist/mcp-server.js
@@ -1649,14 +1673,29 @@ async function runVsixBlackboxScenario(
 
   const sampleDoc = await assertCoreSmoke(ext, api, wsRoot);
 
-  // Verify virtual spt-id-lens:// raw JSON viewer works inside the packaged .vsix
-  const vsixRawUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
-    CMD_OPEN_RAW_JSON,
-    { id: '100000000000000000000002', kind: 'item' }
+  // Verify copyMcpConfig resolves an existing bundled dist/mcp-server.js inside the installed .vsix
+  const vsixMcpJson = await vscode.commands.executeCommand<string>('sptIdLens.copyMcpConfig');
+  assert.ok(vsixMcpJson, 'copyMcpConfig must return config JSON in installed VSIX');
+  const parsedVsixMcp: unknown = JSON.parse(vsixMcpJson);
+  const mcpServers =
+    typeof parsedVsixMcp === 'object' && parsedVsixMcp !== null && 'mcpServers' in parsedVsixMcp
+      ? parsedVsixMcp.mcpServers
+      : undefined;
+  const sptEntry =
+    typeof mcpServers === 'object' && mcpServers !== null && 'spt-id-lens' in mcpServers
+      ? mcpServers['spt-id-lens']
+      : undefined;
+  const sptArgs =
+    typeof sptEntry === 'object' && sptEntry !== null && 'args' in sptEntry && Array.isArray(sptEntry.args)
+      ? sptEntry.args
+      : [];
+  const mcpServerArg = typeof sptArgs[0] === 'string' ? sptArgs[0] : undefined;
+  assert.ok(mcpServerArg, 'copyMcpConfig must include dist/mcp-server.js path');
+  assert.equal(existsSync(mcpServerArg), true, `Installed VSIX mcp-server.js missing: ${mcpServerArg}`);
+  assert.ok(
+    normalize(mcpServerArg).toLowerCase().startsWith(normExpectedDir),
+    `Expected copyMcpConfig server path under "${expectedExtDir}", got "${mcpServerArg}"`
   );
-  assert.equal(vsixRawUri?.toString(), 'spt-id-lens://entity/item/100000000000000000000002.jsonc');
-  const vsixRawDoc = await vscode.workspace.openTextDocument(vsixRawUri!);
-  assert.ok(vsixRawDoc.getText().includes('"Synthetic_Rifle"'));
   await vscode.window.showTextDocument(sampleDoc);
 
   // Execute Quick Fix in black-box VSIX and verify 0 JSON schema warnings via bundled schema

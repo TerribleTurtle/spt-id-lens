@@ -33,20 +33,37 @@ function makeEntity(
 }
 
 describe('MongoId generator', () => {
-  it('generates valid, unique, monotonically increasing 24-hex lowercase MongoIds', () => {
+  it('generates valid, unique 24-hex lowercase MongoIds with exact 24-bit modular counter progression', () => {
     const fixedTime = 1_750_000_000_000;
+    const expectedTimestampHex = ((Math.floor(fixedTime / 1000) >>> 0)).toString(16).padStart(8, '0');
     const seen = new Set<string>();
-    let prev = '';
+    let expectedRandomHex = '';
+    let prevCounter: number | null = null;
+
     for (let i = 0; i < 500; i++) {
       const id = generateMongoId(fixedTime);
       expect(id).toMatch(/^[0-9a-f]{24}$/);
       expect(seen.has(id)).toBe(false);
       seen.add(id);
-      if (prev.length > 0) {
-        expect(id > prev).toBe(true);
+
+      expect(id.slice(0, 8)).toBe(expectedTimestampHex);
+      if (expectedRandomHex.length === 0) {
+        expectedRandomHex = id.slice(8, 18);
+      } else {
+        expect(id.slice(8, 18)).toBe(expectedRandomHex);
       }
-      prev = id;
+
+      const currCounter = Number.parseInt(id.slice(18, 24), 16);
+      if (prevCounter !== null) {
+        expect(currCounter).toBe((prevCounter + 1) & 0xffffff);
+      }
+      prevCounter = currCounter;
     }
+
+    const id1 = generateMongoId(fixedTime);
+    const id2 = generateMongoId(fixedTime + 1000);
+    expect(id2 > id1).toBe(true);
+    expect(Number.parseInt(id2.slice(0, 8), 16)).toBe(Number.parseInt(id1.slice(0, 8), 16) + 1);
   });
 });
 

@@ -20,6 +20,8 @@ interface MockFsState {
   unreadableSymlinks: Set<string>;
   realpathOverrides: Map<string, string>;
   existingDirs: Set<string>;
+  existingFiles: Set<string>;
+  fileContents: Map<string, string>;
   dirEntries: Map<string, MockDirent[]>;
   statCalls: string[];
   lstatCalls: string[];
@@ -34,6 +36,8 @@ const mockState: MockFsState = {
   unreadableSymlinks: new Set(),
   realpathOverrides: new Map(),
   existingDirs: new Set(),
+  existingFiles: new Set(),
+  fileContents: new Map(),
   dirEntries: new Map(),
   statCalls: [],
   lstatCalls: [],
@@ -70,10 +74,18 @@ vi.mock('node:fs', async () => {
       if (mockState.existingDirs.has(key)) {
         return makeStats({ dir: true });
       }
+      if (mockState.existingFiles.has(key)) {
+        return makeStats({ file: true });
+      }
       return actual.lstatSync(p);
     },
     readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
-      mockState.readFileCalls.push(String(args[0]));
+      const target = String(args[0]);
+      mockState.readFileCalls.push(target);
+      const mockContent = mockState.fileContents.get(normKey(target));
+      if (mockContent !== undefined) {
+        return mockContent;
+      }
       return actual.readFileSync(...args);
     },
     readlinkSync: (p: string) => {
@@ -94,6 +106,9 @@ vi.mock('node:fs', async () => {
       if (override !== undefined) {
         return override;
       }
+      if (mockState.existingDirs.has(key) || mockState.existingFiles.has(key)) {
+        return resolve(p);
+      }
       return actual.realpathSync(p);
     },
     statSync: (p: string) => {
@@ -102,12 +117,19 @@ vi.mock('node:fs', async () => {
       if (mockState.existingDirs.has(key)) {
         return makeStats({ dir: true });
       }
+      if (mockState.existingFiles.has(key)) {
+        return makeStats({ file: true });
+      }
       return actual.statSync(p);
     },
     existsSync: (p: string) => {
       mockState.existsCalls.push(p);
       const key = normKey(p);
-      if (mockState.existingDirs.has(key) || mockState.symlinkTargets.has(key)) {
+      if (
+        mockState.existingDirs.has(key) ||
+        mockState.existingFiles.has(key) ||
+        mockState.symlinkTargets.has(key)
+      ) {
         return true;
       }
       return actual.existsSync(p);
@@ -130,10 +152,13 @@ import {
   isSafeExternalDirectory,
   isSafeExternalFile,
   readUtf8FileCapped,
+  resolveNearestWorkspaceConfigFile,
   walkWorkspaceFiles,
 } from '../src/core/fsSecurity.js';
 import { indexExternalIdSources } from '../src/core/modIndexer.js';
 import { detectDataSource, resolveSptDataPaths } from '../src/core/paths.js';
+import { resolveTargetSptIdsFile } from '../src/core/sptidsLoader.js';
+import { resolveTargetWatchProfileFile } from '../src/core/watchProfile.js';
 import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 import { createSptMcpTools } from '../src/mcp/tools.js';
 
@@ -145,6 +170,8 @@ describe('Symlink-to-UNC & reparse-point blocking before fs traversal', () => {
     mockState.unreadableSymlinks.clear();
     mockState.realpathOverrides.clear();
     mockState.existingDirs.clear();
+    mockState.existingFiles.clear();
+    mockState.fileContents.clear();
     mockState.dirEntries.clear();
     mockState.statCalls.length = 0;
     mockState.lstatCalls.length = 0;
@@ -310,5 +337,69 @@ describe('Symlink-to-UNC & reparse-point blocking before fs traversal', () => {
     }
     expect(mockState.readFileCalls).toEqual([]);
     expect(mockState.statCalls).toEqual([]);
+  });
+
+  it('rejects symlinked and root-escaping config files in resolveNearestWorkspaceConfigFile, resolveTargetSptIdsFile, and resolveTargetWatchProfileFile', () => {
+    const wsRoot = join(fakeRoot, 'cfg-ws');
+    const subDir = join(wsRoot, 'Server');
+    const docPath = join(subDir, 'mod.ts');
+    const outsideDir = resolve(fakeRoot, '..', '__outside_cfg_target__');
+
+    mockState.existingDirs.add(normKey(wsRoot));
+    mockState.existingDirs.add(normKey(subDir));
+    mockState.existingDirs.add(normKey(outsideDir));
+
+    // 1. Symlinked nested .sptids.jsonc is rejected even when present in loadedFiles;
+    // falls back to real non-symlink workspace root .sptids.jsonc.
+    const symlinkSubSptIds = join(subDir, '.sptids.jsonc');
+    const realRootSptIds = join(wsRoot, '.sptids.jsonc');
+    mockState.symlinkTargets.set(normKey(symlinkSubSptIds), join(outsideDir, 'evil.sptids.jsonc'));
+    mockState.existingFiles.add(normKey(realRootSptIds));
+    mockState.fileContents.set(
+      normKey(realRootSptIds),
+      JSON.stringify({ schemaVersion: 1, aaaaaaaaaaaa000000000001: 'Root Safe' })
+    );
+
+    expect(
+      resolveNearestWorkspaceConfigFile({
+        workspaceFolder: wsRoot,
+        filenames: ['.sptids', '.sptids.json', '.sptids.jsonc'],
+        defaultFilename: '.sptids.jsonc',
+        documentPath: docPath,
+        loadedFiles: [symlinkSubSptIds],
+      })
+    ).toBe(realRootSptIds);
+    expect(resolveTargetSptIdsFile(wsRoot, docPath, [symlinkSubSptIds])).toBe(realRootSptIds);
+
+    // 2. When root .sptids is ALSO a symlink (or realpath escapes wsRoot),
+    // resolveTargetSptIdsFile rejects both and returns default <wsRoot>/.sptids.jsonc.
+    const symlinkRootLegacySptIds = join(wsRoot, '.sptids');
+    mockState.symlinkTargets.set(normKey(symlinkRootLegacySptIds), join(outsideDir, '.sptids'));
+    mockState.existingFiles.delete(normKey(realRootSptIds));
+    expect(
+      resolveTargetSptIdsFile(wsRoot, docPath, [symlinkSubSptIds, symlinkRootLegacySptIds])
+    ).toBe(join(wsRoot, '.sptids.jsonc'));
+
+    // 3. Realpath-escaping file (non-symlink lstatSync, but realpathSync outside wsRoot) is rejected.
+    const escapedWatch = join(subDir, 'mod.watch.jsonc');
+    mockState.existingFiles.add(normKey(escapedWatch));
+    mockState.realpathOverrides.set(normKey(escapedWatch), join(outsideDir, 'mod.watch.jsonc'));
+    expect(
+      resolveTargetWatchProfileFile(wsRoot, docPath, [escapedWatch])
+    ).toBe(join(wsRoot, 'mod.watch.jsonc'));
+
+    // 4. Symlinked sole loaded Server/mod.watch.jsonc is rejected even without documentPath;
+    // falls back to default <wsRoot>/mod.watch.jsonc.
+    mockState.existingFiles.delete(normKey(escapedWatch));
+    mockState.realpathOverrides.delete(normKey(escapedWatch));
+    mockState.symlinkTargets.set(normKey(escapedWatch), join(outsideDir, 'mod.watch.jsonc'));
+    expect(resolveTargetWatchProfileFile(wsRoot, undefined, [escapedWatch])).toBe(
+      join(wsRoot, 'mod.watch.jsonc')
+    );
+
+    // 5. Real non-symlink sole loaded Server/mod.watch.jsonc inside wsRoot IS selected.
+    mockState.symlinkTargets.delete(normKey(escapedWatch));
+    mockState.existingFiles.add(normKey(escapedWatch));
+    expect(resolveTargetWatchProfileFile(wsRoot, undefined, [escapedWatch])).toBe(escapedWatch);
   });
 });

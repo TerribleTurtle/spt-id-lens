@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
   captureScreenshot,
@@ -6,6 +8,7 @@ import {
   locateEditorToken,
   openEditorSptSubmenu,
   openFileViaQuickOpen,
+  saveActiveEditor,
   waitForSptStatusBar,
 } from './vscodeFixture.js';
 
@@ -27,7 +30,7 @@ test('Status Bar action menu, Quick Search insert, editor context submenu & Peek
       .locator('.editor-instance .view-line', { hasText: '"inserted": ""' })
       .first();
     await expect(insertLine).toBeVisible();
-    await insertLine.click();
+    await insertLine.click({ force: true });
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowLeft');
 
@@ -55,7 +58,7 @@ test('Status Bar action menu, Quick Search insert, editor context submenu & Peek
 
     await quickInput.locator('.monaco-list-row', { hasText: 'Search & Insert ID' }).first().click();
 
-    // 3. Quick Search: filter for "Test Carbines" -> verify hit -> press Enter to insert ID
+    // 3. Quick Search: filter for "Test Carbines" -> verify hit -> press Enter -> verify file on disk
     await expect(quickInput.locator('.quick-input-title')).toContainText(
       'SPT ID Lens: Search & Insert ID'
     );
@@ -73,10 +76,14 @@ test('Status Bar action menu, Quick Search insert, editor context submenu & Peek
     await expect(
       page
         .locator('.editor-instance .view-line', {
-          hasText: '"100000000000000000000002"',
+          hasText: '"inserted": "100000000000000000000002"',
         })
         .first()
     ).toBeVisible();
+    await saveActiveEditor(page);
+    expect(readFileSync(join(ws.workspaceDir, 'scratch.jsonc'), 'utf8')).toContain(
+      '"inserted": "100000000000000000000002"'
+    );
 
     // 4. Right-click editor submenu (no selection -> 4 items; with selection -> 5 items)
     await openFileViaQuickOpen(page, 'sample.jsonc');
@@ -122,23 +129,35 @@ test('Status Bar action menu, Quick Search insert, editor context submenu & Peek
 
     await captureScreenshot(page, '04-editor-context-submenu.png');
 
-    // 5. Click Peek Descendants from the right-click submenu -> verify QuickPick results
+    // 5. Click Peek Descendants -> verify QuickPick -> execute "Insert all 1 descendants"
     await submenuWithSelection.getByRole('menuitem', { name: 'Peek Descendants' }).click();
     await expect(quickInput).toBeVisible();
     await expect(quickInput.locator('.quick-input-title')).toContainText(
       'Descendants of Rifle Node (1)'
     );
-    await expect(
-      quickInput.locator('.monaco-list-row', { hasText: 'Insert all 1 descendants' }).first()
-    ).toBeVisible();
+    const insertAllRow = quickInput
+      .locator('.monaco-list-row', { hasText: 'Insert all 1 descendants' })
+      .first();
+    await expect(insertAllRow).toBeVisible();
     await expect(
       quickInput.locator('.monaco-list-row', { hasText: 'Test Carbines Mk1' }).first()
     ).toBeVisible();
 
     await captureScreenshot(page, '06-peek-descendants.png');
 
-    await page.keyboard.press('Escape');
+    await insertAllRow.click();
     await expect(quickInput).toBeHidden();
+    await expect(
+      page
+        .locator('.editor-instance .view-line', {
+          hasText: '// Test Carbines Mk1',
+        })
+        .first()
+    ).toBeVisible();
+    await saveActiveEditor(page);
+    expect(readFileSync(join(ws.workspaceDir, 'sample.jsonc'), 'utf8')).toContain(
+      '"100000000000000000000002", // Test Carbines Mk1'
+    );
   } finally {
     await session.close();
   }

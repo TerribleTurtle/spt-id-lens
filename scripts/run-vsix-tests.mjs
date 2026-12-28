@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -8,11 +8,15 @@ import {
   runTests,
 } from '@vscode/test-electron';
 import {
+  assertLinuxDisplay,
+  assertTestSentinel,
   buildHostTestRunner,
   runNodeScript,
   runVscePackage,
   smokeTestMcpStdio,
 } from './lib/packaging.mjs';
+
+assertLinuxDisplay('[test:vsix]', 'test:vsix');
 
 const repoRoot = resolve(process.cwd());
 const fixtureSpt50 = join(repoRoot, 'tests', 'fixtures', 'spt50');
@@ -116,13 +120,7 @@ try {
     ],
   });
 
-  if (!existsSync(sentinelFile)) {
-    throw new Error('VSIX black-box test exited without running extension host tests (missing sentinel).');
-  }
-  const sentinel = JSON.parse(readFileSync(sentinelFile, 'utf8'));
-  if (!sentinel.ok || sentinel.scenario !== 'vsix-blackbox') {
-    throw new Error(`Unexpected VSIX sentinel: ${JSON.stringify(sentinel)}`);
-  }
+  const sentinel = assertTestSentinel(sentinelFile, 'vsix-blackbox', 'VSIX black-box test');
   console.log(`[test:vsix] Verified installed extension at: ${sentinel.extensionPath}`);
 
   // 6. Verify bundled dist/mcp-server.js directly inside the installed .vsix extension directory

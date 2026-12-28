@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -18,6 +18,26 @@ const REQUIRED_VSIX_FILES = [
   'LICENSE',
   'README.md',
 ];
+
+export function assertLinuxDisplay(logPrefix, npmScript) {
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    console.error(
+      `${logPrefix} No graphical display detected on Linux. Run with: xvfb-run -a -s "-screen 0 1440x900x24" npm run ${npmScript}`
+    );
+    process.exit(1);
+  }
+}
+
+export function assertTestSentinel(sentinelPath, expectedScenario, label) {
+  if (!existsSync(sentinelPath)) {
+    throw new Error(`${label} exited without running extension host tests (missing sentinel).`);
+  }
+  const result = JSON.parse(readFileSync(sentinelPath, 'utf8'));
+  if (!result.ok || result.scenario !== expectedScenario) {
+    throw new Error(`Unexpected ${label} sentinel: ${JSON.stringify(result)}`);
+  }
+  return result;
+}
 
 export function runNodeScript(repoRoot, scriptRelPath) {
   execFileSync(process.execPath, [join(repoRoot, scriptRelPath)], {

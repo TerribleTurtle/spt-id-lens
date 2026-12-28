@@ -1,10 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
-import { buildHostTestRunner } from './lib/packaging.mjs';
+import {
+  assertLinuxDisplay,
+  assertTestSentinel,
+  buildHostTestRunner,
+  runNodeScript,
+} from './lib/packaging.mjs';
+
+assertLinuxDisplay('[test:host]', 'test:host');
 
 const repoRoot = resolve(process.cwd());
 const fixtureSpt50 = join(repoRoot, 'tests', 'fixtures', 'spt50');
@@ -66,7 +73,8 @@ function writeSyntheticSnapshot(outPath) {
 }
 
 try {
-  // 1. Bundle extensionHost.smoke.test.ts -> CJS runner for VS Code host
+  // 1. Rebuild dist/ bundles and bundle extensionHost.smoke.test.ts -> CJS runner
+  runNodeScript(repoRoot, 'esbuild.mjs');
   await buildHostTestRunner(repoRoot, runnerOut);
 
   const vscodeExecutablePath = await downloadAndUnzipVSCode();
@@ -219,13 +227,7 @@ try {
       sptUserDataDir,
     ],
   });
-  if (!existsSync(sptSentinel)) {
-    throw new Error('Scenario A exited without running extension host tests (missing sentinel).');
-  }
-  const sptResult = JSON.parse(readFileSync(sptSentinel, 'utf8'));
-  if (!sptResult.ok || sptResult.scenario !== 'spt-workspace') {
-    throw new Error(`Unexpected Scenario A sentinel: ${JSON.stringify(sptResult)}`);
-  }
+  assertTestSentinel(sptSentinel, 'spt-workspace', 'Scenario A');
 
   // --- Scenario B: Non-SPT workspace with Global sptIdLens.dataSource set ---
   const nonSptWs = join(tempRoot, 'ws-non-spt');
@@ -287,13 +289,7 @@ try {
       nonSptUserDataDir,
     ],
   });
-  if (!existsSync(nonSptSentinel)) {
-    throw new Error('Scenario B exited without running extension host tests (missing sentinel).');
-  }
-  const nonSptResult = JSON.parse(readFileSync(nonSptSentinel, 'utf8'));
-  if (!nonSptResult.ok || nonSptResult.scenario !== 'non-spt-global') {
-    throw new Error(`Unexpected Scenario B sentinel: ${JSON.stringify(nonSptResult)}`);
-  }
+  assertTestSentinel(nonSptSentinel, 'non-spt-global', 'Scenario B');
 
   // --- Scenario C: Untrusted Workspace / Restricted Mode (spawn directly WITHOUT --disable-workspace-trust) ---
   const untrustedWs = join(tempRoot, 'ws-untrusted');
@@ -344,6 +340,14 @@ try {
 
   const untrustedSentinel = join(tempRoot, 'sentinel-untrusted.json');
   console.log('[test:host] Running Scenario C: Untrusted workspace (Restricted Mode) trust gate...');
+  const untrustedEnv = {
+    ...process.env,
+    SPT_ID_LENS_HOST_SCENARIO: 'untrusted-workspace',
+    SPT_ID_LENS_TEST_WTT_MOD: extWttModDir,
+    SPT_ID_LENS_SENTINEL_FILE: untrustedSentinel,
+  };
+  delete untrustedEnv.ELECTRON_RUN_AS_NODE;
+
   const untrustedLaunch = spawnSync(
     vscodeExecutablePath,
     [
@@ -362,12 +366,8 @@ try {
     ],
     {
       stdio: 'inherit',
-      env: {
-        ...process.env,
-        SPT_ID_LENS_HOST_SCENARIO: 'untrusted-workspace',
-        SPT_ID_LENS_TEST_WTT_MOD: extWttModDir,
-        SPT_ID_LENS_SENTINEL_FILE: untrustedSentinel,
-      },
+      timeout: 120_000,
+      env: untrustedEnv,
     }
   );
   if (untrustedLaunch.error) {
@@ -376,13 +376,7 @@ try {
   if (untrustedLaunch.status !== 0) {
     throw new Error(`Scenario C exited with code ${untrustedLaunch.status}`);
   }
-  if (!existsSync(untrustedSentinel)) {
-    throw new Error('Scenario C exited without running extension host tests (missing sentinel).');
-  }
-  const untrustedResult = JSON.parse(readFileSync(untrustedSentinel, 'utf8'));
-  if (!untrustedResult.ok || untrustedResult.scenario !== 'untrusted-workspace') {
-    throw new Error(`Unexpected Scenario C sentinel: ${JSON.stringify(untrustedResult)}`);
-  }
+  assertTestSentinel(untrustedSentinel, 'untrusted-workspace', 'Scenario C');
 
   // --- Scenario D: Explicit SPT_DATA_DIR auto-detect precedence + Status sidebar install label ---
   const envAutoWs = join(tempRoot, 'ws-env-auto');
@@ -433,13 +427,7 @@ try {
       envAutoUserDataDir,
     ],
   });
-  if (!existsSync(envAutoSentinel)) {
-    throw new Error('Scenario D exited without running extension host tests (missing sentinel).');
-  }
-  const envAutoResult = JSON.parse(readFileSync(envAutoSentinel, 'utf8'));
-  if (!envAutoResult.ok || envAutoResult.scenario !== 'explicit-env-autodetect') {
-    throw new Error(`Unexpected Scenario D sentinel: ${JSON.stringify(envAutoResult)}`);
-  }
+  assertTestSentinel(envAutoSentinel, 'explicit-env-autodetect', 'Scenario D');
 
   console.log('[test:host] PASS');
 } finally {

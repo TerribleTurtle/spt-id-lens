@@ -589,4 +589,184 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
     expect(entity?.description).toBe('Includes {braces} and } closing brace inside raw string');
     expect(indexed.locations.get(customId)?.line).toBe(2);
   });
+
+  it('indexes CustomClothing.bottomId, CustomCustomization/CustomizationStorage, and generic non-WTT JSON/JSONC custom items', () => {
+    const modDir = makeTempDir('spt-mod-extra-shapes-');
+    const bottomSuiteId = '697000000000000000000001';
+    const bottomOutfitId = '697000000000000000000002';
+    const bottomId = '697000000000000000000003';
+    const storageNamedId = '697000000000000000000004';
+    const storageBareId = '697000000000000000000005';
+    const storageSharedId = '697000000000000000000006';
+    const genericCloneId = '697000000000000000000007';
+    const genericBareId = '697000000000000000000008';
+
+    mkdirSync(join(modDir, 'db', 'CustomClothing'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomCustomization', 'Customization'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomCustomization', 'CustomizationStorage'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomLocales'), { recursive: true });
+    mkdirSync(join(modDir, 'config'), { recursive: true });
+
+    writeFileSync(
+      join(modDir, 'db', 'CustomLocales', 'en.json'),
+      JSON.stringify({
+        [`${storageNamedId} Name`]: 'Named Storage Patch',
+        [`${genericCloneId} Name`]: 'Generic Localized Rifle',
+      }),
+      'utf8'
+    );
+
+    writeFileSync(
+      join(modDir, 'db', 'CustomClothing', 'bottoms.json'),
+      JSON.stringify([
+        {
+          type: 'bottom',
+          suiteId: bottomSuiteId,
+          outfitId: bottomOutfitId,
+          bottomId,
+          locales: { en: { name: 'Tactical Pants' } },
+        },
+      ]),
+      'utf8'
+    );
+
+    writeFileSync(
+      join(modDir, 'db', 'CustomCustomization', 'Customization', 'primary.json'),
+      JSON.stringify({
+        [storageSharedId]: { _id: storageSharedId, _name: 'Primary_Customization_Name' },
+      }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomCustomization', 'CustomizationStorage', 'storage.json'),
+      JSON.stringify([
+        { id: storageNamedId },
+        { _id: storageBareId },
+        { id: storageSharedId },
+      ]),
+      'utf8'
+    );
+
+    const genericFile = join(modDir, 'config', 'custom_gear.jsonc');
+    writeFileSync(
+      genericFile,
+      [
+        '{',
+        '  // Non-WTT custom item definitions',
+        `  "${genericCloneId}": { "itemTplToClone": "5447a9cd4bdc2dbd208b4567" },`,
+        `  "fallback": { "_id": "${genericBareId}" }`,
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const indexed = indexModDirectory(modDir);
+
+    expect(indexed.entities.get(bottomSuiteId)).toMatchObject({
+      kind: 'customization',
+      name: 'Tactical Pants',
+    });
+    expect(indexed.entities.get(bottomOutfitId)).toMatchObject({
+      kind: 'suit',
+      name: 'Tactical Pants (outfit)',
+      parentId: bottomSuiteId,
+    });
+    expect(indexed.entities.get(bottomId)).toMatchObject({
+      kind: 'customization',
+      name: 'Tactical Pants (bottom)',
+      parentId: bottomSuiteId,
+    });
+
+    expect(indexed.entities.get(storageNamedId)).toMatchObject({
+      kind: 'customization',
+      name: 'Named Storage Patch',
+    });
+    expect(indexed.entities.get(storageBareId)).toMatchObject({
+      kind: 'customization',
+      name: storageBareId,
+    });
+    // CustomizationStorage uses overwrite=false so primary Customization metadata is preserved
+    expect(indexed.entities.get(storageSharedId)).toMatchObject({
+      kind: 'customization',
+      name: 'Primary_Customization_Name',
+    });
+
+    expect(indexed.entities.get(genericCloneId)).toMatchObject({
+      kind: 'custom',
+      name: 'Generic Localized Rifle',
+      source: 'sptids',
+    });
+    expect(indexed.locations.get(genericCloneId)).toMatchObject({
+      filePath: genericFile,
+      line: 2,
+    });
+    expect(indexed.entities.get(genericBareId)).toMatchObject({
+      kind: 'custom',
+      name: `Custom ID ${genericBareId.slice(0, 8)}`,
+      source: 'sptids',
+    });
+    expect(indexed.locations.get(genericBareId)).toMatchObject({
+      filePath: genericFile,
+      line: 3,
+    });
+  });
+
+  it('resolves relative extraIdFiles, directory extraIdFiles, and emits missing-path warnings in indexExternalIdSources', () => {
+    const ws = makeTempDir('spt-ext-ws-');
+    const externalModDir = makeTempDir('spt-ext-dir-');
+    const relFileId = '698000000000000000000001';
+    const dirModItemId = '698000000000000000000002';
+    const sharedOverrideId = '698000000000000000000003';
+
+    const relDir = join(ws, 'shared');
+    mkdirSync(relDir, { recursive: true });
+    writeFileSync(
+      join(relDir, 'extra.sptids.jsonc'),
+      JSON.stringify({
+        schemaVersion: 1,
+        [relFileId]: 'Relative Extra File Item',
+        [sharedOverrideId]: 'Overridden By Later Relative File',
+      }),
+      'utf8'
+    );
+
+    mkdirSync(join(externalModDir, 'db', 'CustomItems'), { recursive: true });
+    writeFileSync(
+      join(externalModDir, 'db', 'CustomItems', 'items.json'),
+      JSON.stringify({
+        [dirModItemId]: {
+          itemTplToClone: '5447a9cd4bdc2dbd208b4567',
+          locales: { en: { name: 'Directory Extra Mod Item' } },
+        },
+        [sharedOverrideId]: {
+          itemTplToClone: '5447a9cd4bdc2dbd208b4567',
+          locales: { en: { name: 'Earlier Directory Entry' } },
+        },
+      }),
+      'utf8'
+    );
+
+    const missingFile = join(ws, 'does-not-exist.sptids.jsonc');
+    const missingModsDir = join(ws, 'missing-user-mods');
+
+    const result = indexExternalIdSources({
+      workspaceFolders: [ws],
+      installedModsDir: missingModsDir,
+      extraIdFiles: [externalModDir, 'shared/extra.sptids.jsonc', missingFile],
+    });
+
+    expect(result.entities.get(dirModItemId)?.name).toBe('Directory Extra Mod Item');
+    expect(result.entities.get(relFileId)?.name).toBe('Relative Extra File Item');
+    // Later extraIdFiles entry overrides earlier directory entry
+    expect(result.entities.get(sharedOverrideId)?.name).toBe('Overridden By Later Relative File');
+    expect(result.filesScanned).toBe(2);
+    expect(
+      result.warnings.some((w) => /Skipped installed mods directory/i.test(w))
+    ).toBe(true);
+    expect(
+      result.warnings.some(
+        (w) => w.includes('does-not-exist.sptids.jsonc') && /missing/i.test(w)
+      )
+    ).toBe(true);
+  });
 });

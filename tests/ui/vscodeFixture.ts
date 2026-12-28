@@ -33,10 +33,12 @@ export interface LaunchVsCodeOptions {
   readonly tempRoot: string;
   readonly userSettings?: Readonly<Record<string, unknown>>;
   readonly extraArgs?: readonly string[];
+  readonly disableWorkspaceTrust?: boolean;
 }
 
 export interface SptWorkspaceOptions {
   readonly withInstalledMod?: boolean;
+  readonly unconfigured?: boolean;
 }
 
 export interface TempWorkspace {
@@ -100,10 +102,15 @@ export function createSptWorkspace(options: SptWorkspaceOptions = {}): TempWorks
   writeFileSync(
     join(workspaceDir, '.vscode', 'settings.json'),
     JSON.stringify(
-      {
-        'sptIdLens.dataSource': dataSourcePath,
-        'sptIdLens.autoDetect': false,
-      },
+      options.unconfigured
+        ? {
+            'sptIdLens.dataSource': '',
+            'sptIdLens.autoDetect': false,
+          }
+        : {
+            'sptIdLens.dataSource': dataSourcePath,
+            'sptIdLens.autoDetect': false,
+          },
       null,
       2
     ),
@@ -129,6 +136,7 @@ export function createSptWorkspace(options: SptWorkspaceOptions = {}): TempWorks
       '{',
       '  "known": "100000000000000000000002",',
       '  "node": "100000000000000000000001",',
+      '  "custom": "cccccccccccc000000000001",',
       '  "unknown": "deadbeefdeadbeefdeadbeef",',
       '  "insertHere": ""',
       '}',
@@ -198,64 +206,71 @@ async function removeDirBestEffort(targetPath: string): Promise<void> {
 }
 
 export async function launchVsCode(options: LaunchVsCodeOptions): Promise<VsCodeUiSession> {
-  const executablePath = await resolveVsCodeExecutable();
-  const userDataDir = join(options.tempRoot, 'user-data');
-  const extensionsDir = join(options.tempRoot, 'extensions');
-  mkdirSync(join(userDataDir, 'User'), { recursive: true });
-  mkdirSync(extensionsDir, { recursive: true });
+  let app: ElectronApplication;
+  try {
+    const executablePath = await resolveVsCodeExecutable();
+    const userDataDir = join(options.tempRoot, 'user-data');
+    const extensionsDir = join(options.tempRoot, 'extensions');
+    mkdirSync(join(userDataDir, 'User'), { recursive: true });
+    mkdirSync(extensionsDir, { recursive: true });
 
-  const baseSettings: Record<string, unknown> = {
-    'window.titleBarStyle': 'custom',
-    'workbench.colorTheme': 'Default Dark Modern',
-    'workbench.secondarySideBar.defaultVisibility': 'hidden',
-    'workbench.startupEditor': 'none',
-    'workbench.welcomePage.walkthroughs.openOnInstall': false,
-    'workbench.tips.enabled': false,
-    'workbench.reduceMotion': 'on',
-    'editor.cursorBlinking': 'solid',
-    'telemetry.telemetryLevel': 'off',
-    'update.mode': 'none',
-    'extensions.autoUpdate': false,
-    'extensions.autoCheckUpdates': false,
-    ...(options.userSettings ?? {}),
-  };
-  writeFileSync(
-    join(userDataDir, 'User', 'settings.json'),
-    JSON.stringify(baseSettings, null, 2),
-    'utf8'
-  );
+    const baseSettings: Record<string, unknown> = {
+      'window.titleBarStyle': 'custom',
+      'workbench.colorTheme': 'Default Dark Modern',
+      'workbench.secondarySideBar.defaultVisibility': 'hidden',
+      'workbench.startupEditor': 'none',
+      'workbench.welcomePage.walkthroughs.openOnInstall': false,
+      'workbench.tips.enabled': false,
+      'workbench.reduceMotion': 'on',
+      'editor.cursorBlinking': 'solid',
+      'telemetry.telemetryLevel': 'off',
+      'update.mode': 'none',
+      'extensions.autoUpdate': false,
+      'extensions.autoCheckUpdates': false,
+      ...(options.userSettings ?? {}),
+    };
+    writeFileSync(
+      join(userDataDir, 'User', 'settings.json'),
+      JSON.stringify(baseSettings, null, 2),
+      'utf8'
+    );
 
-  const launchArgs = [
-    options.workspaceDir,
-    `--extensionDevelopmentPath=${REPO_ROOT}`,
-    '--extensions-dir',
-    extensionsDir,
-    '--user-data-dir',
-    userDataDir,
-    '--disable-workspace-trust',
-    '--skip-welcome',
-    '--skip-release-notes',
-    '--disable-updates',
-    '--no-sandbox',
-    '--disable-gpu-sandbox',
-    '--new-window',
-    ...(process.platform === 'linux' ? ['--disable-gpu', '--disable-dev-shm-usage'] : []),
-    ...(options.extraArgs ?? []),
-  ];
+    const disableTrust = options.disableWorkspaceTrust ?? true;
+    const launchArgs = [
+      options.workspaceDir,
+      `--extensionDevelopmentPath=${REPO_ROOT}`,
+      '--extensions-dir',
+      extensionsDir,
+      '--user-data-dir',
+      userDataDir,
+      ...(disableTrust ? ['--disable-workspace-trust'] : []),
+      '--skip-welcome',
+      '--skip-release-notes',
+      '--disable-updates',
+      '--no-sandbox',
+      '--disable-gpu-sandbox',
+      '--new-window',
+      ...(process.platform === 'linux' ? ['--disable-gpu', '--disable-dev-shm-usage'] : []),
+      ...(options.extraArgs ?? []),
+    ];
 
-  const cleanEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') {
-      cleanEnv[k] = v;
+    const cleanEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') {
+        cleanEnv[k] = v;
+      }
     }
-  }
 
-  const app = await electron.launch({
-    executablePath,
-    args: launchArgs,
-    env: cleanEnv,
-    timeout: 30_000,
-  });
+    app = await electron.launch({
+      executablePath,
+      args: launchArgs,
+      env: cleanEnv,
+      timeout: 30_000,
+    });
+  } catch (err) {
+    await removeDirBestEffort(options.tempRoot);
+    throw err;
+  }
 
   let closed = false;
   const close = async (): Promise<void> => {
@@ -296,10 +311,25 @@ export async function launchVsCode(options: LaunchVsCodeOptions): Promise<VsCode
     await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       if (win) {
-        win.setBounds({ x: 0, y: 0, width: 1280, height: 800 });
+        win.setPosition(0, 0);
+        win.setContentSize(1280, 800);
       }
     });
     await page.locator('.monaco-workbench').waitFor({ state: 'visible', timeout: 30_000 });
+    await expect
+      .poll(
+        async () =>
+          app.evaluate(({ BrowserWindow }) => {
+            const win = BrowserWindow.getAllWindows()[0];
+            if (!win) {
+              return false;
+            }
+            const [w, h] = win.getContentSize();
+            return (w ?? 0) >= 1200 && (h ?? 0) >= 760;
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(true);
     return {
       app,
       page,
@@ -323,9 +353,18 @@ export async function openSptSidebar(page: Page): Promise<{
   readonly statusPane: Locator;
   readonly browserPane: Locator;
 }> {
-  const activityTab = page.locator('.activitybar a.action-label[aria-label*="SPT ID Lens"]').first();
-  await expect(activityTab).toBeVisible({ timeout: 20_000 });
-  await activityTab.click();
+  const activityItem = page
+    .locator('.activitybar li.action-item', {
+      has: page.locator('a.action-label[aria-label*="SPT ID Lens"]'),
+    })
+    .first();
+  await expect(activityItem).toBeVisible({ timeout: 20_000 });
+  const isAlreadyOpen = await activityItem.evaluate((el) =>
+    el.classList.contains('checked')
+  );
+  if (!isAlreadyOpen) {
+    await activityItem.locator('a.action-label').first().click();
+  }
 
   const statusPane = page.locator('.sidebar .pane', {
     has: page.locator('.pane-header .title', { hasText: /^Status$/ }),
@@ -338,10 +377,32 @@ export async function openSptSidebar(page: Page): Promise<{
   return { statusPane, browserPane };
 }
 
+export async function openExplorerSidebar(page: Page): Promise<void> {
+  const explorerItem = page
+    .locator('.activitybar li.action-item', {
+      has: page.locator('a.action-label[aria-label*="Explorer"]'),
+    })
+    .first();
+  await expect(explorerItem).toBeVisible({ timeout: 10_000 });
+  const isAlreadyOpen = await explorerItem.evaluate((el) =>
+    el.classList.contains('checked')
+  );
+  if (!isAlreadyOpen) {
+    await explorerItem.locator('a.action-label').first().click();
+  }
+}
+
 export async function clickPaneHeaderAction(pane: Locator, ariaLabel: string): Promise<void> {
   const header = pane.locator('.pane-header').first();
   await header.hover();
   const action = header.locator(`a.action-label[aria-label="${ariaLabel}"]`).first();
+  await expect(action).toBeVisible();
+  await action.click();
+}
+
+export async function clickTreeRowInlineAction(row: Locator, ariaLabel: string): Promise<void> {
+  await row.hover();
+  const action = row.locator(`a.action-label[aria-label="${ariaLabel}"]`).first();
   await expect(action).toBeVisible();
   await action.click();
 }
@@ -359,6 +420,13 @@ export async function openFileViaQuickOpen(page: Page, filename: string): Promis
   const tab = page.locator('.tabs-container .tab.active', { hasText: filename }).first();
   await expect(tab).toBeVisible();
   await expect(page.locator('.editor-instance .view-lines').first()).toBeVisible();
+}
+
+export async function saveActiveEditor(page: Page): Promise<void> {
+  await page.locator('.tabs-container .tab.active').first().click();
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.press(`${modifier}+s`);
+  await expect(page.locator('.tabs-container .tab.active.dirty')).toHaveCount(0);
 }
 
 export async function locateEditorToken(page: Page, tokenText: string): Promise<Locator> {
@@ -400,4 +468,29 @@ export async function openEditorSptSubmenu(page: Page, tokenText: string): Promi
   const subMenu = page.locator('.monaco-submenu').first();
   await expect(subMenu).toBeVisible();
   return subMenu;
+}
+
+export async function waitForRenderedInlineLabel(
+  page: Page,
+  expectedText: string,
+  present = true
+): Promise<void> {
+  const expr = `(() => {
+    const needle = ${JSON.stringify(expectedText)};
+    const spans = document.querySelectorAll('.editor-instance .view-line span');
+    for (const el of spans) {
+      const after = window.getComputedStyle(el, '::after').content;
+      if (after && after !== 'none' && after.includes(needle)) {
+        return true;
+      }
+    }
+    return false;
+  })()`;
+  await expect
+    .poll(async () => (await page.evaluate(expr)) === true, { timeout: 10_000 })
+    .toBe(present);
+}
+
+export async function readElectronClipboard(app: ElectronApplication): Promise<string> {
+  return app.evaluate(({ clipboard }) => clipboard.readText());
 }

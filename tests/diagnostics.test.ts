@@ -1,20 +1,22 @@
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTempDirTracker } from './helpers.js';
 import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
+  appendUniqueEntityLocation,
   collectWorkspaceSelfIds,
   discoverScannableWorkspaceFiles,
   evaluateFileDiagnostics,
   evaluateSptIdsShadowDiagnostics,
   hasWorkspaceScanInputsChanged,
+  scanWorkspaceFoldersForDiagnostics,
   scanWorkspaceForDiagnostics,
   UNKNOWN_ID_DIAGNOSTIC_CODE,
   VANILLA_SHADOW_DIAGNOSTIC_CODE,
 } from '../src/core/diagnosticsEngine.js';
 import { isSkippedRelativeDir, walkWorkspaceFiles } from '../src/core/fsSecurity.js';
-import { detectDataSource, readDotEnvValue, resolveSptDataPaths } from '../src/core/paths.js';
+import { detectDataSource, resolveSptDataPaths } from '../src/core/paths.js';
 import {
   hasSkippedDirectorySegment,
   isGeneratedSptDataDiffArtifact,
@@ -25,6 +27,7 @@ import {
 import { extractCodeSelfIds, extractJsonSelfIds } from '../src/core/selfIds.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
 import { loadWorkspaceSptIds, parseSptIdsText } from '../src/core/sptidsLoader.js';
+import type { EntityLocation } from '../src/core/types.js';
 import { loadWorkspaceWatchProfiles } from '../src/core/watchProfile.js';
 import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 
@@ -549,55 +552,201 @@ describe('False-positive guards, self-IDs, and precedence', () => {
     expect(scan.results[0]?.diagnostics[0]?.id).toBe('dddddddddddd000000000003');
   });
 
-  it('scans C:\\dev\\personal\\keys-in-loot against local SPT 5.0 with 0 false alarms (skips if absent)', () => {
-    const keysInLoot = resolve(process.cwd(), '..', 'keys-in-loot');
-    if (!existsSync(keysInLoot)) {
-      console.log('[diagnostics] Skipped keys-in-loot scan: repo not present.');
-      return;
+  it('deduplicates entity locations and enforces the 20-location cap in appendUniqueEntityLocation', () => {
+    const locations: EntityLocation[] = [];
+    appendUniqueEntityLocation(locations, {
+      filePath: 'C:/mod/src/a.ts',
+      line: 4,
+      startCol: 10,
+      endCol: 34,
+    });
+    // Exact duplicate must be ignored
+    appendUniqueEntityLocation(locations, {
+      filePath: 'C:/mod/src/a.ts',
+      line: 4,
+      startCol: 10,
+      endCol: 34,
+    });
+    expect(locations).toHaveLength(1);
+
+    // On Windows, case-only filePath differences at the same line/col must deduplicate
+    if (process.platform === 'win32') {
+      appendUniqueEntityLocation(locations, {
+        filePath: 'c:/MOD/SRC/A.TS',
+        line: 4,
+        startCol: 10,
+        endCol: 34,
+      });
+      expect(locations).toHaveLength(1);
     }
 
-    const spt50Candidates = [
-      process.env['SPT_50_DATA_DIR'],
-      process.env['SPT_DATA_DIR'],
-      readDotEnvValue(resolve(process.cwd(), '..', 'spt-data-diff', '.env'), 'SPT_50_DATA_DIR'),
-      resolve(
-        process.cwd(),
-        '..',
-        '..',
-        'oss',
-        'server-csharp',
-        'Libraries',
-        'SPTushonka.Server.Assets',
-        'SPT_Data'
-      ),
-    ];
+    // Distinct lines/cols are appended up to the default cap of 20
+    for (let i = 0; i < 30; i++) {
+      appendUniqueEntityLocation(locations, {
+        filePath: 'C:/mod/src/b.ts',
+        line: i,
+        startCol: 2,
+        endCol: 26,
+      });
+    }
+    expect(locations).toHaveLength(20);
+    expect(locations[19]?.line).toBe(18);
 
-    let spt50Root: string | null = null;
-    for (const c of spt50Candidates) {
-      if (!c) {
-        continue;
-      }
-      const r = resolveSptDataPaths(c);
-      if (r) {
-        spt50Root = r.dataRoot;
-        break;
-      }
+    // Explicit tighter cap is honored
+    const smallCap: EntityLocation[] = [];
+    for (let i = 0; i < 5; i++) {
+      appendUniqueEntityLocation(
+        smallCap,
+        { filePath: 'C:/mod/src/c.ts', line: i, startCol: 0, endCol: 24 },
+        2
+      );
     }
-    if (!spt50Root) {
-      console.log('[diagnostics] Skipped keys-in-loot scan: local SPT 5.0 SPT_Data not present.');
-      return;
-    }
+    expect(smallCap).toHaveLength(2);
+  });
 
-    const source = detectDataSource(spt50Root);
-    const resolved = resolveSptDataPaths(spt50Root);
-    if (!resolved) {
-      return;
-    }
-    const index = new CompactIndex(loadFromSptData(source, resolved, 'en'));
-    const scan = scanWorkspaceForDiagnostics(keysInLoot, index);
-    expect(scan.filesScanned).toBeGreaterThan(0);
-    expect(scan.results).toEqual([]);
-    expect(scan.totalDiagnostics).toBe(0);
+  it('includes test directories only when includeTests is true', () => {
+    const index = loadFixtureIndex();
+    const ws = makeTempDir('spt-include-tests-');
+    mkdirSync(join(ws, 'src'), { recursive: true });
+    mkdirSync(join(ws, 'tests'), { recursive: true });
+    mkdirSync(join(ws, 'unitTests'), { recursive: true });
+
+    const srcFile = join(ws, 'src', 'mod.ts');
+    const testFile1 = join(ws, 'tests', 'fixture.ts');
+    const testFile2 = join(ws, 'unitTests', 'spec.ts');
+
+    writeFileSync(srcFile, 'const a = "eeeeeeeeeeee000000000001";\n', 'utf8');
+    writeFileSync(testFile1, 'const b = "eeeeeeeeeeee000000000002";\n', 'utf8');
+    writeFileSync(testFile2, 'const c = "eeeeeeeeeeee000000000003";\n', 'utf8');
+
+    expect(discoverScannableWorkspaceFiles(ws)).toEqual([srcFile]);
+    const defaultScan = scanWorkspaceForDiagnostics(ws, index);
+    expect(defaultScan.filesScanned).toBe(1);
+    expect(defaultScan.totalDiagnostics).toBe(1);
+    expect(defaultScan.results[0]?.diagnostics[0]?.id).toBe('eeeeeeeeeeee000000000001');
+
+    const withTestsFiles = discoverScannableWorkspaceFiles(ws, { includeTests: true });
+    expect(withTestsFiles).toHaveLength(3);
+    expect(withTestsFiles).toContain(testFile1);
+    expect(withTestsFiles).toContain(testFile2);
+
+    const withTestsScan = scanWorkspaceForDiagnostics(ws, index, { includeTests: true });
+    expect(withTestsScan.filesScanned).toBe(3);
+    expect(withTestsScan.totalDiagnostics).toBe(3);
+    const diagIds = withTestsScan.results.flatMap((r) => r.diagnostics.map((d) => d.id)).sort();
+    expect(diagIds).toEqual([
+      'eeeeeeeeeeee000000000001',
+      'eeeeeeeeeeee000000000002',
+      'eeeeeeeeeeee000000000003',
+    ]);
+  });
+
+  it('honors dirty openFileOverrides for .sptids.jsonc and mod.watch.jsonc during workspace scans', () => {
+    const index = loadFixtureIndex();
+    const ws = makeTempDir('spt-dirty-overrides-');
+    const sptIdsPath = join(ws, '.sptids.jsonc');
+    const watchPath = join(ws, 'mod.watch.jsonc');
+    const modPath = join(ws, 'mod.ts');
+
+    // On disk, neither .sptids.jsonc nor mod.watch.jsonc suppresses any of the three IDs
+    writeFileSync(sptIdsPath, JSON.stringify({ schemaVersion: 1 }, null, 2), 'utf8');
+    writeFileSync(watchPath, JSON.stringify({ schemaVersion: 2, ignoredIds: [] }, null, 2), 'utf8');
+    writeFileSync(
+      modPath,
+      [
+        'const customInDirtySptIds = "eeeeeeeeeeee000000000011";',
+        'const ignoredInDirtyWatch = "eeeeeeeeeeee000000000012";',
+        'const stillUnknown = "eeeeeeeeeeee000000000013";',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const diskScan = scanWorkspaceForDiagnostics(ws, index);
+    expect(diskScan.totalDiagnostics).toBe(3);
+
+    const openFileOverrides = new Map<string, string>([
+      [
+        sptIdsPath,
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            eeeeeeeeeeee000000000011: 'Dirty Unsaved Custom',
+            '100000000000000000000002': 'Dirty Vanilla Shadow',
+          },
+          null,
+          2
+        ),
+      ],
+      [
+        watchPath,
+        JSON.stringify(
+          {
+            schemaVersion: 2,
+            ignoredIds: ['eeeeeeeeeeee000000000012'],
+          },
+          null,
+          2
+        ),
+      ],
+    ]);
+
+    const dirtyScan = scanWorkspaceForDiagnostics(ws, index, { openFileOverrides });
+    const byFile = new Map(dirtyScan.results.map((r) => [r.filePath, r.diagnostics]));
+
+    // mod.ts should only report stillUnknown (IDs 11 and 12 suppressed by dirty buffers)
+    expect(byFile.get(modPath)?.map((d) => d.id)).toEqual(['eeeeeeeeeeee000000000013']);
+    // Dirty .sptids.jsonc buffer should emit vanillaShadow for 100000000000000000000002
+    expect(byFile.get(sptIdsPath)).toHaveLength(1);
+    expect(byFile.get(sptIdsPath)?.[0]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(byFile.get(sptIdsPath)?.[0]?.id).toBe('100000000000000000000002');
+    expect(dirtyScan.totalDiagnostics).toBe(2);
+  });
+
+  it('deduplicates overlapping folders and reports exact cross-folder truncatedByFileCap boundaries', () => {
+    const index = loadFixtureIndex();
+    const folderA = makeTempDir('spt-multi-a-');
+    const folderB = makeTempDir('spt-multi-b-');
+    const nestedInA = join(folderA, 'sub');
+    mkdirSync(nestedInA, { recursive: true });
+
+    writeFileSync(join(folderA, 'a1.jsonc'), JSON.stringify({ ref: 'eeeeeeeeeeee000000000021' }));
+    writeFileSync(join(nestedInA, 'a2.jsonc'), JSON.stringify({ ref: 'eeeeeeeeeeee000000000022' }));
+    writeFileSync(join(folderB, 'b1.jsonc'), JSON.stringify({ ref: 'eeeeeeeeeeee000000000023' }));
+    writeFileSync(join(folderB, 'b2.jsonc'), JSON.stringify({ ref: 'eeeeeeeeeeee000000000024' }));
+
+    // Overlapping roots [folderA, nestedInA, folderA, folderB] deduplicate cleanly to 4 unique files
+    const fullMulti = scanWorkspaceFoldersForDiagnostics([folderA, nestedInA, folderA, folderB], index);
+    expect(fullMulti.filesScanned).toBe(4);
+    expect(fullMulti.totalDiagnostics).toBe(4);
+    expect(fullMulti.truncatedByFileCap).toBe(false);
+
+    // Exact cap filled by folderA (2 files) while folderB has unvisited files => truncatedByFileCap: true
+    const boundaryCapped = scanWorkspaceFoldersForDiagnostics([folderA, folderB], index, {
+      maxFiles: 2,
+    });
+    expect(boundaryCapped.filesScanned).toBe(2);
+    expect(boundaryCapped.truncatedByFileCap).toBe(true);
+
+    // Cap hits mid-way through folderB (3 of 4 files) => truncatedByFileCap: true
+    const midFolderCapped = scanWorkspaceFoldersForDiagnostics([folderA, folderB], index, {
+      maxFiles: 3,
+    });
+    expect(midFolderCapped.filesScanned).toBe(3);
+    expect(midFolderCapped.truncatedByFileCap).toBe(true);
+
+    // Exact cap matching total unique files across folders => truncatedByFileCap: false
+    const exactFit = scanWorkspaceFoldersForDiagnostics([folderA, folderB], index, {
+      maxFiles: 4,
+    });
+    expect(exactFit.filesScanned).toBe(4);
+    expect(exactFit.truncatedByFileCap).toBe(false);
+
+    // Cap filled by folderA when second folder is a duplicate with NO unvisited files => truncatedByFileCap: false
+    const dupOnlyAfterCap = scanWorkspaceFoldersForDiagnostics([folderA, folderA], index, {
+      maxFiles: 2,
+    });
+    expect(dupOnlyAfterCap.filesScanned).toBe(2);
+    expect(dupOnlyAfterCap.truncatedByFileCap).toBe(false);
   });
 
   it('emits sptIdLens.vanillaShadow warnings in .sptids* files when an entry shadows a vanilla catalog ID', () => {

@@ -4,6 +4,7 @@ import Ajv from 'ajv';
 import Ajv2020 from 'ajv/dist/2020.js';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { annotateTextWithNames } from '../src/core/annotateSelection.js';
 import { extractMongoIdAtColumn } from '../src/core/compactIndex.js';
 import {
   analyzeCompletionContext,
@@ -15,17 +16,34 @@ import {
 } from '../src/core/inlineLabelsCore.js';
 import { parseJsoncText } from '../src/core/json.js';
 import {
+  buildRawEntityUriString,
+  parseRawEntityUriParts,
+} from '../src/core/rawEntityExtractor.js';
+import {
   prepareScanLines,
   scanMongoIdOccurrences,
   scanPreparedLines,
   stripCommentsPreservingPositions,
 } from '../src/core/scanner.js';
 import {
+  findTransitiveDescendants,
+  searchEntities,
+} from '../src/core/search.js';
+import {
   extractCodeSelfIdLocations,
   extractJsonSelfIdLocations,
 } from '../src/core/selfIds.js';
-import { exportModToSptIdsJsonc, upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
-import type { CompactEntity } from '../src/core/types.js';
+import {
+  exportModToSptIdsJsonc,
+  parseSptIdsText,
+  upsertSptIdsEntry,
+} from '../src/core/sptidsLoader.js';
+import {
+  ENTITY_KIND_LABELS,
+  isValidEntityKind,
+  type CompactEntity,
+  type EntityKind,
+} from '../src/core/types.js';
 import {
   addIgnoredIdToWatchProfile,
   addWatchedTargetToWatchProfile,
@@ -304,6 +322,277 @@ describe('Layer 1: Property-based parser, scanner, and completion invariants', (
         }
       ),
       { numRuns: 60 }
+    );
+  });
+
+  it('keeps stripCommentsPreservingPositions idempotent across .jsonc, .ts, and .cs', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('.jsonc', '.ts', '.cs'),
+        adversarialDocArb,
+        (ext, doc) => {
+          const once = stripCommentsPreservingPositions(doc, ext);
+          const twice = stripCommentsPreservingPositions(once, ext);
+          expect(twice).toBe(once);
+        }
+      ),
+      { numRuns: 60 }
+    );
+  });
+
+  it('roundtrips upsertSptIdsEntry and exportModToSptIdsJsonc through parseSptIdsText with repeat-export idempotence', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.tuple(
+            mongoIdArb,
+            safeLabelArb,
+            fc.option(safeLabelArb, { nil: undefined }),
+            fc.constantFrom<'item' | 'quest' | 'node' | 'custom'>('item', 'quest', 'node', 'custom')
+          ),
+          { minLength: 1, maxLength: 6 }
+        ),
+        (entries) => {
+          // 1. upsertSptIdsEntry roundtrip
+          let upsertedText: string | null = null;
+          const expectedLabels = new Map<string, string>();
+          for (const [rawId, label] of entries) {
+            const id = rawId.toLowerCase();
+            upsertedText = upsertSptIdsEntry(upsertedText, rawId, label);
+            expectedLabels.set(id, label.trim());
+          }
+          const parsedUpsert = parseSptIdsText(upsertedText ?? '{}', '.sptids.jsonc');
+          expect(parsedUpsert.size).toBe(expectedLabels.size);
+          for (const [id, expectedName] of expectedLabels) {
+            expect(parsedUpsert.get(id)?.name).toBe(expectedName);
+          }
+
+          // 2. exportModToSptIdsJsonc roundtrip + repeat-export idempotence
+          const extracted = new Map<string, CompactEntity>();
+          for (const [rawId, name, shortName, kind] of entries) {
+            const id = rawId.toLowerCase();
+            extracted.set(id, { id, kind, name, shortName, source: 'sptids' });
+          }
+
+          const pass1 = exportModToSptIdsJsonc({
+            existingText: null,
+            extracted,
+          });
+          expect(pass1.addedCount).toBe(extracted.size);
+
+          const parsedExport = parseSptIdsText(pass1.text, '.sptids.jsonc');
+          expect(parsedExport.size).toBe(extracted.size);
+          for (const [id, entity] of extracted) {
+            const loaded = parsedExport.get(id);
+            expect(loaded).toBeDefined();
+            expect(loaded?.name).toBe(entity.name.trim());
+            expect(loaded?.kind).toBe(entity.kind);
+            const expectedShort =
+              entity.shortName && entity.shortName.trim() !== entity.name.trim()
+                ? entity.shortName.trim()
+                : undefined;
+            expect(loaded?.shortName).toBe(expectedShort);
+          }
+
+          const pass2 = exportModToSptIdsJsonc({
+            existingText: pass1.text,
+            extracted,
+          });
+          expect(pass2.addedCount).toBe(0);
+          expect(pass2.updatedCount).toBe(0);
+          expect(pass2.skippedExistingCount).toBe(extracted.size);
+          expect(pass2.text).toBe(pass1.text);
+        }
+      ),
+      { numRuns: 45 }
+    );
+  });
+
+  it('keeps annotateTextWithNames idempotent and neutralizes */ comment breakouts', () => {
+    const nonHexLabelArb = fc
+      .string({ minLength: 1, maxLength: 30 })
+      .map((s) => s.replace(/[\r\n\u0000-\u001f]/g, ' ').replace(/[0-9a-fA-F]{6,}/g, 'x').trim())
+      .filter((s) => s.length > 0);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom('.jsonc', '.ts', '.cs', '.log'),
+        fc.array(fc.tuple(mongoIdArb, nonHexLabelArb), { minLength: 1, maxLength: 5 }),
+        (ext, pairs) => {
+          const entities = new Map<string, CompactEntity>();
+          const lines: string[] = [];
+          for (const [rawId, label] of pairs) {
+            const id = rawId.toLowerCase();
+            entities.set(id, { id, kind: 'item', name: label, source: 'vanilla' });
+            lines.push(ext === '.log' ? `id=${rawId}` : `  "id": "${rawId}",`);
+          }
+          const input = lines.join('\n');
+          const lookup = (id: string): CompactEntity | undefined => entities.get(id);
+
+          const pass1 = annotateTextWithNames({ text: input, ext, lookup });
+          expect(pass1.annotatedCount).toBe(pairs.length);
+
+          const pass2 = annotateTextWithNames({ text: pass1.text, ext, lookup });
+          expect(pass2.annotatedCount).toBe(0);
+          expect(pass2.text).toBe(pass1.text);
+        }
+      ),
+      { numRuns: 50 }
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom('.jsonc', '.ts', '.cs'),
+        mongoIdArb,
+        nonHexLabelArb,
+        nonHexLabelArb,
+        (ext, rawId, prefix, suffix) => {
+          const id = rawId.toLowerCase();
+          const maliciousName = `${prefix} */ ${suffix}`;
+          const line = `  "_tpl": "${rawId}",`;
+          const lookup = (queryId: string): CompactEntity | undefined =>
+            queryId === id
+              ? { id, kind: 'item', name: maliciousName, source: 'vanilla' }
+              : undefined;
+
+          const pass1 = annotateTextWithNames({ text: line, ext, lookup });
+          expect(pass1.annotatedCount).toBe(1);
+          expect(pass1.style).toBe('block-comment');
+
+          // Stripping comments must recover ONLY the original code tokens (zero label breakout)
+          const stripped = stripCommentsPreservingPositions(pass1.text, ext);
+          expect(stripped.replace(/\s+/g, '')).toBe(line.replace(/\s+/g, ''));
+          expect(pass1.text.match(/\*\//g)?.length).toBe(1);
+
+          const pass2 = annotateTextWithNames({ text: pass1.text, ext, lookup });
+          expect(pass2.annotatedCount).toBe(0);
+          expect(pass2.text).toBe(pass1.text);
+        }
+      ),
+      { numRuns: 50 }
+    );
+  });
+
+  it('roundtrips buildRawEntityUriString and parseRawEntityUriParts across all non-custom EntityKinds', () => {
+    const nonCustomKinds: readonly EntityKind[] = Object.keys(ENTITY_KIND_LABELS).filter(
+      (k): k is EntityKind => isValidEntityKind(k) && k !== 'custom'
+    );
+    expect(nonCustomKinds.length).toBeGreaterThan(10);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...nonCustomKinds),
+        mongoIdArb,
+        (kind, rawId) => {
+          const uri = buildRawEntityUriString(kind, rawId);
+          expect(uri).not.toBeNull();
+          const url = new URL(uri ?? '');
+          expect(url.protocol).toBe('spt-id-lens:');
+          expect(url.host).toBe('entity');
+          expect(parseRawEntityUriParts(url.host, url.pathname)).toEqual({
+            kind,
+            id: rawId.toLowerCase(),
+          });
+          expect(buildRawEntityUriString('custom', rawId)).toBeNull();
+          expect(parseRawEntityUriParts('entity', `/custom/${rawId.toLowerCase()}.jsonc`)).toBeNull();
+        }
+      ),
+      { numRuns: 50 }
+    );
+  });
+
+  it('enforces searchEntities limit, hasMore, filter monotonicity, and cycle safety on random parent graphs', () => {
+    const searchKinds: readonly EntityKind[] = [
+      'item',
+      'node',
+      'quest',
+      'trader',
+      'handbookCategory',
+      'customizationNode',
+      'itemSlot',
+    ];
+    const wordArb = fc.constantFrom(
+      'alpha',
+      'beta',
+      'carbine',
+      'rifle',
+      'optic',
+      'scope',
+      'quest',
+      'trader'
+    );
+    const graphSizeArb = fc.integer({ min: 1, max: 20 });
+
+    fc.assert(
+      fc.property(
+        graphSizeArb.chain((size) =>
+          fc.tuple(
+            fc.array(
+              fc.record({
+                kind: fc.constantFrom(...searchKinds),
+                w1: wordArb,
+                w2: wordArb,
+                parentIdx: fc.option(fc.integer({ min: 0, max: size - 1 }), { nil: undefined }),
+              }),
+              { minLength: size, maxLength: size }
+            ),
+            fc.integer({ min: 1, max: 25 }),
+            wordArb,
+            wordArb,
+            fc.constantFrom('@item', '@quest', '@trader', '@node'),
+            fc.integer({ min: 0, max: size - 1 })
+          )
+        ),
+        ([specs, limit, tok1, tok2, kindFilter, rootIdx]) => {
+          const ids = specs.map((_, idx) =>
+            `a0000000000000000000${idx.toString(16).padStart(4, '0')}`
+          );
+          const entities: CompactEntity[] = specs.map((spec, idx) => ({
+            id: ids[idx]!,
+            kind: spec.kind,
+            name: `${spec.w1} ${spec.w2} ${idx}`,
+            shortName: spec.w1,
+            parentId: spec.parentIdx !== undefined ? ids[spec.parentIdx] : undefined,
+            source: 'vanilla',
+          }));
+
+          const baseRes = searchEntities(entities, tok1, { limit, includeStructural: false });
+          expect(baseRes.hits.length).toBeLessThanOrEqual(limit);
+          expect(baseRes.hasMore).toBe(baseRes.totalMatches > limit);
+
+          // Adding a second text token never increases totalMatches
+          const narrowerText = searchEntities(entities, `${tok1} ${tok2}`, {
+            limit,
+            includeStructural: false,
+          });
+          expect(narrowerText.hits.length).toBeLessThanOrEqual(limit);
+          expect(narrowerText.hasMore).toBe(narrowerText.totalMatches > limit);
+          expect(narrowerText.totalMatches).toBeLessThanOrEqual(baseRes.totalMatches);
+
+          // Adding a @kind filter never increases totalMatches when structural inclusion is fixed
+          const narrowerKind = searchEntities(entities, `${tok1} ${kindFilter}`, {
+            limit,
+            includeStructural: false,
+          });
+          expect(narrowerKind.totalMatches).toBeLessThanOrEqual(baseRes.totalMatches);
+
+          // Cycle safety on arbitrary parent graphs (including self-loops and multi-node cycles)
+          const rootId = ids[rootIdx]!;
+          const descendants = findTransitiveDescendants(entities, rootId);
+          const uniqueDescIds = new Set(descendants.map((d) => d.id));
+          expect(uniqueDescIds.size).toBe(descendants.length);
+          for (const desc of descendants) {
+            expect(desc.kind).not.toBe('node');
+            expect(desc.kind).not.toBe('customizationNode');
+            expect(desc.kind).not.toBe('handbookCategory');
+          }
+
+          const parentSearch = searchEntities(entities, `@parent:${rootId}`, { limit });
+          expect(parentSearch.hits.length).toBeLessThanOrEqual(limit);
+          expect(parentSearch.hasMore).toBe(parentSearch.totalMatches > limit);
+        }
+      ),
+      { numRuns: 50 }
     );
   });
 });
