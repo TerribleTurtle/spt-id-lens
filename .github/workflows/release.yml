@@ -285,6 +285,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -311,17 +312,13 @@ jobs:
           cd ./release-assets
           sha256sum -c checksums.txt
 
-      - name: Publish VSIX to VS Code Marketplace
+      - name: Publish VSIX to VS Code Marketplace (OIDC Trusted Publishing)
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -z "${VSCE_PAT:-}" ]; then
-            echo "Missing VSCE_PAT repository secret. Configure VSCE_PAT before publishing." >&2
-            exit 1
-          fi
           ./node_modules/.bin/vsce publish \
+            --oidc \
             --packagePath "./release-assets/spt-id-lens-${VERSION}.vsix" \
             --skip-duplicate
 
@@ -368,8 +365,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${OVSX_PAT:-}" ]; then
-            echo "Missing OVSX_PAT repository secret. Configure OVSX_PAT before publishing." >&2
-            exit 1
+            echo "OVSX_PAT repository secret is not configured; skipping Open VSX publish until OVSX_PAT is added."
+            exit 0
           fi
           ./node_modules/.bin/ovsx publish \
             "./release-assets/spt-id-lens-${VERSION}.vsix" \

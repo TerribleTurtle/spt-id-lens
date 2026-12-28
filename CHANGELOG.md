@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-27
 
 ### Added
 - **Offline background indexer & disk cache:** Indexes local SPT 3.x–5.x `SPT_Data` folders (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, UTF-8 BOM/JSONC support, lazy single-locale loading) and portable `spt-data-diff` `.json.gz` v2 snapshots in a background worker thread with a local disk cache keyed by source file timestamps and sizes.
