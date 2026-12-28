@@ -3,6 +3,8 @@ import {
   STRUCTURAL_KINDS,
   buildParentChildrenMap,
   findTransitiveDescendants,
+  parseSearchQuery,
+  searchEntities,
 } from './search.js';
 import { ENTITY_KIND_LABELS, type CompactEntity, type EntityKind } from './types.js';
 
@@ -276,15 +278,32 @@ export class HierarchyBrowserModel {
     const rawFilter = options.filter?.trim().toLowerCase() ?? '';
 
     if (rawFilter.length > 0) {
-      const tokens = rawFilter.split(/\s+/).filter((t) => t.length > 0);
-      const matches: CompactEntity[] = [];
-      for (const entity of this.allEntities) {
-        if (!options.showStructural && STRUCTURAL_KINDS.has(entity.kind)) {
-          continue;
-        }
-        const hay = `${entity.name} ${entity.shortName ?? ''} ${entity.id} ${entity.parentName ?? ''}`.toLowerCase();
-        if (tokens.every((t) => hay.includes(t))) {
-          matches.push(entity);
+      const parsed = parseSearchQuery(rawFilter);
+      const usesStructuredPrefix =
+        parsed.kindFilter !== null ||
+        parsed.includeCustomSource ||
+        parsed.parentFilters.length > 0 ||
+        parsed.hasEmptyParentFilter;
+
+      let matches: CompactEntity[];
+      if (usesStructuredPrefix) {
+        const res = searchEntities(this.allEntities, rawFilter, {
+          limit: Math.max(1, this.allEntities.length),
+          parentChildrenMap: this.parentChildrenMap,
+          includeStructural: options.showStructural ? true : undefined,
+        });
+        matches = [...res.hits];
+      } else {
+        const tokens = rawFilter.split(/\s+/).filter((t) => t.length > 0);
+        matches = [];
+        for (const entity of this.allEntities) {
+          if (!options.showStructural && STRUCTURAL_KINDS.has(entity.kind)) {
+            continue;
+          }
+          const hay = `${entity.name} ${entity.shortName ?? ''} ${entity.id} ${entity.parentName ?? ''}`.toLowerCase();
+          if (tokens.every((t) => hay.includes(t))) {
+            matches.push(entity);
+          }
         }
       }
       matches.sort(compareEntitiesContainersFirst);

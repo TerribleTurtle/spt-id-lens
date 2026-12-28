@@ -64,7 +64,7 @@ export class SptBrowserViewProvider
   public readonly onDidChangeTreeData: vscode.Event<BrowserNode | undefined> =
     this.emitter.event;
 
-  private mode: BrowserMode = 'nodes';
+  private mode: BrowserMode = 'handbook';
   private filter = '';
   private model: HierarchyBrowserModel | null = null;
   private modelDirty = true;
@@ -93,6 +93,11 @@ export class SptBrowserViewProvider
       }
     });
     this.syncTreeViewChrome();
+    void vscode.commands.executeCommand(
+      'setContext',
+      'sptIdLens.browserHasFilter',
+      this.filter.length > 0
+    );
   }
 
   private updateReadyMessage(rootCount: number): void {
@@ -183,6 +188,11 @@ export class SptBrowserViewProvider
       this.filter = clean;
       this.pageLimits.clear();
       this.syncTreeViewChrome();
+      void vscode.commands.executeCommand(
+        'setContext',
+        'sptIdLens.browserHasFilter',
+        this.filter.length > 0
+      );
       this.emitter.fire(undefined);
     }
   }
@@ -254,6 +264,7 @@ export class SptBrowserViewProvider
 
     const { entity, hasChildren, leafCount, filtered } = element;
     const isContainer = BULK_PARENT_KINDS.has(entity.kind);
+    const isCustom = entity.source === 'sptids' || entity.kind === 'custom';
     const collapsible = hasChildren
       ? vscode.TreeItemCollapsibleState.Collapsed
       : vscode.TreeItemCollapsibleState.None;
@@ -262,9 +273,28 @@ export class SptBrowserViewProvider
     item.description = isContainer
       ? `${leafCount.toLocaleString('en-US')} items`
       : entity.shortName || ENTITY_KIND_LABELS[entity.kind] || entity.kind;
-    item.tooltip = `${entity.name}\n${ENTITY_KIND_LABELS[entity.kind] ?? entity.kind} · ${entity.id}`;
+    const tooltipLines = [
+      entity.name,
+      `${ENTITY_KIND_LABELS[entity.kind] ?? entity.kind} · ${entity.id}`,
+    ];
+    if (entity.parentName) {
+      tooltipLines.push(`Parent: ${entity.parentName}`);
+    }
+    if (!isContainer && !hasChildren) {
+      tooltipLines.push(
+        isCustom ? 'Click to open declaration' : 'Click to inspect raw SPT JSON'
+      );
+      item.command = {
+        command: CMD_OPEN_RAW_JSON,
+        title: isCustom ? 'Open Custom Declaration' : 'Open Raw SPT JSON',
+        arguments: [element],
+      };
+    } else if (isContainer) {
+      tooltipLines.push('Expand or right-click to Peek Descendants');
+    }
+    item.tooltip = tooltipLines.join('\n');
     item.contextValue = isContainer ? 'sptBrowserContainer' : 'sptBrowserItem';
-    item.iconPath = new vscode.ThemeIcon(isContainer ? 'folder' : 'symbol-key');
+    item.iconPath = new vscode.ThemeIcon(isContainer ? 'folder' : isCustom ? 'tag' : 'symbol-key');
     return item;
   }
 
@@ -380,15 +410,15 @@ export async function runBrowserSwitchMode(
   }
   const picked = await vscode.window.showQuickPick(
     [
-      { label: MODE_LABELS.nodes, description: 'items.json _parent tree', mode: 'nodes' as const },
       {
         label: MODE_LABELS.handbook,
-        description: 'handbook.json category tree + Uncategorized',
+        description: 'Weapons, Ammo, Meds, Gear + Uncategorized',
         mode: 'handbook' as const,
       },
+      { label: MODE_LABELS.nodes, description: 'items.json _parent hierarchy', mode: 'nodes' as const },
       {
         label: MODE_LABELS.kinds,
-        description: 'Grouped by EntityKind (Items, Quests, Traders...)',
+        description: 'Grouped by Entity Kind (Items, Quests, Traders...)',
         mode: 'kinds' as const,
       },
     ],
@@ -413,7 +443,8 @@ export async function runBrowserFilter(
       ? arg
       : await vscode.window.showInputBox({
           title: 'SPT ID Lens: Filter Category Browser',
-          prompt: 'Filter by entity name, short name, or 24-hex ID (leave empty to clear)',
+          prompt:
+            'Filter by name, ID, or prefix (@item, @quest, @trader, @custom, @parent:<node>; empty to clear)',
           value: browserView.getFilter(),
         });
   if (value === undefined) {
@@ -438,8 +469,10 @@ export async function runBrowserCopyId(node?: BrowserNode): Promise<void> {
     return;
   }
   await vscode.env.clipboard.writeText(node.entity.id);
-  void vscode.window.showInformationMessage(`SPT ID Lens: Copied ${node.entity.id} to clipboard.`);
+  vscode.window.setStatusBarMessage(`SPT ID Lens: Copied ${node.entity.id}`, 2500);
 }
+
+const BULK_INSERT_CONFIRM_THRESHOLD = 50;
 
 export async function runBrowserBulkInsert(
   browserView: SptBrowserViewProvider,
@@ -458,6 +491,20 @@ export async function runBrowserBulkInsert(
       `SPT ID Lens: "${node.entity.name}" has no leaf descendants.`
     );
     return 0;
+  }
+  if (descendants.length > BULK_INSERT_CONFIRM_THRESHOLD) {
+    const choice = await vscode.window.showWarningMessage(
+      `SPT ID Lens: Insert all ${descendants.length.toLocaleString('en-US')} IDs under "${node.entity.name}"?`,
+      'Insert All',
+      'Peek & Filter First'
+    );
+    if (choice === 'Peek & Filter First') {
+      await runPeekDescendants(browserView, node);
+      return 0;
+    }
+    if (choice !== 'Insert All') {
+      return 0;
+    }
   }
   await insertOrCopyBulkDescendants(
     descendants,

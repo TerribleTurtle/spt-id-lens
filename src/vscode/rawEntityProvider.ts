@@ -149,8 +149,25 @@ export async function runOpenRawJson(
 
   if (!resolvedKind || resolvedKind === 'custom') {
     if (workspaceContext.getCustomEntity(normalizedId)) {
+      const customLoc = workspaceContext.getCustomEntityLocation(normalizedId);
+      if (customLoc) {
+        const targetUri = vscode.Uri.file(customLoc.filePath);
+        const targetDoc = await vscode.workspace.openTextDocument(targetUri);
+        const selection = new vscode.Range(
+          customLoc.line,
+          customLoc.startCol,
+          customLoc.line,
+          customLoc.endCol
+        );
+        await vscode.window.showTextDocument(targetDoc, {
+          preview: true,
+          preserveFocus: false,
+          selection,
+        });
+        return targetDoc.uri;
+      }
       void vscode.window.showInformationMessage(
-        `SPT ID Lens: "${normalizedId}" is a custom .sptids entry with no vanilla SPT JSON.`
+        `SPT ID Lens: "${normalizedId}" is a custom entry with no vanilla SPT JSON.`
       );
     } else {
       void vscode.window.showInformationMessage(

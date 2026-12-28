@@ -187,5 +187,20 @@ describe('Phase 4.1: HierarchyBrowserModel & Handbook descendant search', () => 
       (n) => n.type === 'entity' && n.id === '100000000000000000000001'
     );
     expect(rootNodeInKinds?.type === 'entity' ? rootNodeInKinds.leafCount : -1).toBe(2);
+
+    // Structured @kind and @parent: filter prefixes work identically to Quick Search
+    const traderFilter = model.getRoots({ mode: 'handbook', filter: '@trader prapor' });
+    expect(traderFilter).toHaveLength(1);
+    expect(traderFilter[0]?.type === 'entity' ? traderFilter[0].id : '').toBe(
+      '500000000000000000000001'
+    );
+
+    const parentFilter = model.getRoots({
+      mode: 'handbook',
+      filter: '@parent:200000000000000000000001',
+    });
+    expect(parentFilter.map((n) => (n.type === 'entity' ? n.id : ''))).toEqual([
+      '300000000000000000000001',
+    ]);
   });
 });

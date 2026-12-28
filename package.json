@@ -275,7 +275,7 @@
         },
         {
           "command": "sptIdLens.browserClearFilter",
-          "when": "view == sptIdLens.browser",
+          "when": "view == sptIdLens.browser && sptIdLens.browserHasFilter",
           "group": "navigation@3"
         }
       ],
