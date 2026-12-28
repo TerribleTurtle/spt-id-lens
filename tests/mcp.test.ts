@@ -744,46 +744,57 @@ describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () 
       showVersion: false,
     });
 
+    const envDataSource = resolve('spt-env-source');
+    const envCacheDir = resolve('spt-env-cache');
+    const envModA = resolve('spt-env-modA');
+    const envModB = resolve('spt-env-modB');
     const fromEnv = parseMcpCliArgs([], {
-      SPT_DATA_DIR: '  C:\\SPT  ',
+      SPT_DATA_DIR: `  ${envDataSource}  `,
       SPT_ID_LENS_LOCALE: ' fr ',
-      SPT_ID_LENS_WORKSPACE: `C:\\modA${delimiter}  ${delimiter}C:\\modB`,
-      SPT_ID_LENS_CACHE_DIR: ' C:\\cache ',
+      SPT_ID_LENS_WORKSPACE: `${envModA}${delimiter}  ${delimiter}${envModB}`,
+      SPT_ID_LENS_CACHE_DIR: ` ${envCacheDir} `,
     });
     expect(fromEnv).toEqual({
-      dataSource: 'C:\\SPT',
+      dataSource: envDataSource,
       locale: 'fr',
-      cacheDir: 'C:\\cache',
-      allowedWorkspaces: ['C:\\modA', 'C:\\modB'],
+      cacheDir: envCacheDir,
+      allowedWorkspaces: [envModA, envModB],
       showHelp: false,
       showVersion: false,
     });
 
+    const cliDataSource = resolve('spt-cli-source');
+    const cliCacheDir = resolve('spt-cli-cache');
+    const cliWs1 = resolve('spt-cli-ws1');
+    const cliWs2 = resolve('spt-cli-ws2');
+    const oldDataSource = resolve('spt-old-source');
+    const oldCacheDir = resolve('spt-old-cache');
+    const envWs = resolve('spt-env-ws');
     const fromCli = parseMcpCliArgs(
       [
         '--data-source',
-        'D:\\SPT5',
+        cliDataSource,
         '--locale',
         'de',
         '--workspace',
-        'D:\\ws1',
+        cliWs1,
         '--workspace',
-        'D:\\ws2',
+        cliWs2,
         '--cache-dir',
-        'D:\\cache',
+        cliCacheDir,
       ],
       {
-        SPT_DATA_DIR: 'C:\\OldSPT',
+        SPT_DATA_DIR: oldDataSource,
         SPT_ID_LENS_LOCALE: 'ru',
-        SPT_ID_LENS_WORKSPACE: 'C:\\envWs',
-        SPT_ID_LENS_CACHE_DIR: 'C:\\OldCache',
+        SPT_ID_LENS_WORKSPACE: envWs,
+        SPT_ID_LENS_CACHE_DIR: oldCacheDir,
       }
     );
     expect(fromCli).toEqual({
-      dataSource: 'D:\\SPT5',
+      dataSource: cliDataSource,
       locale: 'de',
-      cacheDir: 'D:\\cache',
-      allowedWorkspaces: ['C:\\envWs', 'D:\\ws1', 'D:\\ws2'],
+      cacheDir: cliCacheDir,
+      allowedWorkspaces: [envWs, cliWs1, cliWs2],
       showHelp: false,
       showVersion: false,
     });
