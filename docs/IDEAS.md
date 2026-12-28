@@ -78,7 +78,7 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 - Status: `Shipped (Part 1, v0.1.0; Quick Fix in v1.2.0)` / `Refuted (Part 2)`
 - Perspective: Mod authors defining custom items or quests in `.sptids*` files or copying templates.
 - Original Gap: `.sptids` entries colliding with vanilla SPT IDs were silently shadowed by `Vanilla DB -> .sptids` precedence with no diagnostic.
-- Decision Notes: Part 1 shipped as a zero-ambiguity warning (`sptIdLens.vanillaShadow`) whenever a `.sptids*` key already exists in the loaded vanilla catalog, and `v1.2.0` added a Quick Fix to inspect the shadowed vanilla entity. Part 2 (flagging cross-file duplicate `_id`/`newId`/`customId` declarations) was refuted because valid multi-file mods routinely declare constants in code and mirror them in JSON fixtures or tests.
+- Decision Notes: Part 1 shipped as a zero-ambiguity warning (`sptIdLens.vanillaShadow`) whenever a `.sptids*` key already exists in the loaded vanilla catalog, and `v1.2.0` added a Quick Fix to inspect the shadowed vanilla entity and wired `.sptids*` vanilla-shadow checks into off-thread full workspace scans (`Scan Workspace`). Part 2 (flagging cross-file duplicate `_id`/`newId`/`customId` declarations) was refuted because valid multi-file mods routinely declare constants in code and mirror them in JSON fixtures or tests.
 
 ### IDEA-10: Expanded C# and SPT 4/5 Schema Autocomplete & Constant Helpers
 - Status: `Shipped (v0.1.0, expanded v1.2.0)`
