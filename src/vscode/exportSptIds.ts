@@ -9,6 +9,7 @@ import {
 } from '../core/scanner.js';
 import { resolveWritableSptIdsTarget } from '../core/sptidsLoader.js';
 import type { IndexClient } from './indexClient.js';
+import { readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export interface ExportSptIdsFromModArgs {
@@ -157,22 +158,14 @@ export async function runExportSptIdsFromMod(
   const writablePath = resolveWritableSptIdsTarget(targetPath, targetState.text);
   if (writablePath !== targetPath) {
     targetPath = writablePath;
-    if (
-      isUncOrDevicePath(targetPath) ||
-      !isPathContainedInRoot(dirname(targetPath), modDir)
-    ) {
-      void vscode.window.showErrorMessage(
-        `SPT ID Lens: Export target "${targetPath}" must stay inside the selected mod folder.`
-      );
-      return null;
-    }
     targetState = inspectTargetFile(targetPath);
     if (!targetState) {
       return null;
     }
   }
 
-  const indexed = await client.indexExternalMods([modDir], null, [modDir]);
+  const effectiveLocale = readSettings().locale;
+  const indexed = await client.indexExternalMods([modDir], null, [modDir], effectiveLocale);
   for (const w of indexed.warnings) {
     output.appendLine(`[SPT ID Lens] ${w}`);
   }
@@ -181,12 +174,19 @@ export async function runExportSptIdsFromMod(
   const { openDoc, text: existingText } = targetState;
 
   const vanillaIndex = client.getIndex();
-  const exported = exportModToSptIdsJsonc({
-    existingText,
-    extracted: indexed.entities,
-    vanillaCatalogHasId: vanillaIndex ? (id) => vanillaIndex.hasCatalogId(id) : undefined,
-    overwriteExisting: arg?.overwriteExisting ?? false,
-  });
+  let exported: ExportModSptIdsResult;
+  try {
+    exported = exportModToSptIdsJsonc({
+      existingText,
+      extracted: indexed.entities,
+      vanillaCatalogHasId: vanillaIndex ? (id) => vanillaIndex.hasCatalogId(id) : undefined,
+      overwriteExisting: arg?.overwriteExisting ?? false,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    void vscode.window.showErrorMessage(`SPT ID Lens: Failed to export .sptids.jsonc: ${msg}`);
+    return null;
+  }
 
   if (exported.addedCount === 0 && exported.updatedCount === 0) {
     void vscode.window.showInformationMessage(

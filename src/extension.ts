@@ -345,6 +345,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       if (
         e.affectsConfiguration('sptIdLens.dataSource') ||
         e.affectsConfiguration('sptIdLens.locale') ||
+        e.affectsConfiguration('sptIdLens.autoDetect') ||
         e.affectsConfiguration('spt-id-highlighter.language') ||
         e.affectsConfiguration('sptushonka-id-highlighter.language')
       ) {

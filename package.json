@@ -1,8 +1,8 @@
 {
   "name": "spt-id-lens",
   "displayName": "SPT ID Lens",
-  "description": "Offline VS Code extension and local MCP server for SPT 24-hex MongoIds: inline labels, hover stats, raw JSON inspection, category browser, WTT mod indexing, and unknown-ID checks.",
-  "version": "0.1.0",
+  "description": "Inline labels, hover stats & raw JSON for SPT 3.11-5.0 IDs (100% offline), plus category browser, WTT mod indexing, unknown-ID checks & MCP server.",
+  "version": "1.0.0",
   "publisher": "terribleturtle",
   "license": "MIT",
   "repository": {
@@ -24,15 +24,16 @@
   ],
   "keywords": [
     "spt",
+    "spt-id",
     "mongoid",
+    "sptids",
+    "tarkov",
     "modding",
     "mcp",
-    "json",
     "jsonc",
     "csharp",
     "hover",
-    "diagnostics",
-    "go-to-definition",
+    "inline-labels",
     "offline"
   ],
   "main": "./dist/extension.js",

@@ -53,6 +53,23 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 
 To stay quiet in non-SPT repositories, the extension does not auto-activate on generic `*.json` files. If your workspace contains only loose `.json` files (no `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data`, `user/mods/`, or `BepInEx/plugins/spt*/`), click the SPT ID Lens sidebar icon or run any SPT ID Lens command once to activate it.
 
+## Switching from SPT ID Highlighter?
+
+SPT ID Lens is built as a drop-in upgrade if you are moving over from `refringe.spt-id-highlighter` or `drakiaxyz.sptushonka-id-highlighter`:
+
+- **Existing `.sptids` files work as-is:** Legacy nested-locale `.sptids` objects (both per-ID locale maps like `{ "<id>": { "en": { "Name": "..." } } }` and locale-outer maps), PascalCase `Name`/`ShortName`/`Description` fields, and `<id> Name`/`<id> ShortName` suffix keys all resolve for hover, inline labels, and Go-to-Definition with zero JSON schema warnings. When you run a Quick Fix or export in a folder that already has a legacy `.sptids`, SPT ID Lens writes new entries to a sibling `.sptids.jsonc` so your legacy file is never altered.
+- **Language setting carried over automatically:** If you have not explicitly set `sptIdLens.locale`, SPT ID Lens falls back read-only to your existing `spt-id-highlighter.language` (or `sptushonka-id-highlighter.language`) setting across both live `SPT_Data` and legacy `.sptids` entries.
+- **Why local `SPT_Data` beats bundled dumps:** Instead of shipping a single frozen database snapshot inside the extension, SPT ID Lens reads directly from your own SPT 3.11-5.0 `SPT_Data` folder (or a portable snapshot). You always get exact names, prices, ballistics, quests, and locales for the SPT version you are actually modding, while keeping the extension under 500 KB and free of bundled game files.
+- **Working on a laptop without SPT installed?** Generate a compact portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and point `SPT ID Lens: Select Data Source` at the `.json.gz` file:
+
+  ```bash
+  spt-data-diff snapshot <SPT_Data> <out.json.gz>
+  ```
+
+- **Want hover and inline labels without unknown-ID warnings?** Set `"sptIdLens.diagnostics.enabled": false` in User or Workspace settings.
+- **Editing a folder of loose `.json` files?** Click the SPT ID Lens Activity Bar icon or run any `SPT ID Lens:` command once to activate it in JSON-only folders.
+- **Avoid duplicate hovers:** Disable or uninstall the older highlighter extension once SPT ID Lens is active (SPT ID Lens also shows a dismissible notice in SPT workspaces if both are enabled).
+
 ## What it does
 
 - Indexes local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, lazy single-locale loading) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
@@ -152,7 +169,7 @@ Resolution precedence: vanilla SPT database -> workspace `.sptids*` -> trusted `
 
 When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT ID Lens checks in order:
 
-1. `SPT_DATA_DIR` environment variable (plus workspace `.env` when Workspace Trust is granted)
+1. `SPT_DATA_DIR` environment variable or trusted workspace `.env` (an explicit valid path takes precedence even when other local SPT installs exist; stale paths log and warn once in SPT workspaces)
 2. Parent directories of open workspace folders (when Workspace Trust is granted)
 3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`)
 
@@ -171,7 +188,7 @@ Additional local checks:
 - `npm run test:corpus`: skip-if-absent local multi-snapshot, live `SPT_Data`, and differential `spt-data-diff` mod corpus parity.
 - `npm run test:host`: isolated VS Code Extension Host E2E matrix (trusted SPT workspace, quiet non-SPT workspace, and untrusted Restricted Mode workspace).
 - `npm run test:vsix`: black-box Extension Host smoke test plus live bundled MCP stdio check against the installed `.vsix`.
-- `npm run install:local`: build, verify, package `out/spt-id-lens-0.1.0.vsix`, and install it into VS Code, VSCodium, Cursor, or Antigravity (`F5` launches the Extension Development Host via `.vscode/launch.json`).
+- `npm run install:local`: build, verify, package `out/spt-id-lens-1.0.0.vsix`, and install it into VS Code, VSCodium, Cursor, or Antigravity (`F5` launches the Extension Development Host via `.vscode/launch.json`).
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes and [docs/IDEAS.md](docs/IDEAS.md) for triaged future ideas.
 

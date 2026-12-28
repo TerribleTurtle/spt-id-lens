@@ -4,6 +4,7 @@ import {
   formatInstallLabel,
   type DiscoveredSptInstall,
 } from '../core/paths.js';
+import { isUncOrDevicePath } from '../core/scanner.js';
 import { isSafeLocaleCode } from '../core/sptLoader.js';
 import type { DataSourceOrigin, IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
@@ -359,10 +360,14 @@ export async function initializeDataSource(
   }
 
   // 2. Log and warn once (in trusted SPT workspaces) on stale/invalid explicit SPT_DATA_DIR / .env
+  let staleWarningShown = false;
   if (report.staleExplicitPaths.length > 0) {
     for (const stale of report.staleExplicitPaths) {
+      const reason = isUncOrDevicePath(stale.rawValue)
+        ? 'UNC and Windows device paths are blocked'
+        : `no SPT database/ directory found at ${stale.resolvedPath}`;
       output.appendLine(
-        `[SPT ID Lens] Ignoring stale ${stale.origin === 'env' ? 'SPT_DATA_DIR' : 'workspace .env SPT_DATA_DIR'}: "${stale.rawValue}" (no SPT database/ directory found at ${stale.resolvedPath}).`
+        `[SPT ID Lens] Ignoring stale ${stale.origin === 'env' ? 'SPT_DATA_DIR' : 'workspace .env SPT_DATA_DIR'}: "${stale.rawValue}" (${reason}).`
       );
     }
     if (signal.isSptWorkspace && vscode.workspace.isTrusted) {
@@ -371,14 +376,15 @@ export async function initializeDataSource(
       const lastWarned = context.workspaceState.get<string>(WARNED_STALE_ENV_KEY, '');
       if (lastWarned !== staleKey) {
         await context.workspaceState.update(WARNED_STALE_ENV_KEY, staleKey);
+        staleWarningShown = true;
         tracker?.shown.push('stale-spt-data-dir');
         const sourceName =
           firstStale.origin === 'env' ? 'SPT_DATA_DIR' : 'workspace .env SPT_DATA_DIR';
+        const detailMsg = isUncOrDevicePath(firstStale.rawValue)
+          ? `SPT ID Lens: ${sourceName} points to blocked UNC/device path "${firstStale.rawValue}".`
+          : `SPT ID Lens: ${sourceName} points to "${firstStale.rawValue}", which does not contain an SPT database/ directory.`;
         void vscode.window
-          .showWarningMessage(
-            `SPT ID Lens: ${sourceName} points to "${firstStale.rawValue}", which does not contain an SPT database/ directory.`,
-            'Select Data Source'
-          )
+          .showWarningMessage(detailMsg, 'Select Data Source')
           .then((choice) => {
             if (choice === 'Select Data Source') {
               void runSelectDataSource(client, output, report.installs);
@@ -436,7 +442,7 @@ export async function initializeDataSource(
     return;
   }
 
-  if (signal.isSptWorkspace) {
+  if (signal.isSptWorkspace && !staleWarningShown) {
     const dismissed = context.globalState.get<boolean>(DISMISSED_NO_INSTALL_KEY, false);
     const alreadyPrompted = context.workspaceState.get<boolean>(PROMPTED_ZERO_KEY, false);
     if (!dismissed && !alreadyPrompted) {

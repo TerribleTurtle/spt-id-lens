@@ -140,7 +140,7 @@ describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () 
     });
     const server = new McpServerCore({
       name: 'spt-id-lens',
-      version: '0.1.0',
+      version: '1.0.0',
       tools: runtime.tools,
     });
 
@@ -150,7 +150,7 @@ describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () 
         JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
       );
       expect(initResp?.result).toMatchObject({
-        serverInfo: { name: 'spt-id-lens', version: '0.1.0' },
+        serverInfo: { name: 'spt-id-lens', version: '1.0.0' },
       });
 
       const notifResp = await server.handleLine(
@@ -361,7 +361,7 @@ describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () 
 
   it('guards MCP against prototype-chain bypasses, oversized queries, and invalid JSON-RPC shapes', async () => {
     const runtime = createSptMcpTools({ dataSource: fixtureSpt50 });
-    const server = new McpServerCore({ name: 'test-mcp', version: '0.1.0', tools: runtime.tools });
+    const server = new McpServerCore({ name: 'test-mcp', version: '1.0.0', tools: runtime.tools });
 
     // Invalid id type -> -32600
     const badId = await server.handleLine(

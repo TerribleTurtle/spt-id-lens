@@ -1368,8 +1368,8 @@ async function runNonSptGlobalScenario(
     'Non-SPT workspace must emit zero onboarding popups'
   );
   const nonSptCfg = vscode.workspace.getConfiguration('sptIdLens');
-  await nonSptCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
   await nonSptCfg.update('autoDetect', true, vscode.ConfigurationTarget.Global);
+  await nonSptCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
   await new Promise((r) => setTimeout(r, 600));
   assert.deepEqual(
     api.getShownOnboardingNotices(),
@@ -1475,8 +1475,8 @@ async function runUntrustedWorkspaceScenario(
     'Restricted Mode must emit zero startup popups'
   );
   const untrustedCfg = vscode.workspace.getConfiguration('sptIdLens');
-  await untrustedCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
   await untrustedCfg.update('autoDetect', true, vscode.ConfigurationTarget.Global);
+  await untrustedCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
   await new Promise((r) => setTimeout(r, 600));
   assert.deepEqual(
     api.getShownOnboardingNotices(),

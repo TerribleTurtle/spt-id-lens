@@ -192,7 +192,7 @@ export class WorkspaceContext implements vscode.Disposable {
    * (used by onboarding before deciding whether to emit SPT-only notices).
    */
   public async ensureSignalReady(options: { forceRecompute?: boolean } = {}): Promise<WorkspaceSignalResult> {
-    if (!this.signalInitialized || options.forceRecompute) {
+    if (!this.disposed && (!this.signalInitialized || options.forceRecompute)) {
       this.evaluateSignalNow();
     }
     return this.signal;

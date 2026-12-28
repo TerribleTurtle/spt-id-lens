@@ -3,7 +3,7 @@ import { attachNdjsonStdio, McpServerCore } from './protocol.js';
 import { createSptMcpTools, type McpRuntimeConfig } from './tools.js';
 
 const SERVER_NAME = 'spt-id-lens';
-const SERVER_VERSION = '0.1.0';
+const SERVER_VERSION = '1.0.0';
 
 export interface ParsedCliArgs extends McpRuntimeConfig {
   showHelp?: boolean;

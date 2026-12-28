@@ -9,7 +9,7 @@ import {
 import { stripCommentsPreservingPositions } from '../src/core/scanner.js';
 import type { CompactEntity } from '../src/core/types.js';
 
-describe('v0.1.0 locked public contract smoke', () => {
+describe('v1.0.0 locked public contract smoke', () => {
   it('locks final manifest contracts, sptids.v1.schema.json, changelog header, and Forge listing hygiene', () => {
     const root = process.cwd();
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -70,7 +70,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       ],
     });
 
-    // Locked v0.1.0 bounded activation events
+    // Locked v1.0.0 bounded activation events
     expect(pkg.activationEvents).toEqual([
       'workspaceContains:**/mod.watch.jsonc',
       'workspaceContains:**/.sptids*',
@@ -96,7 +96,7 @@ describe('v0.1.0 locked public contract smoke', () => {
       'onCommand:sptIdLens.copyMcpConfig',
     ]);
 
-    // Locked v0.1.0 commands
+    // Locked v1.0.0 commands
     const commandIds = pkg.contributes.commands.map((c) => c.command);
     expect(commandIds).toEqual([
       'sptIdLens.selectDataSource',
@@ -132,7 +132,7 @@ describe('v0.1.0 locked public contract smoke', () => {
     expect(pkg.contributes.menus?.['view/title']?.length).toBeGreaterThanOrEqual(3);
     expect(pkg.contributes.menus?.['view/item/context']?.length).toBeGreaterThanOrEqual(5);
 
-    // Locked v0.1.0 settings (keys, types, defaults, and resource scopes)
+    // Locked v1.0.0 settings (keys, types, defaults, and resource scopes)
     const props = pkg.contributes.configuration.properties;
     expect(Object.keys(props)).toEqual([
       'sptIdLens.dataSource',
