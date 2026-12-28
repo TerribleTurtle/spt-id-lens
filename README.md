@@ -186,7 +186,7 @@ Additional local checks:
 - `npm run package:forge`: build and verify the flat-root SP Mod Forge `.zip` archive (`LICENSE`, `README.md`, and `.vsix`).
 - `npm run test:coverage`: V8 coverage report for `src/core/**`, `src/mcp/**`, and `src/worker/**`.
 - `npm run test:corpus`: skip-if-absent local multi-snapshot, live `SPT_Data`, and differential `spt-data-diff` mod corpus parity.
-- `npm run test:host`: isolated VS Code Extension Host E2E matrix (trusted SPT workspace, quiet non-SPT workspace, and untrusted Restricted Mode workspace).
+- `npm run test:host`: isolated VS Code Extension Host E2E matrix (trusted SPT workspace, quiet non-SPT workspace, untrusted Restricted Mode workspace, and explicit `SPT_DATA_DIR` auto-detect precedence).
 - `npm run test:vsix`: black-box Extension Host smoke test plus live bundled MCP stdio check against the installed `.vsix`.
 - `npm run install:local`: build, verify, package `out/spt-id-lens-1.0.0.vsix`, and install it into VS Code, VSCodium, Cursor, or Antigravity (`F5` launches the Extension Development Host via `.vscode/launch.json`).
 
