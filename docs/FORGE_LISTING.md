@@ -1,83 +1,105 @@
-# SP Mod Forge (`sp-mod.com`) Listing Package (`v0.1.0`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v0.1.0`)
 
-Ready-to-paste form metadata and description body for `SPT ID Lens` on SP Mod Forge.
+Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
-## 1. Forge Mod Form Fields
+## 1. Create Mod form fields
 
-- **Name:** `SPT ID Lens`
-- **Teaser:** `Offline VS Code workbench & bundled MCP server for SPT modders: rich hover stats, Go-to-Definition/Peek, raw JSON viewer, category browser, WTT mod indexing, workspace scan, and MongoId generation.`
-- **Category:** `Tools`
-- **GUID:** `com.terribleturtle.sptidlens`
-- **License:** `MIT`
-- **Source & Marketplace Links:**
-  - **GitHub Source:** `https://github.com/TerribleTurtle/spt-id-lens`
-  - **VS Code Marketplace:** `https://marketplace.visualstudio.com/items?itemName=terribleturtle.spt-id-lens`
-  - **Open VSX Registry:** `https://open-vsx.org/extension/terribleturtle/spt-id-lens`
-- **Thumbnail:** `assets/icon.png`
-- **Preview Screenshots:**
-  - `assets/preview-workbench.png` — Status sidebar, Handbook Category Browser, inline labels, custom `.sptids` entry, and rich armor hover card
-  - `assets/preview-descendants.png` — Peek Descendants picker listing all 196 weapons with one-click bulk insert
+| Field | Rule | Value to enter |
+| :--- | :--- | :--- |
+| Thumbnail | Optional (square PNG, max 2 MB) | Upload `assets/icon.png` (256x256 transparent PNG) |
+| Name | Required (max 75 chars) | `SPT ID Lens` |
+| Mod GUID | Required for SPT `>=4.0.0` (lowercase reverse-domain, max 255) | `com.terribleturtle.sptidlens` |
+| Teaser | Required (max 255 chars; 178 chars) | `Offline VS Code extension and local MCP server for SPT modders. Resolves 24-hex MongoIds with inline labels, hover stats, raw JSON inspection, category browsing, and WTT indexing.` |
+| Description | Required (Markdown) | Paste Section 3 below verbatim |
+| License | Required | `MIT License` |
+| Category | Required | `Tools` |
+| Invite collaborators | Optional | Leave empty |
+| Source Code Link 1 (URL / Label) | Required | `https://github.com/TerribleTurtle/spt-id-lens` / `GitHub Repository` |
+| Source Code Link 2 (URL / Label) | Optional | `https://marketplace.visualstudio.com/items?itemName=terribleturtle.spt-id-lens` / `VS Code Marketplace` |
+| Publish Date | Optional | `Now` |
+| General Disclosure | Checkboxes | Contains Ads: `No`, Show Cheat Warning: `No` |
+| Comments | Checkbox | Disable Comments: `No` |
+| Issues | Checkbox | Enable Issues: `No` (issues tracked on GitHub) |
+| Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
+| Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Version (`0.1.0`) Form Fields
+## 2. Create Mod Version form fields (`0.1.0`, single-build `Tools` release)
 
-- **Version (SemVer):** `0.1.0`
-- **SPT Version Constraint:** `>=3.11.0 <6.0.0`
-- **Direct Download Link:** `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v0.1.0/spt-id-lens-0.1.0-forge.zip`
-- **SHA-256 Checksums:** `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v0.1.0/checksums.txt`
-- **VirusTotal Scan Link (replace placeholder after `v0.1.0` release upload):**
-  - **URL:** `https://www.virustotal.com/gui/file-analysis/<REPLACE_WITH_V0_1_0_FORGE_ZIP_VIRUSTOTAL_ID>/detection`
-  - **Label:** `VirusTotal - Forge zip v0.1.0`
+| Field | Rule | Value to enter |
+| :--- | :--- | :--- |
+| Version Number | Required (bare SemVer, max 50 chars) | `0.1.0` |
+| Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v0.1.0/spt-id-lens-0.1.0-forge.zip` |
+| SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | `https://www.virustotal.com/gui/file/<REPLACE_WITH_V0_1_0_FORGE_ZIP_SHA256>` |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-0.1.0-forge.zip` |
+| Fika Compatibility | Dropdown | `Compatibility Unknown` |
+| Mod Dependencies | Optional | Leave empty |
+| Publish Date | Optional | `Now` |
 
 ---
 
-## 3. Forge Description Body (Copy Below)
+## 3. Forge Description Body (Paste into Create Mod -> Description)
 
-> **Standalone VS Code and VSCodium editor extension for mod developers. Not a server or client mod.**
-> Do not extract into `BepInEx/plugins/` or `user/mods/`. Mod manager install buttons do not apply; install through VS Code, VSCodium, or the `.vsix` package inside the manual Forge `.zip` download.
+> **Standalone VS Code and VSCodium extension for mod developers. Not a server or client mod.**
+> Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`. Mod manager install buttons do not apply; install from VS Code Marketplace, Open VSX, or the `.vsix` file inside the Forge download.
 
-### Preview
+{.is-warning}
 
-![SPT ID Lens workbench showing Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, and rich armor hover card](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-workbench.png)
+An offline VS Code extension and local MCP server for SPT 3.11-5.0 modders. Point it at your local `SPT_Data` folder (or a portable `spt-data-diff` `.json.gz` v2 snapshot) to turn 24-hex MongoIds in JSON, JSONC, C#, TypeScript, configs, and server logs into readable names, stats, and raw JSON tabs without hardcoded game databases.
+
+![SPT ID Lens workbench showing Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, and armor hover card](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-workbench.png)
 
 ![SPT ID Lens Peek Descendants picker listing 196 weapons with one-click bulk insert](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-descendants.png)
 
-### What it does
+## Overview {.tabset}
 
-Raw 24-character hex MongoIds make SPT mod configs, quests, assortments, loot tables, and C# or TypeScript files hard to read and easy to mistype. `SPT ID Lens` indexes your local SPT 3.11–5.x `SPT_Data` folder (or a portable `spt-data-diff` `.json.gz` v2 snapshot) in a background worker thread so your editor shows what every 24-hex ID represents without blocking the UI.
+### What It Does
 
-Pair `SPT ID Lens` with `spt-data-diff`: use `SPT ID Lens` inside VS Code or VSCodium while authoring mod files, and use `spt-data-diff` in the terminal or CI to audit full cross-version server diffs.
+- Inline labels and log readability: shows `/* ShortName */` labels next to recognized 24-hex IDs across JSON, JSONC, C#, TypeScript, and config files, plus `[Name]` labels in `.log`, `.txt`, `.md`, and untitled log pastes without raising warnings on log files.
+- Rich hover cards and raw JSON viewer: hover any ID for item ballistics, weapon and armor stats, medical/food/key/mag/mod values, quest chains, or hideout recipes. Use `Ctrl+Click`, `F12`, or `Alt+F12` to open read-only `spt-id-lens://` raw JSON tabs for vanilla IDs or jump straight to custom `.sptids*` and mod declarations.
+- Category browser and bulk insert: explore Template Nodes, Handbook Categories (including uncategorized items), and Entity Kinds in the Browser sidebar with live filtering, counts, 200-item paging, and one-click Descendant Peek or bulk insert.
+- Custom mod and WTT indexing: opt in per trusted workspace to index external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts), or export a comment-safe `.sptids.jsonc` file from a mod folder.
+- Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT mod workspaces (never unrelated repos, bare `BepInEx`, or `user/profiles`), runs off-thread workspace scans, offers comment-safe Quick Fixes, Quick Search with kind/parent filters, quote autocomplete, Copy Selection with Resolved Names, and monotonic MongoId generation.
+- Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, workspace scan, and annotation tools plus one-click config copy so AI coding assistants read your real SPT database offline.
 
-### Key features
+Pairs well with `spt-data-diff`: use SPT ID Lens inside VS Code while writing mod files, and use `spt-data-diff` in the terminal or CI to audit full cross-version server diffs.
 
-- **Rich offline hover cards, Go-to-Definition / Peek & Raw SPT JSON viewer:** Hover, `Ctrl+Click` / `F12` jump, `Alt+F12` Peek, or view inline `/* ShortName */` labels next to 24-hex IDs across items, quests, traders, locations, hideout areas/recipes, presets, clothing customizations, trader suits, handbook categories, achievements, slots, prototypes, quest conditions/variables, and config IDs. Hover cards show ammo ballistics, weapon stats, hard-plate and soft-armor classes, medical/food/key/mag/mod stats, quest prereqs/objectives/rewards, and hideout stages/crafts identically on live `SPT_Data` and v2 snapshots. Vanilla IDs open read-only `spt-id-lens://` JSONC tabs (including recursive jumps inside raw JSON tabs), while `.sptids*`, external mod IDs, and workspace self-IDs jump to their exact file and line.
-- **Interactive Category / Hierarchy Browser & Descendant Peek:** Browse Template Nodes, Handbook Categories (including `Uncategorized Items`), and Entity Kinds in the **Browser** sidebar view with live filtering, item counts, 200-item pagination, and one-click Inspect, Insert, Copy, and Bulk-Insert Descendants actions.
-- **Trust-gated multi-mod indexing & Export `.sptids.jsonc`:** Opt in per trusted workspace to index external `.sptids*` files (`sptIdLens.extraIdFiles`) or installed `user/mods/` (`sptIdLens.indexInstalledMods`, including WTT-CommonLib `db/*` layouts), or run **Export `.sptids.jsonc` from Mod** to generate or merge custom ID definitions without stripping JSONC comments.
-- **Bundled offline MCP server for AI coding agents:** Ships with a zero-dependency local stdio MCP server (`dist/mcp-server.js`, 8 read-only tools for lookup, search, raw JSON inspection, descendant listing, workspace scanning, MongoId generation, text annotation, and index summary) plus one-click **Copy MCP Server Config** so AI assistants resolve real SPT IDs offline instead of guessing them.
-- **Plain-text log labels & Copy Selection with Resolved Names:** Renders `[Name]` viewport labels in `.log`, `.txt`, `.md`, and untitled log pastes without emitting diagnostics on log files, and copies excerpts with resolved names (`/* Name */` in code/JSONC; `[Name]` in logs/plain text).
-- **Quiet unknown-ID diagnostics & full Workspace Scan:** Flags unrecognized 24-hex IDs only in workspaces with a positive SPT signal (never bare `BepInEx` or `user/profiles`), while skipping GUIDs, SHA hashes, comments, lockfiles, build outputs, and mod-declared self-IDs. Run **Scan Workspace for Unknown IDs** to scan your whole mod off-thread and keep results in the Problems panel across closed tabs.
-- **Comment-safe Quick Fixes, Refactor Actions, Search & Autocomplete:** Add custom IDs to `.sptids.jsonc`, add ignored or watched IDs/nodes to `mod.watch.jsonc`, catch `.sptids` keys shadowing vanilla IDs, annotate IDs with trailing `// Name` comments (comment-capable files only), search with `@item`/`@quest`/`@trader`/`@parent:<node>`/`@custom` filters, trigger quote autocomplete on SPT 4/5 JSON keys and C# `MongoId` expressions, and generate monotonic 24-hex MongoIds.
-- **Fast disk cache & multi-locale support:** Lazy-loads only your active locale (`sptIdLens.locale`, defaulting to `en`) from live `SPT_Data` and caches the compact index on disk keyed by file timestamps and sizes.
+### Install & Setup
 
-### Installation and quickstart
+Install from whichever channel you prefer:
 
-1. **Install the extension (pick one channel):**
-   - **VS Code Marketplace:** Search for `terribleturtle.spt-id-lens` (`SPT ID Lens`) in the Extensions view, or run `code --install-extension terribleturtle.spt-id-lens`.
-   - **Open VSX (VSCodium / Cursor):** Search for `terribleturtle.spt-id-lens` in the Extensions view, or run `codium --install-extension terribleturtle.spt-id-lens`.
-   - **Offline Forge `.zip` archive:** Download `spt-id-lens-0.1.0-forge.zip`, extract `spt-id-lens-0.1.0.vsix` (`LICENSE` and `README.md` are included alongside it), and run **Extensions: Install from VSIX...** in VS Code or run `code --install-extension spt-id-lens-0.1.0.vsix`.
-2. **Connect your SPT data source:**
-   - With `sptIdLens.autoDetect` enabled (default), SPT ID Lens checks `SPT_DATA_DIR`, workspace `.env`, parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`). In VS Code Restricted Mode (untrusted workspaces), workspace `.env` and parent-folder probing are skipped; user-level `SPT_DATA_DIR`, drive auto-detect, and User/Global `sptIdLens.dataSource` still work.
-   - Or run **SPT ID Lens: Select Data Source** from the Command Palette (`Ctrl+Shift+P`) to pick an SPT folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` v2 snapshot.
+1. VS Code Marketplace: search for `terribleturtle.spt-id-lens` (`SPT ID Lens`) in Extensions, or run `code --install-extension terribleturtle.spt-id-lens`.
+2. Open VSX (VSCodium / Cursor): search for `terribleturtle.spt-id-lens`, or run `codium --install-extension terribleturtle.spt-id-lens`.
+3. Manual Forge zip: download the archive from the Versions tab, extract the `.vsix` file, and run Extensions -> Install from VSIX in VS Code (or `code --install-extension <file>.vsix`).
 
-### Uninstallation
+Auto-detection checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`). You can also open the Command Palette (`Ctrl+Shift+P`) and run `SPT ID Lens: Select Data Source` to pick an SPT root folder (containing `SPT_Runtime/`), an `SPT_Data` folder, or an `spt-data-diff` `.json.gz` v2 snapshot.
 
-Open the Extensions view in VS Code or VSCodium, find **SPT ID Lens**, and click **Uninstall** (or run `code --uninstall-extension terribleturtle.spt-id-lens` / `codium --uninstall-extension terribleturtle.spt-id-lens`).
+To uninstall, remove SPT ID Lens from the Extensions view (or run `code --uninstall-extension terribleturtle.spt-id-lens`). You can optionally delete the `terribleturtle.spt-id-lens` cache folder under VS Code `User/globalStorage/`. Uninstalling never touches your SPT install or mod files.
 
-To remove the optional local index cache as well, delete the `terribleturtle.spt-id-lens` folder under your editor's `User/globalStorage/` directory. Uninstalling never alters your SPT installation or mod files.
+### Info & Safety
 
-### Network activity and data safety
+Runs offline with no bundled game data, no telemetry, and no outbound network requests. Your SPT installation, installed mods, and snapshots are opened read-only. In VS Code Restricted Mode, workspace data source paths, external ID files, and installed `user/mods/` indexing stay disabled until you trust the workspace.
 
-`SPT ID Lens` runs **100% offline** with **zero bundled game data**, **zero telemetry**, and **zero outbound network requests**.
+Releases are built in public GitHub Actions workflows with readable bundles, SHA-256 `checksums.txt`, and build provenance attestations.
 
-- **Read-only on SPT data & Workspace Trust safe:** Your SPT installation, installed mods, and `.json.gz` snapshots are opened strictly read-only. In Restricted Mode, workspace-configured `dataSource`, workspace `.env` / parent-folder auto-detect, `extraIdFiles`, and `user/mods/` indexing stay disabled until you trust the workspace (while user-level `SPT_DATA_DIR`, local drive auto-detect, and User/Global `dataSource` continue working). The bundled MCP server runs strictly over local stdio with startup-locked paths.
-- **Explicit workspace edits only:** The extension writes to your mod workspace only when you explicitly invoke an insert command, Quick Fix, or Refactor Code Action on `.sptids.jsonc`, `mod.watch.jsonc`, or an open editor (plus its compact cache inside VS Code `globalStorage`).
-- **Verifiable builds:** Compiled with readable `esbuild` output (`minifyIdentifiers: false`) in public GitHub Actions workflows with GitHub build provenance attestations, SHA-256 `checksums.txt`, VirusTotal scan verification, and MIT source code linked above.
+AI writes the code; I handle the design, testing, and maintenance.
+
+Independent community tool, not affiliated with or endorsed by the SPT or BepInEx teams.
+
+{.endtabset}
+
+---
+
+## 4. Version Notes for `0.1.0` (Paste into Create Mod Version -> Description)
+
+```markdown
+Initial release of SPT ID Lens, an offline VS Code extension and local MCP server for 24-hex SPT MongoIds. Reads directly from your local SPT_Data folder or an spt-data-diff v2 snapshot with zero bundled game data.
+
+- Inline labels, hover stats, and raw JSON: view item, weapon, armor, quest, and hideout stats on hover, inline names in code and `.log` files, and `Ctrl+Click` raw JSON tabs.
+- Category browser and search: browse Template Nodes, Handbook Categories, and Entity Kinds in the sidebar, peek descendants, bulk-insert IDs, or generate fresh 24-hex MongoIds.
+- Custom mod and WTT support: opt in per trusted workspace to index `.sptids*` files or installed `user/mods/` (including WTT `db/*` layouts), export `.sptids.jsonc`, and scan for unknown IDs.
+- Local MCP server: includes 8 read-only offline tools with one-click config copy.
+
+Install in VS Code or VSCodium via Marketplace, Open VSX, or the `.vsix` inside this zip. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
+```

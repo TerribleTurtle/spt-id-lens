@@ -1,7 +1,7 @@
 {
   "name": "spt-id-lens",
   "displayName": "SPT ID Lens",
-  "description": "Offline SPT 24-hex ID workbench & bundled MCP server: hover stats, inline labels, Go-to-Definition, raw JSON viewer, category browser, quiet diagnostics, and MongoId tools.",
+  "description": "Offline VS Code extension and local MCP server for SPT 24-hex MongoIds: inline labels, hover stats, raw JSON inspection, category browser, WTT mod indexing, and unknown-ID checks.",
   "version": "0.1.0",
   "publisher": "terribleturtle",
   "license": "MIT",
