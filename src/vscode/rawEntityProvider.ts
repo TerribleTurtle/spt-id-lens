@@ -111,16 +111,30 @@ export class RawEntityContentProvider
   }
 }
 
-async function openEntityLocation(loc: EntityLocation): Promise<vscode.Uri> {
-  const targetUri = vscode.Uri.file(loc.filePath);
-  const targetDoc = await vscode.workspace.openTextDocument(targetUri);
-  const selection = new vscode.Range(loc.line, loc.startCol, loc.line, loc.endCol);
-  await vscode.window.showTextDocument(targetDoc, {
-    preview: true,
-    preserveFocus: false,
-    selection,
-  });
-  return targetDoc.uri;
+async function openEntityLocation(loc: EntityLocation): Promise<vscode.Uri | undefined> {
+  try {
+    const targetUri = vscode.Uri.file(loc.filePath);
+    const targetDoc = await vscode.workspace.openTextDocument(targetUri);
+    const selection = new vscode.Range(loc.line, loc.startCol, loc.line, loc.endCol);
+    await vscode.window.showTextDocument(targetDoc, {
+      preview: true,
+      preserveFocus: false,
+      selection,
+    });
+    return targetDoc.uri;
+  } catch {
+    void vscode.window
+      .showWarningMessage(
+        `SPT ID Lens: Could not open "${vscode.workspace.asRelativePath(loc.filePath, true)}" (the file may have been moved or deleted).`,
+        'Reload Database'
+      )
+      .then((choice) => {
+        if (choice === 'Reload Database') {
+          void vscode.commands.executeCommand('sptIdLens.reloadDatabase');
+        }
+      });
+    return undefined;
+  }
 }
 
 function normalizePathCompare(filePath: string): string {

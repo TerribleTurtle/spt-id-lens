@@ -34,6 +34,26 @@ function collectLoadedSptIdsFiles(workspaceContext: WorkspaceContext): string[] 
   return result;
 }
 
+async function openCustomIdFileSafely(filePath: string): Promise<vscode.Uri | undefined> {
+  try {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
+    await vscode.window.showTextDocument(doc, { preview: false });
+    return doc.uri;
+  } catch {
+    void vscode.window
+      .showWarningMessage(
+        `SPT ID Lens: Could not open "${vscode.workspace.asRelativePath(filePath, true)}" (it may have been moved or deleted).`,
+        'Reload Database'
+      )
+      .then((choice) => {
+        if (choice === 'Reload Database') {
+          void vscode.commands.executeCommand('sptIdLens.reloadDatabase');
+        }
+      });
+    return undefined;
+  }
+}
+
 export async function runOpenCustomIds(
   workspaceContext: WorkspaceContext
 ): Promise<vscode.Uri | undefined> {
@@ -46,9 +66,7 @@ export async function runOpenCustomIds(
     return undefined;
   }
   if (files.length === 1) {
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(files[0]!));
-    await vscode.window.showTextDocument(doc, { preview: false });
-    return doc.uri;
+    return openCustomIdFileSafely(files[0]!);
   }
 
   interface CustomIdFilePick extends vscode.QuickPickItem {
@@ -85,9 +103,7 @@ export async function runOpenCustomIds(
     return undefined;
   }
   if (picked.filePath) {
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(picked.filePath));
-    await vscode.window.showTextDocument(doc, { preview: false });
-    return doc.uri;
+    return openCustomIdFileSafely(picked.filePath);
   }
   return undefined;
 }

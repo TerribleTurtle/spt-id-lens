@@ -18,6 +18,7 @@ import {
   insertOrCopyBulkDescendants,
   insertOrCopyCommentedId,
   insertOrCopyText,
+  isActiveEditorStrictJson,
 } from './editorInsert.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
@@ -343,7 +344,11 @@ export class SptBrowserViewProvider
         arguments: [element],
       };
     } else if (isContainer) {
-      tooltipLines.push('Expand or right-click to Peek Descendants');
+      tooltipLines.push(
+        hasChildren
+          ? 'Expand or right-click to Peek Descendants'
+          : 'Right-click to Peek Descendants or use inline actions'
+      );
     }
     item.tooltip = tooltipLines.join('\n');
     item.contextValue = isContainer ? 'sptBrowserContainer' : 'sptBrowserItem';
@@ -704,14 +709,20 @@ export async function runPeekDescendants(
     return { parentId, parentName, count: descendants.length, ids: descendants.map((d) => d.id) };
   }
 
+  const strictJson = isActiveEditorStrictJson();
   const btnRaw: vscode.QuickInputButton = {
     iconPath: new vscode.ThemeIcon('json'),
     tooltip: 'Inspect Raw SPT JSON',
   };
-  const btnCommented: vscode.QuickInputButton = {
-    iconPath: new vscode.ThemeIcon('comment'),
-    tooltip: 'Insert "<id>", // Name',
-  };
+  const btnCommented: vscode.QuickInputButton = strictJson
+    ? {
+        iconPath: new vscode.ThemeIcon('quote'),
+        tooltip: 'Insert "<id>" (JSON)',
+      }
+    : {
+        iconPath: new vscode.ThemeIcon('comment'),
+        tooltip: 'Insert "<id>", // Name',
+      };
 
   interface DescItem extends vscode.QuickPickItem {
     entity?: CompactEntity;

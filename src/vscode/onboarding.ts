@@ -26,7 +26,8 @@ export type OnboardingNoticeKind =
   | 'stale-spt-data-dir'
   | 'multi-installs'
   | 'zero-installs'
-  | 'dual-install';
+  | 'dual-install'
+  | 'load-error';
 
 export interface OnboardingNoticeTracker {
   shown: OnboardingNoticeKind[];
@@ -336,7 +337,10 @@ export async function initializeDataSource(
 
   if (settings.dataSource.length > 0) {
     client.setSourceOrigin('configured');
-    await loadAndReport(client, settings.dataSource, settings.locale, output, { notifyOnError });
+    await loadAndReport(client, settings.dataSource, settings.locale, output, {
+      notifyOnError,
+      tracker,
+    });
     maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
@@ -360,7 +364,10 @@ export async function initializeDataSource(
       `[SPT ID Lens] Using explicit SPT data source (${chosen.origin}): ${chosen.dataRoot}`
     );
     client.setSourceOrigin(chosen.origin);
-    await loadAndReport(client, chosen.dataRoot, settings.locale, output, { notifyOnError });
+    await loadAndReport(client, chosen.dataRoot, settings.locale, output, {
+      notifyOnError,
+      tracker,
+    });
     maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
@@ -405,7 +412,10 @@ export async function initializeDataSource(
     const only = report.installs[0];
     output.appendLine(`[SPT ID Lens] Auto-detected SPT data source: ${only.dataRoot}`);
     client.setSourceOrigin(only.origin);
-    await loadAndReport(client, only.dataRoot, settings.locale, output, { notifyOnError });
+    await loadAndReport(client, only.dataRoot, settings.locale, output, {
+      notifyOnError,
+      tracker,
+    });
     maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
@@ -484,7 +494,11 @@ export async function loadAndReport(
   sourcePath: string,
   locale: string,
   output: vscode.OutputChannel,
-  options: { bypassCache?: boolean; notifyOnError?: boolean } = {}
+  options: {
+    bypassCache?: boolean;
+    notifyOnError?: boolean;
+    tracker?: OnboardingNoticeTracker;
+  } = {}
 ): Promise<void> {
   await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', true);
   try {
@@ -509,6 +523,7 @@ export async function loadAndReport(
     ) {
       return;
     }
+    options.tracker?.shown.push('load-error');
     void vscode.window
       .showErrorMessage(
         `SPT ID Lens: ${msg}`,
@@ -525,6 +540,7 @@ export async function loadAndReport(
           void loadAndReport(client, sourcePath, locale, output, {
             bypassCache: true,
             notifyOnError: true,
+            tracker: options.tracker,
           });
         }
       });

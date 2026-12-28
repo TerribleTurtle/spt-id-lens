@@ -32,6 +32,44 @@ export interface AddCustomIdOptions {
   label?: string;
 }
 
+function normalizeFsPrefix(fsPath: string): string {
+  const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
+
+/**
+ * Pure in-memory per-folder check over loaded `mod.watch.jsonc` profiles (zero disk I/O).
+ */
+function hasLoadedWatchProfileForDocument(
+  docUri: vscode.Uri,
+  loadedWatchProfiles: readonly string[]
+): boolean {
+  if (loadedWatchProfiles.length === 0) {
+    return false;
+  }
+  const wsFolder =
+    docUri.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(docUri) : undefined;
+  const targetFolder = wsFolder ?? vscode.workspace.workspaceFolders?.[0];
+  if (!targetFolder) {
+    return false;
+  }
+  const folderPrefix = `${normalizeFsPrefix(targetFolder.uri.fsPath)}/`;
+  return loadedWatchProfiles.some((profilePath) =>
+    normalizeFsPrefix(profilePath).startsWith(folderPrefix)
+  );
+}
+
+async function openTargetFileSafely(targetPath: string): Promise<void> {
+  try {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(targetPath));
+    await vscode.window.showTextDocument(doc);
+  } catch {
+    void vscode.window.showWarningMessage(
+      `SPT ID Lens: Could not open "${basename(targetPath)}" (the file may have been moved or deleted).`
+    );
+  }
+}
+
 export class SptCodeActionProvider implements vscode.CodeActionProvider {
   public static readonly providedCodeActionKinds = [
     vscode.CodeActionKind.QuickFix,
@@ -55,8 +93,12 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
     const wantsRefactor =
       !context.only || context.only.intersects(vscode.CodeActionKind.Refactor);
 
+    const hasWatchProfile = hasLoadedWatchProfileForDocument(
+      document.uri,
+      this.workspaceContext.getLoadedWatchProfileFiles()
+    );
+
     if (wantsQuickFix) {
-      const hasWatchProfile = this.workspaceContext.getLoadedWatchProfileFiles().length > 0;
       for (const diag of context.diagnostics) {
         if (diag.code === VANILLA_SHADOW_DIAGNOSTIC_CODE) {
           const rawId = document.getText(diag.range).trim();
@@ -182,15 +224,11 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
             }
           }
 
-          // Strictly in-memory watch profile gate (zero existsSync in provideCodeActions)
+          // Strictly in-memory per-folder watch profile gate (zero disk I/O in provideCodeActions)
           const isEditingWatchProfile =
             document.uri.scheme === 'file' &&
             basename(document.uri.fsPath).toLowerCase() === WATCH_PROFILE_FILENAME;
-          if (
-            vanilla &&
-            !isEditingWatchProfile &&
-            this.workspaceContext.getLoadedWatchProfileFiles().length > 0
-          ) {
+          if (vanilla && !isEditingWatchProfile && hasWatchProfile) {
             if (!this.workspaceContext.getWatchedIds().has(token.id)) {
               const watchIdAction = new vscode.CodeAction(
                 `SPT ID Lens: Add "${token.id}" to watchedIds in mod.watch.jsonc`,
@@ -377,9 +415,7 @@ export function registerQuickFixCommands(
             )
             .then((choice) => {
               if (choice === 'Open File') {
-                void vscode.workspace
-                  .openTextDocument(vscode.Uri.file(targetPath))
-                  .then((d) => vscode.window.showTextDocument(d));
+                void openTargetFileSafely(targetPath);
               }
             });
         }
@@ -422,9 +458,7 @@ export function registerQuickFixCommands(
             )
             .then((choice) => {
               if (choice === 'Open File') {
-                void vscode.workspace
-                  .openTextDocument(vscode.Uri.file(targetPath))
-                  .then((d) => vscode.window.showTextDocument(d));
+                void openTargetFileSafely(targetPath);
               }
             });
         }
@@ -475,9 +509,7 @@ export function registerQuickFixCommands(
           )
           .then((choice) => {
             if (choice === 'Open File') {
-              void vscode.workspace
-                .openTextDocument(vscode.Uri.file(targetPath))
-                .then((d) => vscode.window.showTextDocument(d));
+              void openTargetFileSafely(targetPath);
             }
           });
       }

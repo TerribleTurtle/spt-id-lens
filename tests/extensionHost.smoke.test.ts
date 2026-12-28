@@ -1,5 +1,14 @@
 import * as assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, normalize } from 'node:path';
 import * as vscode from 'vscode';
 import type { SptIdLensApi } from '../src/extension.js';
@@ -153,9 +162,13 @@ async function assertCoreSmoke(
     titles.some((t) => t.includes('.sptids.jsonc')),
     `Expected .sptids Quick Fix, got: ${titles.join(', ')}`
   );
-  assert.ok(
+  const hasLoadedWatchProfile = api.getWorkspaceState().loadedWatchProfileFiles.length > 0;
+  assert.equal(
     titles.some((t) => t.includes('mod.watch.jsonc')),
-    `Expected mod.watch.jsonc Quick Fix, got: ${titles.join(', ')}`
+    hasLoadedWatchProfile,
+    hasLoadedWatchProfile
+      ? `Expected mod.watch.jsonc Quick Fix when a watch profile is loaded, got: ${titles.join(', ')}`
+      : `Expected no mod.watch.jsonc Quick Fix when no watch profile is loaded, got: ${titles.join(', ')}`
   );
 
   // 5. Verify completion inside `"_tpl": ""` on line 3
@@ -1518,13 +1531,37 @@ async function runNonSptGlobalScenario(
     'Workspaces without a loaded mod.watch.jsonc must never offer watchedIds/watchedParents actions'
   );
 
-  // Quiet-outside-SPT zero-popup invariant (even if autoDetect is enabled with no dataSource)
+  // Quiet-outside-SPT zero-popup invariant (including stale Global dataSource and autoDetect)
   assert.deepEqual(
     api.getShownOnboardingNotices(),
     [],
     'Non-SPT workspace must emit zero onboarding popups'
   );
   const nonSptCfg = vscode.workspace.getConfiguration('sptIdLens');
+  const staleGlobalPath = join(wsRoot, 'does-not-exist-spt-data');
+  await nonSptCfg.update('dataSource', staleGlobalPath, vscode.ConfigurationTarget.Global);
+  await waitFor(() => {
+    const st = api.getIndexStatus();
+    return st.state === 'error' && st.sourcePath === staleGlobalPath ? st : null;
+  });
+  await vscode.window.showTextDocument(plainDoc);
+  await waitFor(() => (!api.isStatusBarVisible() ? true : null));
+  assert.equal(
+    api.getWorkspaceState().isSptWorkspace,
+    false,
+    'Stale Global dataSource must never turn a non-SPT workspace into an SPT workspace'
+  );
+  assert.deepEqual(
+    vscode.languages.getDiagnostics(appDoc.uri).filter((d) => d.source === 'SPT ID Lens'),
+    [],
+    'Stale Global dataSource in non-SPT workspace must emit 0 diagnostics'
+  );
+  assert.deepEqual(
+    api.getShownOnboardingNotices(),
+    [],
+    'Stale Global dataSource in non-SPT workspace must emit zero onboarding popups'
+  );
+
   await nonSptCfg.update('autoDetect', true, vscode.ConfigurationTarget.Global);
   await nonSptCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
   await new Promise((r) => setTimeout(r, 600));
@@ -1533,6 +1570,39 @@ async function runNonSptGlobalScenario(
     [],
     'Non-SPT workspace must emit zero onboarding popups even with autoDetect enabled'
   );
+
+  // Also verify initializeDataSource suppresses load-error toasts in a non-SPT workspace
+  const corruptAutoDir = mkdtempSync(join(tmpdir(), 'spt-id-lens-nonspt-err-'));
+  const prevSptDataDir = process.env['SPT_DATA_DIR'];
+  try {
+    mkdirSync(join(corruptAutoDir, 'SPT_Data', 'database', 'templates'), { recursive: true });
+    writeFileSync(
+      join(corruptAutoDir, 'SPT_Data', 'database', 'templates', 'items.json'),
+      '{ CORRUPT_NON_SPT',
+      'utf8'
+    );
+    process.env['SPT_DATA_DIR'] = corruptAutoDir;
+    await nonSptCfg.update('autoDetect', false, vscode.ConfigurationTarget.Global);
+    await waitFor(() => (api.getIndexStatus().state === 'unconfigured' ? true : null));
+    await nonSptCfg.update('autoDetect', true, vscode.ConfigurationTarget.Global);
+    await waitFor(() => (api.getIndexStatus().state === 'error' ? true : null));
+    assert.deepEqual(
+      api.getShownOnboardingNotices(),
+      [],
+      'Automatic startup load error in non-SPT workspace must suppress error toasts'
+    );
+  } finally {
+    if (prevSptDataDir === undefined) {
+      delete process.env['SPT_DATA_DIR'];
+    } else {
+      process.env['SPT_DATA_DIR'] = prevSptDataDir;
+    }
+    try {
+      rmSync(corruptAutoDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup error
+    }
+  }
 }
 
 async function runVsixBlackboxScenario(
@@ -1590,7 +1660,8 @@ async function runVsixBlackboxScenario(
 
 async function runUntrustedWorkspaceScenario(
   ext: vscode.Extension<SptIdLensApi>,
-  api: SptIdLensApi
+  api: SptIdLensApi,
+  wsRoot: string
 ): Promise<void> {
   assert.equal(ext.isActive, true, 'Extension must activate in limited Restricted Mode');
   assert.equal(
@@ -1634,6 +1705,29 @@ async function runUntrustedWorkspaceScenario(
     modDir: wttModDir,
   });
   assert.equal(exportRes, null);
+
+  // Restricted Mode scanWorkspace without an SPT signal must stay quiet and not prompt workspace dataSource
+  const untrustedSptIdsPath = join(wsRoot, '.sptids.jsonc');
+  const savedUntrustedSptIds = existsSync(untrustedSptIdsPath)
+    ? readFileSync(untrustedSptIdsPath, 'utf8')
+    : null;
+  try {
+    if (savedUntrustedSptIds !== null) {
+      rmSync(untrustedSptIdsPath, { force: true });
+      await waitFor(() => (!api.getWorkspaceState().isSptWorkspace ? true : null));
+    }
+    const restrictedScan = await vscode.commands.executeCommand('sptIdLens.scanWorkspace');
+    assert.equal(
+      restrictedScan,
+      null,
+      'scanWorkspace must return null in Restricted Mode without an SPT workspace signal'
+    );
+    assert.equal(api.getLastWorkspaceScan(), null);
+  } finally {
+    if (savedUntrustedSptIds !== null) {
+      writeFileSync(untrustedSptIdsPath, savedUntrustedSptIds, 'utf8');
+    }
+  }
 
   // Restricted Mode zero-popup invariant (including when workspace dataSource is trust-gated & autoDetect is on)
   assert.deepEqual(
@@ -1685,6 +1779,58 @@ async function runExplicitEnvAutoDetectScenario(
     return text.includes('Test Carbines Mk1') ? text : null;
   });
   assert.ok(hoverText.includes('Test Carbines Mk1'));
+
+  // Auto-detected load-error retry: reloadDatabase must retry status.sourcePath when dataSource is unset
+  const origSptDataDir = process.env['SPT_DATA_DIR'];
+  assert.ok(origSptDataDir, 'SPT_DATA_DIR must be set in explicit-env-autodetect scenario');
+  const retryTempRoot = mkdtempSync(join(tmpdir(), 'spt-id-lens-retry-'));
+  const origItemsPath = join(origSptDataDir, 'SPT_Data', 'database', 'templates', 'items.json');
+  const retryItemsPath = join(retryTempRoot, 'SPT_Data', 'database', 'templates', 'items.json');
+  const retryDataRoot = join(retryTempRoot, 'SPT_Data');
+  const envCfg = vscode.workspace.getConfiguration('sptIdLens', vscode.Uri.file(wsRoot));
+  try {
+    cpSync(origSptDataDir, retryTempRoot, { recursive: true });
+    writeFileSync(retryItemsPath, '{ CORRUPT_FOR_RETRY_TEST', 'utf8');
+    process.env['SPT_DATA_DIR'] = retryTempRoot;
+
+    await envCfg.update('autoDetect', false, vscode.ConfigurationTarget.Workspace);
+    await waitFor(() => (api.getIndexStatus().state === 'unconfigured' ? true : null));
+    await envCfg.update('autoDetect', true, vscode.ConfigurationTarget.Workspace);
+
+    const errStatus = await waitFor(() => {
+      const st = api.getIndexStatus();
+      return st.state === 'error' ? st : null;
+    });
+    assert.equal(
+      normalize(errStatus.sourcePath).toLowerCase(),
+      normalize(retryDataRoot).toLowerCase(),
+      `Expected auto-detected error sourcePath "${retryDataRoot}", got "${errStatus.sourcePath}"`
+    );
+    assert.ok(
+      api.getShownOnboardingNotices().includes('load-error'),
+      'Trusted SPT workspace must emit a load-error toast on auto-detected load failure'
+    );
+
+    // Repair items.json and verify reloadDatabase retries status.sourcePath directly without prompting
+    writeFileSync(retryItemsPath, readFileSync(origItemsPath, 'utf8'), 'utf8');
+    await vscode.commands.executeCommand('sptIdLens.reloadDatabase');
+    const recovered = await waitFor(() => {
+      const st = api.getIndexStatus();
+      return st.state === 'ready' &&
+        normalize(st.summary.source.rootPath).toLowerCase() ===
+          normalize(retryDataRoot).toLowerCase()
+        ? st
+        : null;
+    });
+    assert.equal(recovered.summary.source.kind, 'spt-data');
+  } finally {
+    process.env['SPT_DATA_DIR'] = origSptDataDir;
+    try {
+      rmSync(retryTempRoot, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup error
+    }
+  }
 }
 
 export async function run(): Promise<void> {
@@ -1700,7 +1846,7 @@ export async function run(): Promise<void> {
   if (scenario === 'non-spt-global') {
     await runNonSptGlobalScenario(ext, api, wsFolder.uri.fsPath);
   } else if (scenario === 'untrusted-workspace') {
-    await runUntrustedWorkspaceScenario(ext, api);
+    await runUntrustedWorkspaceScenario(ext, api, wsFolder.uri.fsPath);
   } else if (scenario === 'explicit-env-autodetect') {
     await runExplicitEnvAutoDetectScenario(ext, api, wsFolder.uri.fsPath);
   } else if (scenario === 'vsix-blackbox') {

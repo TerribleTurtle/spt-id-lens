@@ -423,7 +423,10 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
         const settings = readSettings();
         if (settings.dataSource) {
           client.setSourceOrigin('configured');
-          void loadAndReport(client, settings.dataSource, settings.locale, output);
+          void loadAndReport(client, settings.dataSource, settings.locale, output, {
+            notifyOnError: workspaceContext.isSptWorkspace() && vscode.workspace.isTrusted,
+            tracker: noticeTracker,
+          });
         } else {
           void initializeDataSource(context, client, output, workspaceContext, noticeTracker);
         }

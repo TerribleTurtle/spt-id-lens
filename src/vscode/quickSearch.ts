@@ -77,7 +77,8 @@ function toQuickPickItem(
   allEntities: readonly CompactEntity[],
   parentChildrenMap: ReadonlyMap<string, readonly CompactEntity[]>,
   descendantCountCache: Map<string, number>,
-  insertCommentButton: vscode.QuickInputButton
+  insertCommentButton: vscode.QuickInputButton,
+  strictJson: boolean
 ): EntityQuickPickItem {
   const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
   const label =
@@ -107,7 +108,9 @@ function toQuickPickItem(
     if (count > 0) {
       descendantsButton = {
         iconPath: new vscode.ThemeIcon('list-tree'),
-        tooltip: `Insert all ${count} descendant ID(s) as "<id>", // Name`,
+        tooltip: strictJson
+          ? `Insert all ${count} descendant ID(s) as "<id>" (JSON)`
+          : `Insert all ${count} descendant ID(s) as "<id>", // Name`,
       };
       buttons.push(descendantsButton);
     }
@@ -171,7 +174,8 @@ export async function runQuickSearch(
   }
 
   const descendantCountCache = new Map<string, number>();
-  const insertCommentButton = isActiveEditorStrictJson()
+  const strictJson = isActiveEditorStrictJson();
+  const insertCommentButton = strictJson
     ? BTN_INSERT_QUOTED_JSON
     : BTN_INSERT_COMMENTED;
   const qp = vscode.window.createQuickPick<EntityQuickPickItem>();
@@ -215,7 +219,8 @@ export async function runQuickSearch(
         allEntities,
         parentChildrenMap,
         descendantCountCache,
-        insertCommentButton
+        insertCommentButton,
+        strictJson
       )
     );
   };

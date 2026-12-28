@@ -8,7 +8,7 @@ import {
   isUncOrDevicePath,
 } from '../core/scanner.js';
 import { resolveWritableSptIdsTarget } from '../core/sptidsLoader.js';
-import type { IndexClient } from './indexClient.js';
+import type { ExternalModsWorkerResult, IndexClient } from './indexClient.js';
 import { readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
@@ -133,53 +133,102 @@ export async function runExportSptIdsFromMod(
           ? d.uri.fsPath.toLowerCase() === candidatePath.toLowerCase()
           : d.uri.fsPath === candidatePath)
     );
-    const text = openDoc
-      ? openDoc.getText()
-      : exists
-        ? readFileSync(candidatePath, 'utf8')
-        : null;
+    let text: string | null = null;
+    if (openDoc) {
+      text = openDoc.getText();
+    } else if (exists) {
+      try {
+        text = readFileSync(candidatePath, 'utf8');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void vscode.window.showErrorMessage(
+          `SPT ID Lens: Cannot read export target "${candidatePath}": ${msg}`
+        );
+        return null;
+      }
+    }
     return { exists, openDoc, text };
   };
 
-  let targetPath = rawTarget ? resolve(modDir, rawTarget) : resolve(modDir, '.sptids.jsonc');
-  if (
-    isUncOrDevicePath(targetPath) ||
-    !isPathContainedInRoot(dirname(targetPath), modDir)
-  ) {
-    void vscode.window.showErrorMessage(
-      `SPT ID Lens: Export target "${targetPath}" must stay inside the selected mod folder.`
-    );
-    return null;
-  }
-
-  let targetState = inspectTargetFile(targetPath);
-  if (!targetState) {
-    return null;
-  }
-
-  // Never corrupt a legacy nested .sptids file: route writes to sibling .sptids.jsonc.
-  const writablePath = resolveWritableSptIdsTarget(targetPath, targetState.text);
-  if (writablePath !== targetPath) {
-    targetPath = writablePath;
-    targetState = inspectTargetFile(targetPath);
-    if (!targetState) {
+  const resolveTargetState = (
+    initialPath: string
+  ): {
+    targetPath: string;
+    targetState: { exists: boolean; openDoc: vscode.TextDocument | undefined; text: string | null };
+  } | null => {
+    let resolvedPath = initialPath;
+    if (
+      isUncOrDevicePath(resolvedPath) ||
+      !isPathContainedInRoot(dirname(resolvedPath), modDir)
+    ) {
+      void vscode.window.showErrorMessage(
+        `SPT ID Lens: Export target "${resolvedPath}" must stay inside the selected mod folder.`
+      );
       return null;
     }
+    let state = inspectTargetFile(resolvedPath);
+    if (!state) {
+      return null;
+    }
+
+    // Never corrupt a legacy nested .sptids file: route writes to sibling .sptids.jsonc.
+    const writablePath = resolveWritableSptIdsTarget(resolvedPath, state.text);
+    if (writablePath !== resolvedPath) {
+      if (
+        isUncOrDevicePath(writablePath) ||
+        !isPathContainedInRoot(dirname(writablePath), modDir)
+      ) {
+        void vscode.window.showErrorMessage(
+          `SPT ID Lens: Export target "${writablePath}" must stay inside the selected mod folder.`
+        );
+        return null;
+      }
+      resolvedPath = writablePath;
+      state = inspectTargetFile(resolvedPath);
+      if (!state) {
+        return null;
+      }
+    }
+    return { targetPath: resolvedPath, targetState: state };
+  };
+
+  const initialTargetPath = rawTarget
+    ? resolve(modDir, rawTarget)
+    : resolve(modDir, '.sptids.jsonc');
+
+  // Fail fast before scanning if the target path is invalid or a symlink.
+  if (!resolveTargetState(initialTargetPath)) {
+    return null;
   }
 
   const effectiveLocale = readSettings().locale;
-  const indexed = await vscode.window.withProgress(
-    {
-      location: vscode.ProgressLocation.Notification,
-      title: 'SPT ID Lens: Scanning mod folder for custom IDs...',
-      cancellable: false,
-    },
-    () => client.indexExternalMods([modDir], null, [modDir], effectiveLocale)
-  );
+  let indexed: ExternalModsWorkerResult;
+  try {
+    indexed = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'SPT ID Lens: Scanning mod folder for custom IDs...',
+        cancellable: false,
+      },
+      () => client.indexExternalMods([modDir], null, [modDir], effectiveLocale)
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    output.appendLine(`[SPT ID Lens] Export scan failed: ${msg}`);
+    void vscode.window.showErrorMessage(`SPT ID Lens: Failed to scan mod folder: ${msg}`);
+    return null;
+  }
   for (const w of indexed.warnings) {
     output.appendLine(`[SPT ID Lens] ${w}`);
   }
 
+  // Re-inspect the target file after async worker scanning so concurrent edits or file
+  // replacements during the scan are never overwritten with stale content.
+  const freshTarget = resolveTargetState(initialTargetPath);
+  if (!freshTarget) {
+    return null;
+  }
+  const { targetPath, targetState } = freshTarget;
   const targetUri = vscode.Uri.file(targetPath);
   const { openDoc, text: existingText } = targetState;
 
@@ -247,7 +296,11 @@ export async function runExportSptIdsFromMod(
     )
     .then((choice) => {
       if (choice === 'Open .sptids.jsonc') {
-        void vscode.window.showTextDocument(doc);
+        void Promise.resolve(vscode.window.showTextDocument(doc)).catch(() => {
+          void vscode.window.showWarningMessage(
+            `SPT ID Lens: Could not open "${targetPath}" (the file may have been moved or deleted).`
+          );
+        });
       }
     });
 
