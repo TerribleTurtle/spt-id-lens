@@ -47,7 +47,7 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 ## Quickstart
 
 1. Install SPT ID Lens (`terribleturtle.spt-id-lens`) from VS Code Marketplace, or for VSCodium, Cursor, and Antigravity download the `.vsix` file from [GitHub Releases](https://github.com/TerribleTurtle/spt-id-lens/releases/latest) and run Extensions -> Install from VSIX.
-2. Open an SPT mod folder. With `sptIdLens.autoDetect` on (default), the extension checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `Desktop`, `Games`, and `~/SPT*`). You can also run `SPT ID Lens: Select Data Source` to pick a detected SPT install (saved as your User default, with a per-workspace option on each row), browse for an SPT folder, or load a portable `spt-data-diff` `.json.gz` v2 snapshot.
+2. Open an SPT mod folder. With `sptIdLens.autoDetect` on (default), the extension checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `~/SPT*`, `~/Games/SPT*`, and `~/Desktop/SPT*`). You can also run `SPT ID Lens: Select Data Source` to pick a detected SPT install (saved as your User default, with a per-workspace option on each row), browse for an SPT folder, or load a portable `spt-data-diff` `.json.gz` v2 snapshot.
 3. Hover any 24-hex ID for stats (or workspace self-ID declaration info), right-click in an SPT editor to open the SPT ID Lens menu, click the Status Bar item for quick actions, or use `Ctrl+Click`, `F12`, or `Alt+F12` to open or inline-peek a read-only `spt-id-lens://` raw JSON tab (or jump straight to a `.sptids*`, C#, TypeScript, or JSON declaration).
 4. Open the SPT ID Lens Activity Bar icon to search or reload from the Status title bar, open loaded `.sptids*` files, toggle Installed Mods (`user/mods/`), browse Handbook Categories, Template Nodes, and Entity Kinds, scan the workspace for unknown IDs, or expand Tools to generate MongoIds, export `.sptids.jsonc` from a mod folder, or copy your local MCP server config.
 
@@ -157,7 +157,7 @@ When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT 
 
 1. `SPT_DATA_DIR` environment variable or trusted workspace `.env` (an explicit valid path takes precedence even when other local SPT installs exist; stale paths log and warn once in SPT workspaces)
 2. Parent directories of open workspace folders (when Workspace Trust is granted)
-3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, plus `Desktop`, `Games`, and `~/SPT*`)
+3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `~/SPT*`, `~/Games/SPT*`, and `~/Desktop/SPT*`)
 
 Live `SPT_Data` folders (SPT 3.11-5.0, including direct `database/` or one-level-deep `database/*` folder picks) load any installed locale on demand across all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`. Portable `spt-data-diff` `.json.gz` v2 snapshots work offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
 

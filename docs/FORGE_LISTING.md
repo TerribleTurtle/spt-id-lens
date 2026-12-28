@@ -72,7 +72,7 @@ Install from whichever channel you prefer:
 1. VS Code Marketplace: search for `terribleturtle.spt-id-lens` (`SPT ID Lens`) in Extensions, or run `code --install-extension terribleturtle.spt-id-lens`.
 2. Manual VSIX (VSCodium, Cursor, or offline VS Code): download the archive from the Versions tab on Forge (or grab the `.vsix` directly from GitHub Releases), extract the `.vsix` file, and run Extensions -> Install from VSIX (or `code --install-extension <file>.vsix` / `codium --install-extension <file>.vsix`).
 
-Auto-detection checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `Desktop`, `Games`, and `~/SPT*`). You can also open the Command Palette (`Ctrl+Shift+P`) and run `SPT ID Lens: Select Data Source` to pick a detected install (saved as your User default, with a per-workspace option), browse for your SPT root folder (containing `SPT_Runtime/`) or `SPT_Data` folder, or load a portable `spt-data-diff` `.json.gz` v2 snapshot.
+Auto-detection checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `~/SPT*`, `~/Games/SPT*`, and `~/Desktop/SPT*`). You can also open the Command Palette (`Ctrl+Shift+P`) and run `SPT ID Lens: Select Data Source` to pick a detected install (saved as your User default, with a per-workspace option), browse for your SPT root folder (containing `SPT_Runtime/`) or `SPT_Data` folder, or load a portable `spt-data-diff` `.json.gz` v2 snapshot.
 
 Modding on a laptop without a full SPT install? Generate a portable v2 snapshot once from any SPT install and select the `.json.gz` file in `SPT ID Lens: Select Data Source`:
 
