@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-12-28
 
 ### Added
 - Added a one-click Installed Mods toggle in the Status sidebar (`sptIdLens.toggleIndexInstalledMods`) with live indexing state and external-ID counts.
@@ -14,6 +14,10 @@
 - Improved first-run onboarding and data-source setup: detected local SPT installs appear first above manual browse options and save to User Settings by default (with a per-workspace option), `resolveSptDataPaths` recovers one level inside `database/*`, shallow auto-detect checks `Desktop`, `Games`, and `~/SPT*`, and load errors offer `Select Data Source`, `Show Output`, and `Retry`.
 - Overhauled the Category Browser UX: opens on `Handbook Categories` by default, leaf clicks open raw JSON or jump straight to custom `.sptids`/WTT declarations, filters support `@item`/`@quest`/`@custom`/`@parent:` prefixes, `Clear Browser Filter` hides when unfiltered, Copy uses a quiet status-bar message, and bulk inserts above 50 IDs confirm first.
 - Polished Quick Search, custom hovers, Quick Fixes, and mod export: Quick Search shows match counts, zero-match hints, `Inspect Raw JSON`, quoted `@parent:"Assault rifle"` queries, and strict-JSON quote awareness; custom/WTT hovers show source badges and `Go to Declaration` (`MapKey` renders as `Map Key`); `Ignore in mod.watch.jsonc` hides when no watch profile exists; and `Export .sptids.jsonc from Mod` lets single-folder workspaces browse external mods with progress and an `Open .sptids.jsonc` button.
+
+### Fixed
+- Retrying `Reload Database` after a failed auto-detected load now reloads the failed source directly, while automatic startup and settings-change load errors stay silent outside trusted SPT workspaces and never toast for superseded loads.
+- Hardened multi-root `Select Data Source` workspace-folder targeting and in-memory per-folder `mod.watch.jsonc` Quick Fix/Refactor gating, Restricted Mode `Scan Workspace` trust prompts, async mod-export target re-checks and error handling, missing-file open prompts (`Reload Database`), strict-JSON bulk/descendant tooltips, UNC home-directory filtering, hover badge/parent formatting, and `Object.hasOwn` prototype-safe key lookups.
 
 ## [1.1.0] - 2026-12-28
 

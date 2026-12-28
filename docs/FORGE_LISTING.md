@@ -1,4 +1,4 @@
-# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.1.0`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.2.0`)
 
 Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
@@ -23,16 +23,16 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
 | Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Create Mod Version form fields (`1.1.0`, single-build `Tools` release)
+## 2. Create Mod Version form fields (`1.2.0`, single-build `Tools` release)
 
 | Field | Rule | Value to enter |
 | :--- | :--- | :--- |
-| Version Number | Required (bare SemVer, max 50 chars) | `1.1.0` |
+| Version Number | Required (bare SemVer, max 50 chars) | `1.2.0` |
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
-| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.1.0/spt-id-lens-1.1.0-forge.zip` |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.2.0/spt-id-lens-1.2.0-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | `https://www.virustotal.com/gui/file/de0d1ce1d9309aa1046b4d7da6d7f02f70ba619cbe07007f0889cf2ddadade07` |
-| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.1.0-forge.zip` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.2.0` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.2.0-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
 | Publish Date | Optional | `Now` |
@@ -96,15 +96,15 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 
 ---
 
-## 4. Version Notes for `1.1.0` (Paste into Create Mod Version -> Description)
+## 4. Version Notes for `1.2.0` (Paste into Create Mod Version -> Description)
 
 ```markdown
-Richer offline hover cards for maps, traders, suits, presets, stims, grenades, optics, and filtered containers, plus readable language names in the locale picker.
+One-click installed mod indexing in the Status sidebar, a faster Handbook-first Category Browser, right-click editor actions, and quieter behavior outside SPT workspaces.
 
-- Locations and traders: hover cards now show raid timers, bot caps, extract counts, access keys, bosses, loyalty tiers, active insurance and repair services, and outfit counts.
-- More entity types: adds compact hover details for Scav Case costs and yields, trader suit unlock requirements, customization parts and sides, and item preset part counts.
-- Smarter item, quest, and hideout cards: flags flea-blacklisted items, stack sizes, armor coverage zones, filtered containers, stim buffs, grenades, scopes, split quest unlocks, and locked crafts without cluttering tooltips.
-- Readable locale picker: shows friendly language names alongside raw SPT locale codes and refreshes cached data automatically on first load.
+- Status sidebar and menus: toggle installed mod indexing in one click, launch search or reload from the Status title bar, open loaded custom ID files, and use the new Status Bar action menu and right-click editor menu.
+- Better Category Browser and search: opens on Handbook Categories by default, jumps straight to raw JSON or custom declarations on click, confirms bulk inserts above 50 IDs, and shows match counts and quoted parent filters.
+- Self-ID hovers and VS Code MCP copy: workspace self-declared IDs show file-and-line hovers with Go to Declaration jumps, Peek Descendants resolves an item's parent automatically, and MCP copy supports `.vscode/mcp.json`.
+- Smarter setup and reliability: detected local SPT installs appear first and save as your default, load errors offer a Retry button, and unrelated workspaces stay quiet on startup and background reloads.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
