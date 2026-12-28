@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatHoverMarkdown } from '../src/core/compactIndex.js';
+import { getPropertyCI } from '../src/core/json.js';
 import {
   buildInlineCommentAnnotation,
   canAnnotateWithLineComment,
@@ -692,5 +693,37 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
     );
     expect(customMd).toContain('`user/mods/WTT-Armory`');
     expect(customMd).toContain('[Go to Declaration](command:sptIdLens.openRawJson?');
+  });
+
+  it('ignores Object.prototype keys in quote autocomplete and case-insensitive property lookup', () => {
+    for (const protoKey of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      expect(
+        analyzeCompletionContext([], `  "${protoKey}": ""`, protoKey.length + 7, '.jsonc')
+          .isSptKeyContext
+      ).toBe(false);
+      expect(
+        analyzeCompletionContext(
+          ['{', `  "${protoKey}": [`],
+          '    ""',
+          5,
+          '.jsonc'
+        ).isSptKeyContext
+      ).toBe(false);
+      expect(
+        analyzeCompletionContext([], `if (${protoKey}.Contains(""))`, protoKey.length + 15, '.cs')
+          .isSptKeyContext
+      ).toBe(false);
+      expect(
+        analyzeCompletionContext([], `if (obj.${protoKey} == "")`, protoKey.length + 13, '.cs')
+          .isSptKeyContext
+      ).toBe(false);
+    }
+
+    const sampleRecord: Record<string, unknown> = { Name: 'AK-74N' };
+    expect(getPropertyCI(sampleRecord, 'constructor')).toBeUndefined();
+    expect(getPropertyCI(sampleRecord, 'toString')).toBeUndefined();
+    expect(getPropertyCI(sampleRecord, 'valueOf')).toBeUndefined();
+    expect(getPropertyCI(sampleRecord, '__proto__')).toBeUndefined();
+    expect(getPropertyCI(sampleRecord, 'name')).toBe('AK-74N');
   });
 });

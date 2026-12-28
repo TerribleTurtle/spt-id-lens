@@ -276,6 +276,8 @@ export interface DiscoverOptions {
   env?: NodeJS.ProcessEnv;
   /** Override drive roots for testing (e.g. ['C:\\', 'D:\\']). */
   driveRoots?: readonly string[];
+  /** Override home directory for testing (e.g. UNC/device path rejection). */
+  homeDir?: string;
   /** Skip fixed-drive probing (useful for isolated tests). */
   skipDriveProbe?: boolean;
   /** Allow reading workspace `.env` `SPT_DATA_DIR` (set false in untrusted workspaces). */
@@ -474,14 +476,17 @@ export function discoverSptInstallsDetailed(options: DiscoverOptions = {}): SptD
     for (const root of driveRoots) {
       probeParents.push(root, join(root, 'Games'));
     }
-    if (!options.driveRoots) {
-      const home = homedir();
-      if (home) {
+    if (options.homeDir !== undefined || !options.driveRoots) {
+      const home = (options.homeDir ?? homedir()).trim();
+      if (home && !isUncOrDevicePath(home)) {
         probeParents.push(home, join(home, 'Games'), join(home, 'Desktop'));
       }
     }
     const seenParents = new Set<string>();
     for (const parent of probeParents) {
+      if (isUncOrDevicePath(parent)) {
+        continue;
+      }
       const parentKey = process.platform === 'win32' ? parent.toLowerCase() : parent;
       if (seenParents.has(parentKey)) {
         continue;

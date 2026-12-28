@@ -331,11 +331,12 @@ export async function initializeDataSource(
   tracker?: OnboardingNoticeTracker
 ): Promise<void> {
   const signal = await workspaceContext.ensureSignalReady({ forceRecompute: true });
+  const notifyOnError = signal.isSptWorkspace && vscode.workspace.isTrusted;
   const settings = readSettings();
 
   if (settings.dataSource.length > 0) {
     client.setSourceOrigin('configured');
-    await loadAndReport(client, settings.dataSource, settings.locale, output);
+    await loadAndReport(client, settings.dataSource, settings.locale, output, { notifyOnError });
     maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
@@ -359,7 +360,7 @@ export async function initializeDataSource(
       `[SPT ID Lens] Using explicit SPT data source (${chosen.origin}): ${chosen.dataRoot}`
     );
     client.setSourceOrigin(chosen.origin);
-    await loadAndReport(client, chosen.dataRoot, settings.locale, output);
+    await loadAndReport(client, chosen.dataRoot, settings.locale, output, { notifyOnError });
     maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
@@ -404,7 +405,7 @@ export async function initializeDataSource(
     const only = report.installs[0];
     output.appendLine(`[SPT ID Lens] Auto-detected SPT data source: ${only.dataRoot}`);
     client.setSourceOrigin(only.origin);
-    await loadAndReport(client, only.dataRoot, settings.locale, output);
+    await loadAndReport(client, only.dataRoot, settings.locale, output, { notifyOnError });
     maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
@@ -483,11 +484,13 @@ export async function loadAndReport(
   sourcePath: string,
   locale: string,
   output: vscode.OutputChannel,
-  options: { bypassCache?: boolean } = {}
+  options: { bypassCache?: boolean; notifyOnError?: boolean } = {}
 ): Promise<void> {
   await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', true);
   try {
-    const index = await client.load(sourcePath, locale, options);
+    const index = await client.load(sourcePath, locale, {
+      bypassCache: options.bypassCache,
+    });
     const s = index.summary;
     output.appendLine(
       `[SPT ID Lens] Loaded ${s.entityCount} entities (${s.catalogIdCount} catalog IDs) from ${s.source.kind} (${s.source.rootPath}) in ${s.elapsedMs} ms (cache=${s.fromCache}, locale=${s.locale}).`
@@ -498,13 +501,31 @@ export async function loadAndReport(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     output.appendLine(`[SPT ID Lens] Load error: ${msg}`);
+    const status = client.getStatus();
+    if (
+      options.notifyOnError === false ||
+      status.state !== 'error' ||
+      (status.sourcePath.length > 0 && status.sourcePath !== sourcePath)
+    ) {
+      return;
+    }
     void vscode.window
-      .showErrorMessage(`SPT ID Lens: ${msg}`, 'Select Data Source', 'Show Output')
+      .showErrorMessage(
+        `SPT ID Lens: ${msg}`,
+        'Select Data Source',
+        'Show Output',
+        'Retry'
+      )
       .then((choice) => {
         if (choice === 'Select Data Source') {
           void runSelectDataSource(client, output);
         } else if (choice === 'Show Output') {
           output.show(true);
+        } else if (choice === 'Retry') {
+          void loadAndReport(client, sourcePath, locale, output, {
+            bypassCache: true,
+            notifyOnError: true,
+          });
         }
       });
   }
@@ -698,16 +719,13 @@ export async function runSelectDataSource(
   const resource = getActiveConfigResource();
   const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const prevSource = cfg.get<string>('dataSource', '').trim();
-  const hasWorkspace = (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
   const target =
-    explicitScope === 'workspace' && vscode.workspace.isTrusted && hasWorkspace
-      ? vscode.ConfigurationTarget.Workspace
-      : explicitScope === 'global'
-        ? vscode.ConfigurationTarget.Global
-        : resolveSettingUpdateTarget(cfg, 'dataSource', {
-            defaultToWorkspace: false,
-            resource,
-          });
+    explicitScope === 'global'
+      ? vscode.ConfigurationTarget.Global
+      : resolveSettingUpdateTarget(cfg, 'dataSource', {
+          defaultToWorkspace: explicitScope === 'workspace',
+          resource,
+        });
   client.setSourceOrigin('configured');
   await cfg.update('dataSource', selectedPath, target);
 
@@ -828,9 +846,15 @@ export async function runReloadDatabase(
   workspaceContext?: WorkspaceContext
 ): Promise<void> {
   const settings = readSettings();
+  const status = client.getStatus();
+  const statusSourcePath =
+    status.state === 'error' || status.state === 'loading'
+      ? status.sourcePath.trim()
+      : '';
   const currentSource =
     settings.dataSource ||
     client.getIndex()?.summary.source.rootPath ||
+    statusSourcePath ||
     '';
 
   if (!currentSource) {

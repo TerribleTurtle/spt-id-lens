@@ -100,11 +100,14 @@ export function formatHoverMarkdown(
   const badges: string[] = [`\`${kindLabel}\``, `\`${sanitizeCodeSpan(entity.id)}\``];
   if (isSelfId) {
     if (options.actions?.customSourceLabel) {
-      badges.push(`\`${sanitizeCodeSpan(options.actions.customSourceLabel)}\``);
+      const safeSource = sanitizeCodeSpan(options.actions.customSourceLabel);
+      if (safeSource) {
+        badges.push(`\`${safeSource}\``);
+      }
     }
   } else if (entity.source === 'sptids' || entity.kind === 'custom') {
-    const srcLabel = options.actions?.customSourceLabel || '.sptids';
-    badges.push(`\`${sanitizeCodeSpan(srcLabel)}\``);
+    const safeSource = sanitizeCodeSpan(options.actions?.customSourceLabel ?? '') || '.sptids';
+    badges.push(`\`${safeSource}\``);
   } else if (options.isSnapshot) {
     badges.push('`Snapshot (English display names)`');
   } else if (options.locale && options.locale !== 'en') {
@@ -114,12 +117,17 @@ export function formatHoverMarkdown(
 
   const detailRows: string[] = [];
   const resolvedParentName = entity.parentName || options.actions?.parentEntity?.name;
-  if (resolvedParentName || entity.parentId) {
-    const safeParentId = sanitizeCodeSpan(entity.parentId ?? '');
-    const parentText = resolvedParentName
-      ? `${escapeMdSingleLine(resolvedParentName)} (\`${safeParentId}\`)`
-      : `\`${safeParentId}\``;
-    detailRows.push(`**Parent:** ${parentText}`);
+  const resolvedParentId = entity.parentId || options.actions?.parentEntity?.id;
+  if (resolvedParentName || resolvedParentId) {
+    const safeParentId = sanitizeCodeSpan(resolvedParentId ?? '');
+    const safeParentName = resolvedParentName ? escapeMdSingleLine(resolvedParentName) : '';
+    if (safeParentName && safeParentId) {
+      detailRows.push(`**Parent:** ${safeParentName} (\`${safeParentId}\`)`);
+    } else if (safeParentName) {
+      detailRows.push(`**Parent:** ${safeParentName}`);
+    } else if (safeParentId) {
+      detailRows.push(`**Parent:** \`${safeParentId}\``);
+    }
   }
 
   if (entity.meta) {

@@ -297,7 +297,7 @@ function findEnclosingContainerContext(
           const arrMatch = ENCLOSING_ARRAY_KEY_RE.exec(prefixUpToBracket);
           if (arrMatch?.[1]) {
             const keyLower = arrMatch[1].toLowerCase();
-            if (keyLower in SPT_ID_KEY_KIND_HINTS) {
+            if (Object.hasOwn(SPT_ID_KEY_KIND_HINTS, keyLower)) {
               return {
                 key: arrMatch[1],
                 preferredKind: SPT_ID_KEY_KIND_HINTS[keyLower],
@@ -394,7 +394,7 @@ export function analyzeCompletionContext(
     const directMatch = DIRECT_KEY_BEFORE_QUOTE_RE.exec(beforeQuoteWindow);
     if (directMatch?.[1]) {
       const keyLower = directMatch[1].toLowerCase();
-      if (keyLower in SPT_ID_KEY_KIND_HINTS) {
+      if (Object.hasOwn(SPT_ID_KEY_KIND_HINTS, keyLower)) {
         return {
           isSptKeyContext: true,
           inQuotes: true,
@@ -441,7 +441,7 @@ export function analyzeCompletionContext(
     const collMethodMatch = CS_SPT_COLLECTION_METHOD_RE.exec(beforeQuoteWindow);
     if (collMethodMatch?.[1]) {
       const collLower = collMethodMatch[1].toLowerCase();
-      if (collLower in SPT_CSHARP_COLLECTION_HINTS) {
+      if (Object.hasOwn(SPT_CSHARP_COLLECTION_HINTS, collLower)) {
         return {
           isSptKeyContext: true,
           inQuotes: true,
@@ -458,7 +458,7 @@ export function analyzeCompletionContext(
     const compMatch = CS_SPT_COMPARISON_RE.exec(beforeQuoteWindow);
     if (compMatch?.[1]) {
       const propLower = compMatch[1].toLowerCase();
-      if (propLower in SPT_CSHARP_COLLECTION_HINTS) {
+      if (Object.hasOwn(SPT_CSHARP_COLLECTION_HINTS, propLower)) {
         return {
           isSptKeyContext: true,
           inQuotes: true,

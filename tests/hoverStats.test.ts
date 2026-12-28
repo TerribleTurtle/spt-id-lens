@@ -1546,4 +1546,46 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
       )
     ).toBeLessThanOrEqual(4);
   });
+
+  it('omits empty parent code spans when parentId is absent and falls back to .sptids after badge sanitization', () => {
+    const parentNoIdMd = formatHoverMarkdown({
+      id: '100000000000000000000002',
+      kind: 'item',
+      name: 'Loose Parent Item',
+      parentName: 'AssaultRifle',
+    });
+    expect(parentNoIdMd).toContain('**Parent:** AssaultRifle');
+    expect(parentNoIdMd).not.toContain('(``)');
+
+    const customBacktickBadgeMd = formatHoverMarkdown(
+      {
+        id: 'f11100000000000000000001',
+        kind: 'custom',
+        name: 'Custom Badge Item',
+        source: 'sptids',
+      },
+      {
+        actions: {
+          customSourceLabel: '```   \n```',
+        },
+      }
+    );
+    expect(customBacktickBadgeMd).toContain('`.sptids`');
+    expect(customBacktickBadgeMd).not.toContain('``');
+
+    const selfIdBacktickBadgeMd = formatHoverMarkdown(
+      {
+        id: 'f11100000000000000000002',
+        kind: 'custom',
+        name: 'Workspace Self-ID',
+      },
+      {
+        actions: {
+          isSelfId: true,
+          customSourceLabel: '```',
+        },
+      }
+    );
+    expect(selfIdBacktickBadgeMd).not.toContain('``');
+  });
 });

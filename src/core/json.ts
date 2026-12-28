@@ -112,7 +112,7 @@ export function getArray(record: JsonRecord, key: string): unknown[] | undefined
 
 /** Case-insensitive property lookup on a JSON object. */
 export function getPropertyCI(record: JsonRecord, targetKey: string): unknown {
-  if (targetKey in record) {
+  if (Object.hasOwn(record, targetKey)) {
     return record[targetKey];
   }
   const lower = targetKey.toLowerCase();

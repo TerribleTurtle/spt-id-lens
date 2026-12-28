@@ -191,6 +191,34 @@ describe('SPT_Data path resolution & auto-discovery', () => {
     expect(formatInstallLabel('D:\\Games\\SPT\\SPT_Data')).toBe('SPT');
     expect(formatInstallLabel('C:\\snapshots\\spt-5.0.1.json.gz')).toBe('spt-5.0.1.json.gz');
   });
+
+  it('probes local home directories for SPT installs while rejecting UNC and device homeDir paths', () => {
+    const fakeHome = makeTempDir('spt-fake-home-');
+    const homeInstall = join(fakeHome, 'Desktop', 'SPT_Home', 'SPT_Data');
+    mkdirSync(join(homeInstall, 'database'), { recursive: true });
+
+    const localReport = discoverSptInstallsDetailed({
+      driveRoots: [],
+      homeDir: fakeHome,
+      env: {},
+    });
+    expect(localReport.installs).toEqual([{ dataRoot: homeInstall, origin: 'drive-probe' }]);
+
+    const uncReport = discoverSptInstallsDetailed({
+      driveRoots: [],
+      homeDir: '\\\\unc-host\\share\\user',
+      env: {},
+    });
+    expect(uncReport.installs).toEqual([]);
+
+    // On Windows, \\?\<real-path> is readable on disk unless blocked by isUncOrDevicePath
+    const deviceReport = discoverSptInstallsDetailed({
+      driveRoots: [],
+      homeDir: `\\\\?\\${fakeHome}`,
+      env: {},
+    });
+    expect(deviceReport.installs).toEqual([]);
+  });
 });
 
 describe('Live SPT_Data loader (all 16+ domains, achievements, BOM/JSONC, 1-locale lazy load)', () => {

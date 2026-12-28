@@ -161,18 +161,31 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     const sptFolders = this.workspaceContext.getSptWorkspaceFolders();
     if (!this.workspaceContext.isSptWorkspace() || sptFolders.length === 0) {
       if (!options.silent) {
-        void vscode.window
-          .showInformationMessage(
-            'SPT ID Lens: No SPT workspace signal detected. Pick a workspace SPT data source or add .sptids.jsonc to enable scanning here.',
-            'Select Workspace Data Source'
-          )
-          .then((choice) => {
-            if (choice === 'Select Workspace Data Source') {
-              void vscode.commands.executeCommand('sptIdLens.selectDataSource', {
-                scope: 'workspace',
-              });
-            }
-          });
+        if (!vscode.workspace.isTrusted) {
+          void vscode.window
+            .showInformationMessage(
+              'SPT ID Lens: Workspace scanning is unavailable in Restricted Mode without an SPT workspace signal. Trust this workspace to enable workspace SPT settings and scanning.',
+              'Manage Workspace Trust'
+            )
+            .then((choice) => {
+              if (choice === 'Manage Workspace Trust') {
+                void vscode.commands.executeCommand('workbench.trust.manage');
+              }
+            });
+        } else {
+          void vscode.window
+            .showInformationMessage(
+              'SPT ID Lens: No SPT workspace signal detected. Pick a workspace SPT data source or add .sptids.jsonc to enable scanning here.',
+              'Select Workspace Data Source'
+            )
+            .then((choice) => {
+              if (choice === 'Select Workspace Data Source') {
+                void vscode.commands.executeCommand('sptIdLens.selectDataSource', {
+                  scope: 'workspace',
+                });
+              }
+            });
+        }
       }
       return null;
     }
