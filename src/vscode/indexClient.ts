@@ -17,6 +17,14 @@ import type {
   WorkspaceScanFileDiagnostics,
 } from '../core/types.js';
 
+export type DataSourceOrigin =
+  | 'configured'
+  | 'env'
+  | 'dotenv'
+  | 'workspace-parent'
+  | 'drive-probe'
+  | 'unknown';
+
 export type IndexStatus =
   | { state: 'unconfigured' }
   | { state: 'loading'; sourcePath: string }
@@ -88,6 +96,7 @@ export class IndexClient implements vscode.Disposable {
   private activeLoadRequestId = 0;
   private pending = new Map<number, PendingRequest>();
   private status: IndexStatus = { state: 'unconfigured' };
+  private sourceOrigin: DataSourceOrigin = 'unknown';
   private disposed = false;
 
   private readonly statusEmitter = new vscode.EventEmitter<IndexStatus>();
@@ -100,6 +109,14 @@ export class IndexClient implements vscode.Disposable {
 
   public getStatus(): IndexStatus {
     return this.status;
+  }
+
+  public getSourceOrigin(): DataSourceOrigin {
+    return this.sourceOrigin;
+  }
+
+  public setSourceOrigin(origin: DataSourceOrigin): void {
+    this.sourceOrigin = origin;
   }
 
   public getIndex(): CompactIndex | null {
@@ -166,6 +183,7 @@ export class IndexClient implements vscode.Disposable {
     options: {
       openFileOverrides?: Array<{ filePath: string; text: string }>;
       externalCustomIds?: string[];
+      preferredLocale?: string;
       includeTests?: boolean;
     } = {}
   ): Promise<WorkspaceScanWorkerResult> {
@@ -194,6 +212,7 @@ export class IndexClient implements vscode.Disposable {
       openFileOverrides: options.openFileOverrides,
       catalogIds: this.workerHasCatalog ? undefined : index.getCatalogIds(),
       externalCustomIds: options.externalCustomIds,
+      preferredLocale: options.preferredLocale,
       includeTests: options.includeTests,
     };
 
@@ -206,7 +225,8 @@ export class IndexClient implements vscode.Disposable {
   public async indexExternalMods(
     extraIdFiles: readonly string[],
     installedModsDir: string | null | undefined,
-    workspaceFolders: readonly string[] = []
+    workspaceFolders: readonly string[] = [],
+    preferredLocale?: string
   ): Promise<ExternalModsWorkerResult> {
     if (this.disposed) {
       throw new Error('IndexClient has been disposed.');
@@ -229,6 +249,7 @@ export class IndexClient implements vscode.Disposable {
       extraIdFiles: [...extraIdFiles],
       installedModsDir: installedModsDir ?? null,
       workspaceFolders: [...workspaceFolders],
+      preferredLocale,
     };
 
     return new Promise<ExternalModsWorkerResult>((resolve, reject) => {
@@ -270,6 +291,7 @@ export class IndexClient implements vscode.Disposable {
   public setUnconfigured(): void {
     this.activeLoadRequestId = 0;
     this.workerHasCatalog = false;
+    this.sourceOrigin = 'unknown';
     this.setStatus({ state: 'unconfigured' });
   }
 

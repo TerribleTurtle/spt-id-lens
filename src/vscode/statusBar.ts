@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
+import { formatInstallLabel } from '../core/paths.js';
 import type { IndexClient } from './indexClient.js';
+import { formatSourceOriginHint } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export class SptStatusBar implements vscode.Disposable {
@@ -43,11 +45,14 @@ export class SptStatusBar implements vscode.Disposable {
 
     const s = status.index.summary;
     const customCount = this.workspaceContext.getCustomEntities().size;
+    const installLabel = formatInstallLabel(s.source.rootPath);
+    const originHint = formatSourceOriginHint(this.client.getSourceOrigin());
     const badge =
       s.source.kind === 'snapshot' ? 'Snapshot (en)' : s.locale;
     this.item.text = `$(database) SPT: ${s.entityCount.toLocaleString('en-US')} IDs (${badge})`;
 
     const lines = [
+      `Install: ${installLabel} (${originHint})`,
       `Source: ${s.source.rootPath}`,
       `Mode: ${s.source.kind === 'snapshot' ? 'Snapshot (English display names)' : `Live SPT_Data (${s.locale})`}`,
       `Loaded in ${s.elapsedMs} ms (${s.fromCache ? 'cache' : 'cold'})`,

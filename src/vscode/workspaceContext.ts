@@ -39,6 +39,7 @@ export class WorkspaceContext implements vscode.Disposable {
   private sptidsFiles: string[] = [];
   private externalModFiles: string[] = [];
   private watchProfileFiles: string[] = [];
+  private signalInitialized = false;
   private selfIdsLoaded = false;
   private selfIdsGeneration = 0;
   private externalModsGeneration = 0;
@@ -78,6 +79,9 @@ export class WorkspaceContext implements vscode.Disposable {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (
           e.affectsConfiguration('sptIdLens.dataSource') ||
+          e.affectsConfiguration('sptIdLens.locale') ||
+          e.affectsConfiguration('spt-id-highlighter.language') ||
+          e.affectsConfiguration('sptushonka-id-highlighter.language') ||
           e.affectsConfiguration('sptIdLens.extraIdFiles') ||
           e.affectsConfiguration('sptIdLens.indexInstalledMods')
         ) {
@@ -132,13 +136,11 @@ export class WorkspaceContext implements vscode.Disposable {
     void this.refresh();
   }
 
-  public async refresh(
-    options: { forceSelfIds?: boolean; forceExternalMods?: boolean } = {}
-  ): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
-
+  private evaluateSignalNow(): {
+    prevSptKeys: Set<string>;
+    wasSptWorkspace: boolean;
+    nextSptFolders: Map<string, string>;
+  } {
     const wsFolders = vscode.workspace.workspaceFolders ?? [];
     const prevSptKeys = new Set(this.sptFolders.keys());
     const wasSptWorkspace = this.signal.isSptWorkspace;
@@ -181,6 +183,29 @@ export class WorkspaceContext implements vscode.Disposable {
       isSptWorkspace: combinedReasons.length > 0,
       reasons: combinedReasons,
     };
+    this.signalInitialized = true;
+    return { prevSptKeys, wasSptWorkspace, nextSptFolders };
+  }
+
+  /**
+   * Deterministically ensures workspace SPT signal evaluation has completed
+   * (used by onboarding before deciding whether to emit SPT-only notices).
+   */
+  public async ensureSignalReady(options: { forceRecompute?: boolean } = {}): Promise<WorkspaceSignalResult> {
+    if (!this.signalInitialized || options.forceRecompute) {
+      this.evaluateSignalNow();
+    }
+    return this.signal;
+  }
+
+  public async refresh(
+    options: { forceSelfIds?: boolean; forceExternalMods?: boolean } = {}
+  ): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+
+    const { prevSptKeys, wasSptWorkspace, nextSptFolders } = this.evaluateSignalNow();
 
     // Honor open dirty buffers for .sptids* and mod.watch.jsonc so Quick Fixes
     // and unsaved edits take effect immediately without overwriting disk.
@@ -194,8 +219,9 @@ export class WorkspaceContext implements vscode.Disposable {
       openOverrides.set(key, doc.getText());
     }
 
+    const effectiveLocale = readSettings().locale;
     const sptFolderList = this.getSptWorkspaceFolders();
-    const sptids = loadWorkspaceSptIds(sptFolderList, openOverrides);
+    const sptids = loadWorkspaceSptIds(sptFolderList, openOverrides, effectiveLocale);
     this.workspaceCustomEntities = sptids.entities;
     this.workspaceCustomLocations = sptids.locations;
     this.sptidsFiles = sptids.filesLoaded;
@@ -308,10 +334,12 @@ export class WorkspaceContext implements vscode.Disposable {
         ? resolveInstalledModsDir(index.summary.source.rootPath)
         : null;
 
+    const effectiveLocale = readSettings().locale;
     const key = JSON.stringify({
       extraIdFiles,
       installedModsDir,
       folders: getWorkspaceFolderPaths(),
+      locale: effectiveLocale,
     });
 
     if (!options.force && key === this.lastExternalModsKey) {
@@ -336,7 +364,8 @@ export class WorkspaceContext implements vscode.Disposable {
       const result = await this.client.indexExternalMods(
         extraIdFiles,
         installedModsDir,
-        getWorkspaceFolderPaths()
+        getWorkspaceFolderPaths(),
+        effectiveLocale
       );
       if (this.disposed || gen !== this.externalModsGeneration) {
         return;

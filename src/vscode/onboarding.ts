@@ -1,9 +1,41 @@
 import * as vscode from 'vscode';
-import { discoverSptInstalls } from '../core/paths.js';
-import type { IndexClient } from './indexClient.js';
+import {
+  discoverSptInstallsDetailed,
+  formatInstallLabel,
+  type DiscoveredSptInstall,
+} from '../core/paths.js';
+import { isSafeLocaleCode } from '../core/sptLoader.js';
+import type { DataSourceOrigin, IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 const PROMPTED_MULTI_KEY = 'sptIdLens.promptedMultiInstalls';
+const PROMPTED_ZERO_KEY = 'sptIdLens.promptedZeroInstalls';
+const DISMISSED_NO_INSTALL_KEY = 'sptIdLens.dismissedNoInstallNotice';
+const WARNED_STALE_ENV_KEY = 'sptIdLens.warnedStaleSptDataDir';
+const DISMISSED_DUAL_INSTALL_KEY = 'sptIdLens.dismissedDualInstallNotice';
+
+const LEGACY_CONFLICT_EXTENSIONS: ReadonlyArray<{ id: string; displayName: string }> = [
+  { id: 'drakiaxyz.sptushonka-id-highlighter', displayName: 'SPTushonka ID Highlighter' },
+  { id: 'refringe.spt-id-highlighter', displayName: 'SPT ID Highlighter' },
+];
+
+export type OnboardingNoticeKind =
+  | 'stale-spt-data-dir'
+  | 'multi-installs'
+  | 'zero-installs'
+  | 'dual-install';
+
+export interface OnboardingNoticeTracker {
+  shown: OnboardingNoticeKind[];
+  dualInstallNoticedInSession: boolean;
+}
+
+export function createOnboardingNoticeTracker(): OnboardingNoticeTracker {
+  return {
+    shown: [],
+    dualInstallNoticedInSession: false,
+  };
+}
 
 export interface ExtensionSettings {
   dataSource: string;
@@ -21,6 +53,21 @@ export interface SelectDataSourceArgs {
 
 export interface SelectLocaleArgs {
   locale?: string;
+}
+
+export function formatSourceOriginHint(origin: DataSourceOrigin): string {
+  switch (origin) {
+    case 'env':
+      return 'auto-detected: SPT_DATA_DIR';
+    case 'dotenv':
+      return 'auto-detected: .env';
+    case 'workspace-parent':
+    case 'drive-probe':
+      return 'auto-detected';
+    case 'configured':
+    case 'unknown':
+      return 'configured';
+  }
 }
 
 export function getActiveConfigResource(): vscode.Uri | undefined {
@@ -64,8 +111,64 @@ export function resolveSettingUpdateTarget(
   return vscode.ConfigurationTarget.Global;
 }
 
+function hasExplicitInspectedString(
+  inspected:
+    | {
+        globalValue?: string;
+        workspaceValue?: string;
+        workspaceFolderValue?: string;
+        globalLanguageValue?: string;
+        workspaceLanguageValue?: string;
+        workspaceFolderLanguageValue?: string;
+      }
+    | undefined
+): boolean {
+  const values = [
+    inspected?.workspaceFolderLanguageValue,
+    inspected?.workspaceLanguageValue,
+    inspected?.globalLanguageValue,
+    inspected?.workspaceFolderValue,
+    inspected?.workspaceValue,
+    inspected?.globalValue,
+  ];
+  return values.some((v) => typeof v === 'string' && v.trim().length > 0);
+}
+
+/**
+ * Resolves the effective locale: explicit `sptIdLens.locale` wins; otherwise falls back
+ * read-only to `spt-id-highlighter.language` (or `sptushonka-id-highlighter.language`)
+ * when validated by `isSafeLocaleCode`, defaulting to `'en'`.
+ */
+export function readEffectiveLocale(resource?: vscode.Uri): string {
+  const effectiveResource = resource ?? getActiveConfigResource();
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', effectiveResource);
+  const inspected = cfg.inspect<string>('locale');
+
+  if (hasExplicitInspectedString(inspected)) {
+    const explicit = cfg.get<string>('locale', 'en').trim();
+    if (explicit.length > 0) {
+      return explicit;
+    }
+  }
+
+  for (const legacySection of ['spt-id-highlighter', 'sptushonka-id-highlighter'] as const) {
+    const legacyRaw = vscode.workspace
+      .getConfiguration(legacySection, effectiveResource)
+      .get<unknown>('language');
+    if (typeof legacyRaw === 'string') {
+      const candidate = legacyRaw.trim();
+      if (candidate.length > 0 && isSafeLocaleCode(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return cfg.get<string>('locale', 'en').trim() || 'en';
+}
+
 export function readSettings(resource?: vscode.Uri): ExtensionSettings {
-  const cfg = vscode.workspace.getConfiguration('sptIdLens', resource ?? getActiveConfigResource());
+  const effectiveResource = resource ?? getActiveConfigResource();
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', effectiveResource);
   const isTrusted = vscode.workspace.isTrusted;
   const rawExtra = cfg.get<unknown>('extraIdFiles', []);
   const extraIdFiles =
@@ -77,7 +180,7 @@ export function readSettings(resource?: vscode.Uri): ExtensionSettings {
       : [];
   return {
     dataSource: cfg.get<string>('dataSource', '').trim(),
-    locale: cfg.get<string>('locale', 'en').trim() || 'en',
+    locale: readEffectiveLocale(effectiveResource),
     autoDetect: cfg.get<boolean>('autoDetect', true),
     inlineLabelsEnabled: cfg.get<boolean>('inlineLabels.enabled', true),
     diagnosticsEnabled: cfg.get<boolean>('diagnostics.enabled', true),
@@ -136,58 +239,226 @@ export function readWorkspaceScopedDataSource(): string | undefined {
   return undefined;
 }
 
+/**
+ * Checks whether a workspace/folder-level `sptIdLens.dataSource` exists even when
+ * Restricted Mode is currently blocking it (strictly for logging/notice hygiene).
+ */
+function hasTrustGatedWorkspaceDataSource(): boolean {
+  const rootInspect = vscode.workspace
+    .getConfiguration('sptIdLens')
+    .inspect<string>('dataSource');
+  if (rootInspect?.workspaceValue?.trim()) {
+    return true;
+  }
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const folderInspect = vscode.workspace
+      .getConfiguration('sptIdLens', folder.uri)
+      .inspect<string>('dataSource');
+    if (folderInspect?.workspaceFolderValue?.trim()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getWorkspaceFolderPaths(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+}
+
+function maybeShowDualInstallNotice(
+  context: vscode.ExtensionContext,
+  isSptWorkspace: boolean,
+  output: vscode.OutputChannel,
+  tracker?: OnboardingNoticeTracker
+): void {
+  if (!isSptWorkspace || !vscode.workspace.isTrusted) {
+    return;
+  }
+  if (tracker?.dualInstallNoticedInSession) {
+    return;
+  }
+  if (context.globalState.get<boolean>(DISMISSED_DUAL_INSTALL_KEY, false)) {
+    return;
+  }
+
+  const enabledConflicts = LEGACY_CONFLICT_EXTENSIONS.filter(
+    (entry) => vscode.extensions.getExtension(entry.id) !== undefined
+  );
+  if (enabledConflicts.length === 0) {
+    return;
+  }
+
+  const primary = enabledConflicts[0]!;
+  const names = enabledConflicts.map((e) => e.displayName).join(' and ');
+  output.appendLine(
+    `[SPT ID Lens] Detected enabled companion highlighter extension(s): ${enabledConflicts.map((e) => e.id).join(', ')}.`
+  );
+
+  if (tracker) {
+    tracker.dualInstallNoticedInSession = true;
+    tracker.shown.push('dual-install');
+  }
+
+  void vscode.window
+    .showInformationMessage(
+      `SPT ID Lens: ${names} is also enabled. Keeping both enabled shows duplicate hovers on SPT IDs.`,
+      'Show Extension',
+      "Don't Show Again"
+    )
+    .then((choice) => {
+      if (choice === 'Show Extension') {
+        void vscode.commands.executeCommand(
+          'workbench.extensions.search',
+          `@id:${primary.id}`
+        );
+      } else if (choice === "Don't Show Again") {
+        void context.globalState.update(DISMISSED_DUAL_INSTALL_KEY, true);
+      }
+    });
 }
 
 export async function initializeDataSource(
   context: vscode.ExtensionContext,
   client: IndexClient,
-  output: vscode.OutputChannel
+  output: vscode.OutputChannel,
+  workspaceContext: WorkspaceContext,
+  tracker?: OnboardingNoticeTracker
 ): Promise<void> {
+  const signal = await workspaceContext.ensureSignalReady({ forceRecompute: true });
   const settings = readSettings();
 
   if (settings.dataSource.length > 0) {
+    client.setSourceOrigin('configured');
     await loadAndReport(client, settings.dataSource, settings.locale, output);
+    maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
 
   if (!settings.autoDetect) {
     client.setUnconfigured();
     await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
+    maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
 
-  const discovered = discoverSptInstalls({
+  const report = discoverSptInstallsDetailed({
     workspaceFolders: vscode.workspace.isTrusted ? getWorkspaceFolderPaths() : [],
     allowWorkspaceDotEnv: vscode.workspace.isTrusted,
   });
 
-  if (discovered.length === 1 && discovered[0]) {
-    output.appendLine(`[SPT ID Lens] Auto-detected SPT data source: ${discovered[0]}`);
-    await loadAndReport(client, discovered[0], settings.locale, output);
+  // 1. Honor valid explicit SPT_DATA_DIR / trusted .env even when other drive installs exist
+  if (report.explicitMatches.length >= 1 && report.explicitMatches[0]) {
+    const chosen = report.explicitMatches[0];
+    output.appendLine(
+      `[SPT ID Lens] Using explicit SPT data source (${chosen.origin}): ${chosen.dataRoot}`
+    );
+    client.setSourceOrigin(chosen.origin);
+    await loadAndReport(client, chosen.dataRoot, settings.locale, output);
+    maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
     return;
   }
 
-  if (discovered.length >= 2) {
+  // 2. Log and warn once (in trusted SPT workspaces) on stale/invalid explicit SPT_DATA_DIR / .env
+  if (report.staleExplicitPaths.length > 0) {
+    for (const stale of report.staleExplicitPaths) {
+      output.appendLine(
+        `[SPT ID Lens] Ignoring stale ${stale.origin === 'env' ? 'SPT_DATA_DIR' : 'workspace .env SPT_DATA_DIR'}: "${stale.rawValue}" (no SPT database/ directory found at ${stale.resolvedPath}).`
+      );
+    }
+    if (signal.isSptWorkspace && vscode.workspace.isTrusted) {
+      const firstStale = report.staleExplicitPaths[0]!;
+      const staleKey = `${firstStale.origin}:${firstStale.rawValue}`;
+      const lastWarned = context.workspaceState.get<string>(WARNED_STALE_ENV_KEY, '');
+      if (lastWarned !== staleKey) {
+        await context.workspaceState.update(WARNED_STALE_ENV_KEY, staleKey);
+        tracker?.shown.push('stale-spt-data-dir');
+        const sourceName =
+          firstStale.origin === 'env' ? 'SPT_DATA_DIR' : 'workspace .env SPT_DATA_DIR';
+        void vscode.window
+          .showWarningMessage(
+            `SPT ID Lens: ${sourceName} points to "${firstStale.rawValue}", which does not contain an SPT database/ directory.`,
+            'Select Data Source'
+          )
+          .then((choice) => {
+            if (choice === 'Select Data Source') {
+              void runSelectDataSource(client, output, report.installs);
+            }
+          });
+      }
+    }
+  }
+
+  // 3. Single auto-detected install
+  if (report.installs.length === 1 && report.installs[0]) {
+    const only = report.installs[0];
+    output.appendLine(`[SPT ID Lens] Auto-detected SPT data source: ${only.dataRoot}`);
+    client.setSourceOrigin(only.origin);
+    await loadAndReport(client, only.dataRoot, settings.locale, output);
+    maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
+    return;
+  }
+
+  // 4. Multiple auto-detected installs -> prompt once strictly in trusted SPT workspaces
+  if (report.installs.length >= 2) {
     await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
     client.setUnconfigured();
-    const alreadyPrompted = context.workspaceState.get<boolean>(PROMPTED_MULTI_KEY, false);
-    if (!alreadyPrompted) {
-      await context.workspaceState.update(PROMPTED_MULTI_KEY, true);
-      const choice = await vscode.window.showInformationMessage(
-        `SPT ID Lens found ${discovered.length} local SPT installations. Choose which one to index.`,
-        'Select Data Source'
-      );
-      if (choice === 'Select Data Source') {
-        await runSelectDataSource(client, output, discovered);
+    if (signal.isSptWorkspace && vscode.workspace.isTrusted) {
+      const alreadyPrompted = context.workspaceState.get<boolean>(PROMPTED_MULTI_KEY, false);
+      if (!alreadyPrompted) {
+        await context.workspaceState.update(PROMPTED_MULTI_KEY, true);
+        tracker?.shown.push('multi-installs');
+        void vscode.window
+          .showInformationMessage(
+            `SPT ID Lens found ${report.installs.length} local SPT installations. Choose which one to index.`,
+            'Select Data Source'
+          )
+          .then((choice) => {
+            if (choice === 'Select Data Source') {
+              void runSelectDataSource(client, output, report.installs);
+            }
+          });
       }
+    }
+    maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
+    return;
+  }
+
+  // 5. Zero installs found -> stay quiet outside trusted SPT workspaces (and in Restricted Mode)
+  client.setUnconfigured();
+  await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
+
+  if (!vscode.workspace.isTrusted) {
+    if (hasTrustGatedWorkspaceDataSource()) {
+      output.appendLine(
+        '[SPT ID Lens] Workspace sptIdLens.dataSource is disabled in Restricted Mode. Trust this workspace or configure a Global data source.'
+      );
     }
     return;
   }
 
-  client.setUnconfigured();
-  await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
+  if (signal.isSptWorkspace) {
+    const dismissed = context.globalState.get<boolean>(DISMISSED_NO_INSTALL_KEY, false);
+    const alreadyPrompted = context.workspaceState.get<boolean>(PROMPTED_ZERO_KEY, false);
+    if (!dismissed && !alreadyPrompted) {
+      await context.workspaceState.update(PROMPTED_ZERO_KEY, true);
+      tracker?.shown.push('zero-installs');
+      void vscode.window
+        .showInformationMessage(
+          'SPT ID Lens: No local SPT installation was found. Select an SPT_Data folder or a portable .json.gz snapshot to enable ID hover and diagnostics.',
+          'Select Data Source',
+          "Don't Show Again"
+        )
+        .then((choice) => {
+          if (choice === 'Select Data Source') {
+            void runSelectDataSource(client, output, []);
+          } else if (choice === "Don't Show Again") {
+            void context.globalState.update(DISMISSED_NO_INSTALL_KEY, true);
+          }
+        });
+    }
+  }
+
+  maybeShowDualInstallNotice(context, signal.isSptWorkspace, output, tracker);
 }
 
 export async function loadAndReport(
@@ -240,21 +511,38 @@ function extractExplicitLocale(arg?: string | SelectLocaleArgs): string | undefi
   return undefined;
 }
 
+function formatPickerOrigin(origin: DiscoveredSptInstall['origin']): string {
+  switch (origin) {
+    case 'env':
+      return 'SPT_DATA_DIR';
+    case 'dotenv':
+      return 'Workspace .env';
+    case 'workspace-parent':
+      return 'Workspace parent install';
+    case 'drive-probe':
+      return 'Auto-detected local SPT install';
+  }
+}
+
 export async function runSelectDataSource(
   client: IndexClient,
   output: vscode.OutputChannel,
-  preDiscovered?: readonly string[],
+  preDiscovered?: readonly (string | DiscoveredSptInstall)[],
   arg?: string | SelectDataSourceArgs
 ): Promise<void> {
   let selectedPath = extractExplicitSourcePath(arg);
 
   if (!selectedPath) {
-    const discovered =
-      preDiscovered ??
-      discoverSptInstalls({
-        workspaceFolders: vscode.workspace.isTrusted ? getWorkspaceFolderPaths() : [],
-        allowWorkspaceDotEnv: vscode.workspace.isTrusted,
-      });
+    const discovered: DiscoveredSptInstall[] = preDiscovered
+      ? preDiscovered.map((entry) =>
+          typeof entry === 'string'
+            ? { dataRoot: entry, origin: 'drive-probe' }
+            : entry
+        )
+      : discoverSptInstallsDetailed({
+          workspaceFolders: vscode.workspace.isTrusted ? getWorkspaceFolderPaths() : [],
+          allowWorkspaceDotEnv: vscode.workspace.isTrusted,
+        }).installs;
 
     type PickItem = vscode.QuickPickItem & {
       action: 'folder' | 'snapshot' | 'path';
@@ -269,16 +557,19 @@ export async function runSelectDataSource(
       {
         label: '$(file-zip) Browse for spt-data-diff .json.gz snapshot...',
         description: 'Portable compressed v2 snapshot (English display names)',
+        detail:
+          'Generate offline from any SPT install: spt-data-diff snapshot <SPT_Data> <out.json.gz>',
         action: 'snapshot',
       },
     ];
 
-    for (const path of discovered) {
+    for (const install of discovered) {
       items.push({
-        label: `$(database) ${path}`,
-        description: 'Auto-detected local SPT installation',
+        label: `$(database) ${formatInstallLabel(install.dataRoot)}`,
+        description: formatPickerOrigin(install.origin),
+        detail: install.dataRoot,
         action: 'path',
-        path,
+        path: install.dataRoot,
       });
     }
 
@@ -323,6 +614,7 @@ export async function runSelectDataSource(
     defaultToWorkspace: true,
     resource,
   });
+  client.setSourceOrigin('configured');
   await cfg.update('dataSource', selectedPath, target);
 
   // Changing `sptIdLens.dataSource` fires `onDidChangeConfiguration`, which triggers `loadAndReport`.

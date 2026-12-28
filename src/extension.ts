@@ -43,12 +43,14 @@ import {
 } from './vscode/inlineLabels.js';
 import { runCopyMcpConfig } from './vscode/mcpConfig.js';
 import {
+  createOnboardingNoticeTracker,
   initializeDataSource,
   loadAndReport,
   readSettings,
   runReloadDatabase,
   runSelectDataSource,
   runSelectLocale,
+  type OnboardingNoticeKind,
   type SelectDataSourceArgs,
   type SelectLocaleArgs,
 } from './vscode/onboarding.js';
@@ -107,6 +109,8 @@ export interface SptIdLensApi {
     limit?: number;
   }): BrowserTreeSnapshot;
   getLastWorkspaceScan(): WorkspaceScanSummary | null;
+  getEffectiveLocale(): string;
+  getShownOnboardingNotices(): readonly OnboardingNoticeKind[];
   hasCustomEntity(id: string): boolean;
   hasWorkspaceSelfId(id: string): boolean;
 }
@@ -167,6 +171,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   activeClient = client;
 
   const workspaceContext = new WorkspaceContext(client, output);
+  const noticeTracker = createOnboardingNoticeTracker();
   const diagnosticsProvider = new SptDiagnosticsProvider(client, workspaceContext);
   const inlineLabels = new InlineLabelsController(client, workspaceContext);
   const statusBar = new SptStatusBar(client, workspaceContext);
@@ -199,7 +204,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       return {
         entity: custom,
         isSnapshot: false,
-        locale: 'en',
+        locale: readSettings().locale,
       };
     }
     return null;
@@ -334,29 +339,27 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       runCopyId(rawId)
     ),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
-      const settings = readSettings();
-      if (settings.dataSource) {
-        void loadAndReport(client, settings.dataSource, settings.locale, output);
-      } else if (settings.autoDetect) {
-        void initializeDataSource(context, client, output);
-      }
+      void initializeDataSource(context, client, output, workspaceContext, noticeTracker);
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (
         e.affectsConfiguration('sptIdLens.dataSource') ||
-        e.affectsConfiguration('sptIdLens.locale')
+        e.affectsConfiguration('sptIdLens.locale') ||
+        e.affectsConfiguration('spt-id-highlighter.language') ||
+        e.affectsConfiguration('sptushonka-id-highlighter.language')
       ) {
         const settings = readSettings();
         if (settings.dataSource) {
+          client.setSourceOrigin('configured');
           void loadAndReport(client, settings.dataSource, settings.locale, output);
         } else {
-          void initializeDataSource(context, client, output);
+          void initializeDataSource(context, client, output, workspaceContext, noticeTracker);
         }
       }
     })
   );
 
-  void initializeDataSource(context, client, output);
+  void initializeDataSource(context, client, output, workspaceContext, noticeTracker);
 
   const mapStatusNodes = (
     nodes: ReturnType<SptStatusViewProvider['getChildren']>
@@ -425,6 +428,8 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       const summary = diagnosticsProvider.getLastScanSummary();
       return summary ? { ...summary } : null;
     },
+    getEffectiveLocale: () => readSettings().locale,
+    getShownOnboardingNotices: () => [...noticeTracker.shown],
     hasCustomEntity: (id: string) => workspaceContext.getCustomEntity(id) !== undefined,
     hasWorkspaceSelfId: (id: string) => workspaceContext.getWorkspaceSelfIds().has(id.toLowerCase()),
   });

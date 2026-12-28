@@ -116,6 +116,8 @@ export interface ScanWorkspaceRequest {
   catalogIds?: string[];
   /** Custom IDs from trusted external sources (kept separate from vanilla catalogIds). */
   externalCustomIds?: string[];
+  /** Preferred locale for legacy `.sptids` files (defaults to `'en'`). */
+  preferredLocale?: string;
   includeTests?: boolean;
 }
 
@@ -125,6 +127,8 @@ export interface IndexExternalModsRequest {
   extraIdFiles: string[];
   installedModsDir?: string | null;
   workspaceFolders?: string[];
+  /** Preferred locale for legacy `.sptids` files (defaults to `'en'`). */
+  preferredLocale?: string;
 }
 
 export interface ExtractRawEntityHint {

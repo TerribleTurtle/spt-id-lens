@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import * as vscode from 'vscode';
 import type { SptIdLensApi } from '../src/extension.js';
@@ -1143,6 +1143,152 @@ async function runSptWorkspaceMatrix(
     // Reset extraIdFiles
     await cfg.update('extraIdFiles', [], vscode.ConfigurationTarget.Workspace);
   }
+
+  // 9. Wave 2: Legacy .sptids hover/Go-to-Def/0 schema warnings/non-destructive Quick Fix + spt-id-highlighter.language fallback
+  const liveFixturePath = process.env['SPT_ID_LENS_TEST_FIXTURE'];
+  assert.ok(liveFixturePath, 'SPT_ID_LENS_TEST_FIXTURE must be provided for Wave 2 host E2E');
+  {
+    const wsCfg = vscode.workspace.getConfiguration('sptIdLens', vscode.Uri.file(wsRoot));
+    // Clear any explicit sptIdLens.locale set by earlier locale-switch step so fallback is exercised cleanly
+    await wsCfg.update('locale', undefined, vscode.ConfigurationTarget.Global);
+    await wsCfg.update('locale', undefined, vscode.ConfigurationTarget.Workspace);
+    await vscode.commands.executeCommand('sptIdLens.selectDataSource', {
+      sourcePath: liveFixturePath,
+    });
+    await waitFor(() => {
+      const st = api.getIndexStatus();
+      return st.state === 'ready' && st.summary.source.kind === 'spt-data' ? st : null;
+    });
+
+    const legacyDir = join(wsRoot, 'LegacyMod');
+    mkdirSync(legacyDir, { recursive: true });
+    const legacyId = '69a000000000000000000001';
+    const legacyUnknownId = '69a000000000000000000099';
+    const legacySptIdsPath = join(legacyDir, '.sptids');
+    const legacySptIdsText = [
+      '{',
+      `  "${legacyId}": {`,
+      '    "en": {',
+      '      "Name": "Legacy EN Carbine",',
+      '      "ShortName": "LEC",',
+      '      "Type": "Item"',
+      '    },',
+      '    "fr": {',
+      '      "Name": "Carabine FR Legacy",',
+      '      "ShortName": "CFL"',
+      '    }',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    writeFileSync(legacySptIdsPath, legacySptIdsText, 'utf8');
+
+    const legacyModPath = join(legacyDir, 'mod.ts');
+    writeFileSync(
+      legacyModPath,
+      [
+        `export const knownLegacy = "${legacyId}";`,
+        `export const unknownLegacy = "${legacyUnknownId}";`,
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    await vscode.commands.executeCommand('sptIdLens.reloadDatabase');
+    await waitFor(() => (api.hasCustomEntity(legacyId) ? true : null));
+
+    const legacyModDoc = await vscode.workspace.openTextDocument(legacyModPath);
+    await vscode.window.showTextDocument(legacyModDoc);
+
+    // Hover resolves legacy English entry
+    const legacyHoverEn = await waitFor(async () => {
+      const text = await getHoverText(legacyModDoc.uri, new vscode.Position(0, 32));
+      return text.includes('Legacy EN Carbine') ? text : null;
+    });
+    assert.ok(legacyHoverEn.includes('Legacy EN Carbine'));
+
+    // Go-to-Definition jumps directly to LegacyMod/.sptids at the 24-hex key
+    const legacyDefs = await vscode.commands.executeCommand<
+      Array<vscode.Location | vscode.LocationLink>
+    >('vscode.executeDefinitionProvider', legacyModDoc.uri, new vscode.Position(0, 32));
+    assert.ok(legacyDefs && legacyDefs.length >= 1, 'Expected definition for legacy .sptids ID');
+    const legacyDef0 = extractDefUri(legacyDefs[0]!);
+    assert.equal(legacyDef0.uri.fsPath.toLowerCase(), legacySptIdsPath.toLowerCase());
+    const legacySptIdsDoc = await vscode.workspace.openTextDocument(legacySptIdsPath);
+    assert.equal(legacySptIdsDoc.getText(legacyDef0.range).toLowerCase(), legacyId);
+
+    // Legacy .sptids must have 0 JSON schema warnings under widened sptids.v1.schema.json
+    await vscode.window.showTextDocument(legacySptIdsDoc);
+    await new Promise((r) => setTimeout(r, 500));
+    const legacySchemaDiags = vscode.languages
+      .getDiagnostics(legacySptIdsDoc.uri)
+      .filter((d) => d.source !== 'SPT ID Lens');
+    assert.deepEqual(
+      legacySchemaDiags.map((d) => d.message),
+      [],
+      `Expected 0 JSON schema warnings on legacy .sptids, got: ${legacySchemaDiags
+        .map((d) => d.message)
+        .join('; ')}`
+    );
+
+    // Read-only fallback to spt-id-highlighter.language = "fr" switches both vanilla & legacy .sptids locale
+    // Write directly to .vscode/settings.json (simulating a user who uninstalled refringe.spt-id-highlighter)
+    const wsSettingsPath = join(wsRoot, '.vscode', 'settings.json');
+    const prevSettingsRaw = readFileSync(wsSettingsPath, 'utf8');
+    const parsedSettings = JSON.parse(prevSettingsRaw) as Record<string, unknown>;
+    delete parsedSettings['sptIdLens.locale'];
+    parsedSettings['spt-id-highlighter.language'] = 'fr';
+    writeFileSync(wsSettingsPath, `${JSON.stringify(parsedSettings, null, 2)}\n`, 'utf8');
+
+    await waitFor(() => {
+      const st = api.getIndexStatus();
+      return api.getEffectiveLocale() === 'fr' &&
+        st.state === 'ready' &&
+        st.summary.locale === 'fr'
+        ? st
+        : null;
+    });
+
+    await vscode.window.showTextDocument(legacyModDoc);
+    const legacyHoverFr = await waitFor(async () => {
+      const text = await getHoverText(legacyModDoc.uri, new vscode.Position(0, 32));
+      return text.includes('Carabine FR Legacy') ? text : null;
+    });
+    assert.ok(legacyHoverFr.includes('Carabine FR Legacy'));
+
+    // Non-destructive Quick Fix on unknown ID inside LegacyMod/mod.ts routes to sibling .sptids.jsonc
+    await vscode.commands.executeCommand(CMD_ADD_SPTID, legacyModDoc.uri, legacyUnknownId, {
+      label: 'Added Beside Legacy',
+    });
+    const siblingJsoncPath = join(legacyDir, '.sptids.jsonc');
+    assert.equal(
+      existsSync(siblingJsoncPath),
+      true,
+      'Quick Fix next to legacy .sptids must create sibling .sptids.jsonc'
+    );
+    assert.equal(
+      readFileSync(legacySptIdsPath, 'utf8'),
+      legacySptIdsText,
+      'Legacy .sptids file MUST remain untouched after Quick Fix'
+    );
+    const siblingDoc = await vscode.workspace.openTextDocument(siblingJsoncPath);
+    assert.ok(siblingDoc.getText().includes(legacyUnknownId));
+    await vscode.window.showTextDocument(siblingDoc);
+    await new Promise((r) => setTimeout(r, 500));
+    const siblingSchemaDiags = vscode.languages
+      .getDiagnostics(siblingDoc.uri)
+      .filter((d) => d.source !== 'SPT ID Lens');
+    assert.deepEqual(
+      siblingSchemaDiags.map((d) => d.message),
+      [],
+      `Expected 0 JSON schema warnings on sibling .sptids.jsonc, got: ${siblingSchemaDiags
+        .map((d) => d.message)
+        .join('; ')}`
+    );
+
+    // Restore workspace settings.json
+    writeFileSync(wsSettingsPath, prevSettingsRaw, 'utf8');
+  }
 }
 
 async function runNonSptGlobalScenario(
@@ -1213,6 +1359,22 @@ async function runNonSptGlobalScenario(
     (nonSptActions ?? []).some((a) => a.title.includes('mod.watch.jsonc')),
     false,
     'Workspaces without a loaded mod.watch.jsonc must never offer watchedIds/watchedParents actions'
+  );
+
+  // Quiet-outside-SPT zero-popup invariant (even if autoDetect is enabled with no dataSource)
+  assert.deepEqual(
+    api.getShownOnboardingNotices(),
+    [],
+    'Non-SPT workspace must emit zero onboarding popups'
+  );
+  const nonSptCfg = vscode.workspace.getConfiguration('sptIdLens');
+  await nonSptCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
+  await nonSptCfg.update('autoDetect', true, vscode.ConfigurationTarget.Global);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.deepEqual(
+    api.getShownOnboardingNotices(),
+    [],
+    'Non-SPT workspace must emit zero onboarding popups even with autoDetect enabled'
   );
 }
 
@@ -1305,6 +1467,22 @@ async function runUntrustedWorkspaceScenario(
     modDir: wttModDir,
   });
   assert.equal(exportRes, null);
+
+  // Restricted Mode zero-popup invariant (including when workspace dataSource is trust-gated & autoDetect is on)
+  assert.deepEqual(
+    api.getShownOnboardingNotices(),
+    [],
+    'Restricted Mode must emit zero startup popups'
+  );
+  const untrustedCfg = vscode.workspace.getConfiguration('sptIdLens');
+  await untrustedCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
+  await untrustedCfg.update('autoDetect', true, vscode.ConfigurationTarget.Global);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.deepEqual(
+    api.getShownOnboardingNotices(),
+    [],
+    'Restricted Mode with trust-gated workspace dataSource must emit zero popups'
+  );
 }
 
 export async function run(): Promise<void> {

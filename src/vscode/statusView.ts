@@ -1,9 +1,9 @@
-import { basename } from 'node:path';
 import * as vscode from 'vscode';
+import { formatInstallLabel } from '../core/paths.js';
 import { ENTITY_KIND_LABELS } from '../core/types.js';
 import type { SptDiagnosticsProvider } from './diagnosticsProvider.js';
 import type { IndexClient } from './indexClient.js';
-import { readSettings } from './onboarding.js';
+import { formatSourceOriginHint, readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 interface StatusNode {
@@ -37,7 +37,11 @@ export class SptStatusViewProvider
       this.diagnosticsProvider.onDidChangeScanSummary(() => this.refresh()),
       vscode.workspace.onDidGrantWorkspaceTrust(() => this.refresh()),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('sptIdLens')) {
+        if (
+          e.affectsConfiguration('sptIdLens') ||
+          e.affectsConfiguration('spt-id-highlighter.language') ||
+          e.affectsConfiguration('sptushonka-id-highlighter.language')
+        ) {
           this.refresh();
         }
       })
@@ -80,7 +84,7 @@ export class SptStatusViewProvider
         {
           id: 'loading',
           label: 'Indexing SPT Database...',
-          description: basename(status.sourcePath),
+          description: formatInstallLabel(status.sourcePath),
           tooltip: status.sourcePath,
           iconId: 'sync~spin',
         },
@@ -137,6 +141,8 @@ export class SptStatusViewProvider
       });
 
     const isSnapshot = s.source.kind === 'snapshot';
+    const installLabel = formatInstallLabel(s.source.rootPath);
+    const originHint = formatSourceOriginHint(this.client.getSourceOrigin());
     const lastScan = this.diagnosticsProvider.getLastScanSummary();
 
     const nodes: StatusNode[] = [
@@ -144,9 +150,9 @@ export class SptStatusViewProvider
         id: 'source',
         label: 'Data Source',
         description: isSnapshot
-          ? `Snapshot (English display names)`
-          : basename(s.source.rootPath),
-        tooltip: `${s.source.rootPath}\nLoaded in ${s.elapsedMs} ms (${s.fromCache ? 'disk cache' : 'cold parse'})`,
+          ? 'Snapshot (English display names)'
+          : `${installLabel} (${originHint})`,
+        tooltip: `${installLabel} (${originHint})\n${s.source.rootPath}\nLoaded in ${s.elapsedMs} ms (${s.fromCache ? 'disk cache' : 'cold parse'})`,
         iconId: isSnapshot ? 'file-zip' : 'database',
         command: {
           command: 'sptIdLens.selectDataSource',

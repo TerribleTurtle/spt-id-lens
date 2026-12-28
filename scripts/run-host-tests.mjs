@@ -214,6 +214,7 @@ try {
     extensionTestsPath: runnerOut,
     extensionTestsEnv: {
       SPT_ID_LENS_HOST_SCENARIO: 'spt-workspace',
+      SPT_ID_LENS_TEST_FIXTURE: fixtureSpt50,
       SPT_ID_LENS_TEST_SNAPSHOT: snapshotPath,
       SPT_ID_LENS_TEST_WTT_MOD: extWttModDir,
       SPT_ID_LENS_SENTINEL_FILE: sptSentinel,
@@ -328,11 +329,12 @@ try {
     ),
     'utf8'
   );
-  // Untrusted workspace also tries to inject extraIdFiles & .env
+  // Untrusted workspace also tries to inject dataSource, extraIdFiles & .env
   writeFileSync(
     join(untrustedWs, '.vscode', 'settings.json'),
     JSON.stringify(
       {
+        'sptIdLens.dataSource': fixtureSpt50,
         'sptIdLens.extraIdFiles': [extWttModDir],
         'sptIdLens.indexInstalledMods': true,
       },

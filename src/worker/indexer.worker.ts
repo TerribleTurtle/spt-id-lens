@@ -145,6 +145,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
           includeTests: req.includeTests,
           openFileOverrides,
           externalCustomEntities,
+          preferredLocale: req.preferredLocale,
         }
       );
 
@@ -173,6 +174,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         extraIdFiles: req.extraIdFiles,
         installedModsDir: req.installedModsDir,
         workspaceFolders: req.workspaceFolders,
+        preferredLocale: req.preferredLocale,
       });
       const locationsObj: Record<string, EntityLocation> = {};
       for (const [id, loc] of indexed.locations.entries()) {
