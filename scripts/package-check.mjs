@@ -71,6 +71,8 @@ try {
 
   const forbidden = files.filter(
     (f) =>
+      f.startsWith('.') ||
+      f.includes('/.') ||
       f.endsWith('.json.gz') ||
       f.includes('SPT_Data') ||
       f.endsWith('items.json') ||

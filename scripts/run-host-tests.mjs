@@ -392,6 +392,63 @@ try {
     throw new Error(`Unexpected Scenario C sentinel: ${JSON.stringify(untrustedResult)}`);
   }
 
+  // --- Scenario D: Explicit SPT_DATA_DIR auto-detect precedence + Status sidebar install label ---
+  const envAutoWs = join(tempRoot, 'ws-env-auto');
+  const envAutoExtDir = join(tempRoot, 'ext-env-auto');
+  const envAutoUserDataDir = join(tempRoot, 'user-data-env-auto');
+  mkdirSync(join(envAutoWs, '.vscode'), { recursive: true });
+  mkdirSync(envAutoExtDir, { recursive: true });
+  mkdirSync(envAutoUserDataDir, { recursive: true });
+
+  writeFileSync(
+    join(envAutoWs, '.vscode', 'settings.json'),
+    JSON.stringify(
+      {
+        'sptIdLens.autoDetect': true,
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  writeFileSync(
+    join(envAutoWs, '.sptids.jsonc'),
+    JSON.stringify({ schemaVersion: 1, cccccccccccc000000000088: 'Env Auto Custom' }, null, 2),
+    'utf8'
+  );
+  writeFileSync(
+    join(envAutoWs, 'sample.jsonc'),
+    '{\n  "known": "100000000000000000000002"\n}\n',
+    'utf8'
+  );
+
+  const envAutoSentinel = join(tempRoot, 'sentinel-env-auto.json');
+  console.log('[test:host] Running Scenario D: Explicit SPT_DATA_DIR auto-detect precedence...');
+  await runTests({
+    vscodeExecutablePath,
+    extensionDevelopmentPath: repoRoot,
+    extensionTestsPath: runnerOut,
+    extensionTestsEnv: {
+      SPT_ID_LENS_HOST_SCENARIO: 'explicit-env-autodetect',
+      SPT_DATA_DIR: fixtureSpt50,
+      SPT_ID_LENS_SENTINEL_FILE: envAutoSentinel,
+    },
+    launchArgs: [
+      envAutoWs,
+      '--extensions-dir',
+      envAutoExtDir,
+      '--user-data-dir',
+      envAutoUserDataDir,
+    ],
+  });
+  if (!existsSync(envAutoSentinel)) {
+    throw new Error('Scenario D exited without running extension host tests (missing sentinel).');
+  }
+  const envAutoResult = JSON.parse(readFileSync(envAutoSentinel, 'utf8'));
+  if (!envAutoResult.ok || envAutoResult.scenario !== 'explicit-env-autodetect') {
+    throw new Error(`Unexpected Scenario D sentinel: ${JSON.stringify(envAutoResult)}`);
+  }
+
   console.log('[test:host] PASS');
 } finally {
   try {

@@ -1485,6 +1485,41 @@ async function runUntrustedWorkspaceScenario(
   );
 }
 
+async function runExplicitEnvAutoDetectScenario(
+  ext: vscode.Extension<SptIdLensApi>,
+  api: SptIdLensApi,
+  wsRoot: string
+): Promise<void> {
+  assert.equal(ext.isActive, true, 'Extension must activate cleanly');
+
+  // Explicit SPT_DATA_DIR env var must win over any other local drive installs with zero popups
+  const ready = await waitFor(() => {
+    const st = api.getIndexStatus();
+    return st.state === 'ready' ? st : null;
+  });
+  assert.equal(ready.summary.source.kind, 'spt-data');
+
+  const statusItems = new Map(api.getStatusViewItems().map((i) => [i.id, i]));
+  assert.equal(
+    statusItems.get('source')?.description,
+    'spt50 (auto-detected: SPT_DATA_DIR)',
+    `Expected parent install label with SPT_DATA_DIR origin hint, got: ${statusItems.get('source')?.description}`
+  );
+  assert.deepEqual(
+    api.getShownOnboardingNotices(),
+    [],
+    'Valid explicit SPT_DATA_DIR must emit zero onboarding popups'
+  );
+
+  const sampleDoc = await vscode.workspace.openTextDocument(join(wsRoot, 'sample.jsonc'));
+  await vscode.window.showTextDocument(sampleDoc);
+  const hoverText = await waitFor(async () => {
+    const text = await getHoverText(sampleDoc.uri, new vscode.Position(1, 16));
+    return text.includes('Test Carbines Mk1') ? text : null;
+  });
+  assert.ok(hoverText.includes('Test Carbines Mk1'));
+}
+
 export async function run(): Promise<void> {
   const ext = vscode.extensions.getExtension<SptIdLensApi>('terribleturtle.spt-id-lens');
   assert.ok(ext, 'Extension terribleturtle.spt-id-lens must be discovered by VS Code host');
@@ -1499,6 +1534,8 @@ export async function run(): Promise<void> {
     await runNonSptGlobalScenario(ext, api, wsFolder.uri.fsPath);
   } else if (scenario === 'untrusted-workspace') {
     await runUntrustedWorkspaceScenario(ext, api);
+  } else if (scenario === 'explicit-env-autodetect') {
+    await runExplicitEnvAutoDetectScenario(ext, api, wsFolder.uri.fsPath);
   } else if (scenario === 'vsix-blackbox') {
     await runVsixBlackboxScenario(ext, api, wsFolder.uri.fsPath);
   } else {
