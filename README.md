@@ -46,7 +46,7 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 
 ## Quickstart
 
-1. Install SPT ID Lens (`terribleturtle.spt-id-lens`) from VS Code Marketplace, Open VSX (VSCodium, Cursor, Antigravity), or Extensions -> Install from VSIX using a release `.vsix` file.
+1. Install SPT ID Lens (`terribleturtle.spt-id-lens`) from VS Code Marketplace, or for VSCodium, Cursor, and Antigravity download the `.vsix` file from [GitHub Releases](https://github.com/TerribleTurtle/spt-id-lens/releases/latest) and run Extensions -> Install from VSIX.
 2. Open an SPT mod folder. With `sptIdLens.autoDetect` on (default), the extension checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`). You can also run `SPT ID Lens: Select Data Source` to pick an SPT folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` v2 snapshot.
 3. Hover any 24-hex ID for stats, or use `Ctrl+Click`, `F12`, or `Alt+F12` to open or inline-peek its read-only `spt-id-lens://` raw JSON tab (or jump to its `.sptids*`, C#, TypeScript, or JSON declaration).
 4. Open the SPT ID Lens Activity Bar icon to browse Template Nodes, Handbook Categories, and Entity Kinds, scan the workspace for unknown IDs, export `.sptids.jsonc` from a mod, or copy your local MCP server config.

@@ -42,7 +42,7 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 ## 3. Forge Description Body (Paste into Create Mod -> Description)
 
 > **Standalone VS Code and VSCodium extension for mod developers. Not a server or client mod.**
-> Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`. Mod manager install buttons do not apply; install from VS Code Marketplace, Open VSX, or the `.vsix` file inside the Forge download.
+> Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`. Mod manager install buttons do not apply; install from VS Code Marketplace or install the `.vsix` file inside the Forge download.
 
 {.is-warning}
 
@@ -70,8 +70,7 @@ Pairs well with `spt-data-diff`: use SPT ID Lens inside VS Code while writing mo
 Install from whichever channel you prefer:
 
 1. VS Code Marketplace: search for `terribleturtle.spt-id-lens` (`SPT ID Lens`) in Extensions, or run `code --install-extension terribleturtle.spt-id-lens`.
-2. Open VSX (VSCodium / Cursor): search for `terribleturtle.spt-id-lens`, or run `codium --install-extension terribleturtle.spt-id-lens`.
-3. Manual Forge zip: download the archive from the Versions tab, extract the `.vsix` file, and run Extensions -> Install from VSIX in VS Code (or `code --install-extension <file>.vsix`).
+2. Manual VSIX (VSCodium, Cursor, or offline VS Code): download the archive from the Versions tab on Forge (or grab the `.vsix` directly from GitHub Releases), extract the `.vsix` file, and run Extensions -> Install from VSIX (or `code --install-extension <file>.vsix` / `codium --install-extension <file>.vsix`).
 
 Auto-detection checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`). You can also open the Command Palette (`Ctrl+Shift+P`) and run `SPT ID Lens: Select Data Source` to pick your SPT root folder (containing `SPT_Runtime/`), an `SPT_Data` folder, or a portable `spt-data-diff` `.json.gz` v2 snapshot.
 
@@ -107,5 +106,5 @@ Full migration parity for legacy `.sptids` files and smoother setup across SPT 3
 - Quieter onboarding notices: adds dismissible SPT-only notices for missing installs and enabled companion highlighters, staying completely silent outside SPT workspaces and in Restricted Mode.
 - Portable snapshot setup: adds a one-line `spt-data-diff` snapshot tip right in the data source picker for laptops without a full SPT install.
 
-Install in VS Code or VSCodium via Marketplace, Open VSX, or the `.vsix` inside this zip. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
+Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
