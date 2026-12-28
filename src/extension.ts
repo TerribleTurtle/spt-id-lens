@@ -126,8 +126,6 @@ export interface SptIdLensApi {
   getStatusBarCommand(): string | undefined;
 }
 
-let activeClient: IndexClient | undefined;
-
 async function runGenerateMongoId(): Promise<void> {
   const fallbackId = generateMongoId();
   await insertOrCopyText(
@@ -179,7 +177,6 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
   const output = vscode.window.createOutputChannel('SPT ID Lens');
   const cacheDir = join(context.globalStorageUri.fsPath, 'index-cache');
   const client = new IndexClient(context.extensionPath, cacheDir);
-  activeClient = client;
 
   const workspaceContext = new WorkspaceContext(client, output);
   const noticeTracker = createOnboardingNoticeTracker();
@@ -311,20 +308,21 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ...registerQuickFixCommands(workspaceContext),
     vscode.commands.registerCommand(
       'sptIdLens.selectDataSource',
-      (arg?: string | SelectDataSourceArgs) => runSelectDataSource(client, output, undefined, arg)
+      (arg?: string | SelectDataSourceArgs) =>
+        runSelectDataSource(client, output, undefined, arg, noticeTracker)
     ),
     vscode.commands.registerCommand(
       'sptIdLens.selectLocale',
-      (arg?: string | SelectLocaleArgs) => runSelectLocale(client, output, arg)
+      (arg?: string | SelectLocaleArgs) => runSelectLocale(client, output, arg, noticeTracker)
     ),
     vscode.commands.registerCommand('sptIdLens.reloadDatabase', () =>
-      runReloadDatabase(client, output, workspaceContext)
+      runReloadDatabase(client, output, workspaceContext, noticeTracker)
     ),
     vscode.commands.registerCommand('sptIdLens.toggleInlineLabels', () =>
       runToggleInlineLabels()
     ),
     vscode.commands.registerCommand('sptIdLens.toggleIndexInstalledMods', () =>
-      runToggleIndexInstalledMods(client, output)
+      runToggleIndexInstalledMods(client, output, noticeTracker)
     ),
     vscode.commands.registerCommand(
       'sptIdLens.quickSearch',
@@ -421,10 +419,19 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
         e.affectsConfiguration('sptushonka-id-highlighter.language')
       ) {
         const settings = readSettings();
+        let isExplicitSelection = false;
+        if (e.affectsConfiguration('sptIdLens.dataSource')) {
+          const pending = noticeTracker.pendingExplicitDataSource;
+          noticeTracker.pendingExplicitDataSource = undefined;
+          isExplicitSelection =
+            pending !== undefined && settings.dataSource.length > 0 && pending === settings.dataSource;
+        }
         if (settings.dataSource) {
           client.setSourceOrigin('configured');
           void loadAndReport(client, settings.dataSource, settings.locale, output, {
-            notifyOnError: workspaceContext.isSptWorkspace() && vscode.workspace.isTrusted,
+            notifyOnError:
+              isExplicitSelection ||
+              (workspaceContext.isSptWorkspace() && vscode.workspace.isTrusted),
             tracker: noticeTracker,
           });
         } else {
@@ -510,9 +517,4 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     isStatusBarVisible: () => statusBar.isVisible(),
     getStatusBarCommand: () => statusBar.getCommand(),
   });
-}
-
-export function deactivate(): void {
-  activeClient?.dispose();
-  activeClient = undefined;
 }

@@ -69,6 +69,7 @@ export interface IndexedModData {
   entities: Map<string, CompactEntity>;
   locations: Map<string, EntityLocation>;
   filesLoaded: string[];
+  filesScanned: number;
   warnings: string[];
 }
 
@@ -420,7 +421,7 @@ export function indexModDirectory(
 
   if (!isSafeExternalDirectory(modDir)) {
     warnings.push(`Skipped mod directory ${modDir}: UNC path, symlink, or unreadable.`);
-    return { entities, locations, filesLoaded, warnings };
+    return { entities, locations, filesLoaded, filesScanned: 0, warnings };
   }
 
   const root = resolve(modDir);
@@ -946,7 +947,7 @@ export function indexModDirectory(
     }
   }
 
-  return { entities, locations, filesLoaded, warnings };
+  return { entities, locations, filesLoaded, filesScanned: allFiles.length, warnings };
 }
 
 export interface IndexExternalSourcesInput {
@@ -954,6 +955,8 @@ export interface IndexExternalSourcesInput {
   installedModsDir?: string | null;
   workspaceFolders?: readonly string[];
   preferredLocale?: string;
+  /** Optional tighter cap (clamped to MAX_TOTAL_INSTALLED_MOD_FILES) on total walked installed-mod files. */
+  maxTotalInstalledModFiles?: number;
 }
 
 /**
@@ -967,6 +970,7 @@ export function indexExternalIdSources(
   const entities = new Map<string, CompactEntity>();
   const locations = new Map<string, EntityLocation>();
   const filesLoaded: string[] = [];
+  let filesScanned = 0;
   const warnings: string[] = [];
 
   const mergeModData = (data: IndexedModData): void => {
@@ -979,6 +983,7 @@ export function indexExternalIdSources(
     for (const f of data.filesLoaded) {
       filesLoaded.push(f);
     }
+    filesScanned += data.filesScanned;
     for (const w of data.warnings) {
       warnings.push(w);
     }
@@ -999,10 +1004,14 @@ export function indexExternalIdSources(
       } catch {
         modEntries = [];
       }
+      const maxTotalFiles =
+        input.maxTotalInstalledModFiles !== undefined && input.maxTotalInstalledModFiles > 0
+          ? Math.min(Math.trunc(input.maxTotalInstalledModFiles), MAX_TOTAL_INSTALLED_MOD_FILES)
+          : MAX_TOTAL_INSTALLED_MOD_FILES;
       let totalModFiles = 0;
       const cappedModEntries = modEntries.slice(0, MAX_INSTALLED_MOD_DIRS);
       for (const entry of cappedModEntries) {
-        if (totalModFiles >= MAX_TOTAL_INSTALLED_MOD_FILES) {
+        if (totalModFiles >= maxTotalFiles) {
           break;
         }
         const modPath = join(input.installedModsDir, entry.name);
@@ -1011,13 +1020,13 @@ export function indexExternalIdSources(
         }
         const remaining = Math.min(
           MAX_INSTALLED_MOD_FILES_PER_MOD,
-          MAX_TOTAL_INSTALLED_MOD_FILES - totalModFiles
+          maxTotalFiles - totalModFiles
         );
         const modData = indexModDirectory(modPath, {
           maxFiles: remaining,
           preferredLocale: input.preferredLocale,
         });
-        totalModFiles += modData.filesLoaded.length;
+        totalModFiles += modData.filesScanned;
         mergeModData(modData);
       }
     }
@@ -1046,6 +1055,7 @@ export function indexExternalIdSources(
     }
 
     if (isSafeExternalFile(candidate)) {
+      filesScanned++;
       const text = readUtf8FileCapped(candidate, 2 * 1024 * 1024);
       if (text === null) {
         warnings.push(`Skipped extraIdFiles entry ${candidate}: unreadable or exceeds 2 MB.`);
@@ -1083,7 +1093,7 @@ export function indexExternalIdSources(
     }
   }
 
-  return { entities, locations, filesLoaded, warnings };
+  return { entities, locations, filesLoaded, filesScanned, warnings };
 }
 
 export interface ExportModSptIdsInput {

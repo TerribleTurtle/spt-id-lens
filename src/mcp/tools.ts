@@ -19,7 +19,7 @@ import {
 } from '../core/json.js';
 import { generateMongoId } from '../core/mongoId.js';
 import { discoverSptInstalls } from '../core/paths.js';
-import { formatRawEntityDocument, isValidEntityKind } from '../core/rawEntityExtractor.js';
+import { formatRawEntityDocument } from '../core/rawEntityExtractor.js';
 import {
   isPathContainedInRoot,
   isUncOrDevicePath,
@@ -33,6 +33,7 @@ import {
 import { isSafeLocaleCode } from '../core/sptLoader.js';
 import { loadWorkspaceSptIds } from '../core/sptidsLoader.js';
 import {
+  isValidEntityKind,
   type CompactEntity,
   type EntityKind,
 } from '../core/types.js';

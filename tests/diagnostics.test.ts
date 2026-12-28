@@ -8,6 +8,7 @@ import {
   discoverScannableWorkspaceFiles,
   evaluateFileDiagnostics,
   evaluateSptIdsShadowDiagnostics,
+  hasWorkspaceScanInputsChanged,
   scanWorkspaceForDiagnostics,
   UNKNOWN_ID_DIAGNOSTIC_CODE,
   VANILLA_SHADOW_DIAGNOSTIC_CODE,
@@ -555,7 +556,8 @@ describe('False-positive guards, self-IDs, and precedence', () => {
 
     expect(detectSptWorkspaceSignal({ workspaceFolders: [wsRoot] }).isSptWorkspace).toBe(true);
     const scan = scanWorkspaceForDiagnostics(wsRoot, index);
-    expect(scan.filesScanned).toBe(1);
+    // Server/mod.ts + Server/.sptids.jsonc (shadow-checked)
+    expect(scan.filesScanned).toBe(2);
     expect(scan.totalDiagnostics).toBe(1);
     expect(scan.results[0]?.diagnostics[0]?.id).toBe('dddddddddddd000000000003');
   });
@@ -778,5 +780,105 @@ describe('False-positive guards, self-IDs, and precedence', () => {
       customEntities: parsedFr,
     });
     expect(codeDiags).toEqual([]);
+  });
+
+  it('discovers .sptids* files in full workspace scans for vanillaShadow without scanning them as code or self-IDs', () => {
+    const index = loadFixtureIndex();
+    const ws = makeTempDir('spt-full-scan-shadow-');
+    mkdirSync(join(ws, 'src'), { recursive: true });
+    mkdirSync(join(ws, 'SPT_Data'), { recursive: true });
+
+    const sptIdsJsonc = join(ws, '.sptids.jsonc');
+    writeFileSync(
+      sptIdsJsonc,
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          '100000000000000000000002': 'Accidental Vanilla Rifle Shadow',
+          cccccccccccc000000000091: {
+            name: 'Valid Custom Entry',
+            description: 'Must not trigger unknown-ID diagnostics',
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const legacySptIds = join(ws, 'src', '.sptids');
+    writeFileSync(
+      legacySptIds,
+      JSON.stringify({
+        en: {
+          '100000000000000000000003': { Name: 'Accidental Vanilla Slot Shadow' },
+        },
+      }),
+      'utf8'
+    );
+
+    // Skipped runtime dir .sptids* must still be ignored
+    writeFileSync(
+      join(ws, 'SPT_Data', '.sptids.jsonc'),
+      JSON.stringify({ schemaVersion: 1, '100000000000000000000002': 'Ignored Runtime Shadow' }),
+      'utf8'
+    );
+
+    const modFile = join(ws, 'src', 'mod.ts');
+    writeFileSync(modFile, 'export const custom = "cccccccccccc000000000091";\n', 'utf8');
+
+    const discovered = discoverScannableWorkspaceFiles(ws);
+    expect(discovered).toContain(sptIdsJsonc);
+    expect(discovered).toContain(legacySptIds);
+    expect(discovered).toContain(modFile);
+    expect(discovered.some((f) => f.includes('SPT_Data'))).toBe(false);
+
+    // collectWorkspaceSelfIds must never treat .sptids* files as self-ID declarations
+    const selfIds = collectWorkspaceSelfIds(ws);
+    expect(selfIds.size).toBe(0);
+
+    const scan = scanWorkspaceForDiagnostics(ws, index);
+    expect(scan.totalDiagnostics).toBe(2);
+    const byFile = new Map(scan.results.map((r) => [r.filePath, r.diagnostics]));
+    const jsoncDiags = byFile.get(sptIdsJsonc);
+    expect(jsoncDiags).toHaveLength(1);
+    expect(jsoncDiags?.[0]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(jsoncDiags?.[0]?.id).toBe('100000000000000000000002');
+    expect(jsoncDiags?.[0]?.message).toContain('Test Carbines Mk1');
+
+    const legacyDiags = byFile.get(legacySptIds);
+    expect(legacyDiags).toHaveLength(1);
+    expect(legacyDiags?.[0]?.code).toBe(VANILLA_SHADOW_DIAGNOSTIC_CODE);
+    expect(legacyDiags?.[0]?.id).toBe('100000000000000000000003');
+    expect(byFile.has(modFile)).toBe(false);
+  });
+
+  it('distinguishes non-selfId scan input changes from routine self-ID save refreshes', () => {
+    const indexA = loadFixtureIndex();
+    const indexB = loadFixtureIndex();
+    const base = {
+      index: indexA,
+      customEntities: new Map(),
+      ignoredIds: new Set<string>(),
+      watchedIds: new Set<string>(),
+      watchedParents: new Set<string>(),
+      locale: 'en',
+      enabledFoldersKey: 'c:/mod',
+    };
+
+    // Identical references (routine file save -> refreshSelfIds only) => no full workspace rescan
+    expect(hasWorkspaceScanInputsChanged(base, { ...base })).toBe(false);
+    // Missing baseline => requires rescan
+    expect(hasWorkspaceScanInputsChanged(null, base)).toBe(true);
+    // Any actual index/config/external-mod/watch-profile change => requires rescan
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, index: indexB })).toBe(true);
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, customEntities: new Map() })).toBe(true);
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, ignoredIds: new Set() })).toBe(true);
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, watchedIds: new Set() })).toBe(true);
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, watchedParents: new Set() })).toBe(true);
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, locale: 'fr' })).toBe(true);
+    expect(hasWorkspaceScanInputsChanged(base, { ...base, enabledFoldersKey: 'c:/mod|c:/mod2' })).toBe(
+      true
+    );
   });
 });

@@ -17,6 +17,7 @@ import type { ResolvedSptDataPaths } from './paths.js';
 import type { SerializedIndexPayload } from './types.js';
 
 export const CACHE_FORMAT_VERSION = 3;
+export const MAX_CACHE_INFLATED_BYTES = 64 * 1024 * 1024; // 64 MB (typical SPT 5.0 index is ~7 MB)
 
 export interface FileStamp {
   rel: string;
@@ -233,7 +234,8 @@ export function readCachedIndex(
   cacheDir: string,
   sourcePath: string,
   locale: string,
-  expectedFingerprint: SourceFingerprint
+  expectedFingerprint: SourceFingerprint,
+  maxInflatedBytes = MAX_CACHE_INFLATED_BYTES
 ): SerializedIndexPayload | null {
   const filePath = getCacheFilePath(cacheDir, sourcePath, locale);
   if (!existsSync(filePath)) {
@@ -241,7 +243,7 @@ export function readCachedIndex(
   }
   try {
     const compressed = readFileSync(filePath);
-    const json = gunzipSync(compressed).toString('utf8');
+    const json = gunzipSync(compressed, { maxOutputLength: maxInflatedBytes }).toString('utf8');
     const parsed: unknown = JSON.parse(json);
     if (!isRecord(parsed)) {
       return null;

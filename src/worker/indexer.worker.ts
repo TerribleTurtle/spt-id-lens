@@ -21,6 +21,7 @@ import type {
 } from '../core/types.js';
 
 let cachedCatalogIds: ReadonlySet<string> | null = null;
+let cachedCatalogEntities: ReadonlyMap<string, CompactEntity> | null = null;
 let lastLoadedRequestId = -1;
 const workerSnapshotCache = new SnapshotObjectCache();
 
@@ -29,16 +30,20 @@ function recordLoadedCatalog(requestId: number, payload: SerializedIndexPayload)
     return;
   }
   const next = new Set<string>(payload.catalogIds);
+  const nextEntities = new Map<string, CompactEntity>();
   for (const entity of payload.entities) {
     next.add(entity.id);
+    nextEntities.set(entity.id, entity);
   }
   cachedCatalogIds = next;
+  cachedCatalogEntities = nextEntities;
   lastLoadedRequestId = requestId;
   workerSnapshotCache.clear();
 }
 
 export function resetWorkerCatalogCacheForTest(): void {
   cachedCatalogIds = null;
+  cachedCatalogEntities = null;
   lastLoadedRequestId = -1;
   workerSnapshotCache.clear();
 }
@@ -133,6 +138,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
       }
 
       const activeCatalog = catalogSet;
+      const activeEntities = req.catalogIds === undefined ? cachedCatalogEntities : null;
       const scan = scanWorkspaceFoldersForDiagnostics(
         req.workspaceFolders,
         {
@@ -140,6 +146,12 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
             const normalized = normalizeMongoId(id);
             return normalized ? activeCatalog.has(normalized) : false;
           },
+          get: activeEntities
+            ? (id: string): CompactEntity | undefined => {
+                const normalized = normalizeMongoId(id);
+                return normalized ? activeEntities.get(normalized) : undefined;
+              }
+            : undefined,
         },
         {
           includeTests: req.includeTests,

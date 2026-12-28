@@ -29,8 +29,6 @@ import {
   type ExtractRawEntityHint,
 } from './types.js';
 
-export { isValidEntityKind } from './types.js';
-
 export const RAW_ENTITY_SCHEME = 'spt-id-lens';
 export const RAW_ENTITY_AUTHORITY = 'entity';
 export const CMD_OPEN_RAW_JSON = 'sptIdLens.openRawJson';
@@ -692,11 +690,9 @@ export function extractRawEntityFromSptData(
     case 'trader': {
       const tradersDir = join(db, 'traders');
       const directPath = join(tradersDir, id, 'base.json');
-      if (existsSync(directPath)) {
-        const baseRaw = readJsoncFile(directPath);
-        if (isRecord(baseRaw)) {
-          return foundResult('spt-data', `database/traders/${id}/base.json`, baseRaw);
-        }
+      const directBase = readJsoncIfExists(directPath);
+      if (isRecord(directBase)) {
+        return foundResult('spt-data', `database/traders/${id}/base.json`, directBase);
       }
       for (const dirName of listSubdirsSorted(tradersDir)) {
         const baseRaw = readJsoncIfExists(join(tradersDir, dirName, 'base.json'));

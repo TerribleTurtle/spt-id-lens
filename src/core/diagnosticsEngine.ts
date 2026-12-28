@@ -53,6 +53,39 @@ export type FileDiagnostic = UnknownIdDiagnostic | VanillaShadowDiagnostic;
 export type CatalogIdLookup = Pick<CompactIndex, 'hasCatalogId'> &
   Partial<Pick<CompactIndex, 'get'>>;
 
+export interface WorkspaceScanInputsSnapshot {
+  readonly index: unknown;
+  readonly customEntities: ReadonlyMap<string, CompactEntity>;
+  readonly ignoredIds: ReadonlySet<string>;
+  readonly watchedIds: ReadonlySet<string>;
+  readonly watchedParents: ReadonlySet<string>;
+  readonly locale: string;
+  readonly enabledFoldersKey: string;
+}
+
+/**
+ * Returns true when non-selfId workspace scan inputs changed (index, .sptids*, external mods,
+ * mod.watch.jsonc, locale, or diagnostics-enabled SPT folders), false on routine file saves
+ * that only refresh workspace self-IDs.
+ */
+export function hasWorkspaceScanInputsChanged(
+  prev: WorkspaceScanInputsSnapshot | null,
+  next: WorkspaceScanInputsSnapshot
+): boolean {
+  if (!prev) {
+    return true;
+  }
+  return (
+    prev.index !== next.index ||
+    prev.customEntities !== next.customEntities ||
+    prev.ignoredIds !== next.ignoredIds ||
+    prev.watchedIds !== next.watchedIds ||
+    prev.watchedParents !== next.watchedParents ||
+    prev.locale !== next.locale ||
+    prev.enabledFoldersKey !== next.enabledFoldersKey
+  );
+}
+
 export interface EvaluateDiagnosticsInput {
   filePath: string;
   workspaceRoot?: string;
@@ -233,7 +266,10 @@ export function collectWorkspaceSelfIdData(
 ): WorkspaceSelfIdData {
   const selfIds = new Set<string>();
   const locations = new Map<string, EntityLocation[]>();
-  const files = discoverScannableWorkspaceFiles(rootDir, options);
+  const files = discoverScannableWorkspaceFiles(rootDir, {
+    ...options,
+    includeSptIds: false,
+  });
   for (const filePath of files) {
     const text = readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
     if (text === null || isGeneratedSptDataDiffArtifact(filePath, text)) {
@@ -264,10 +300,16 @@ export function collectWorkspaceSelfIds(
 
 export function discoverScannableWorkspaceFiles(
   rootDir: string,
-  options: { includeTests?: boolean; maxDepth?: number; maxFiles?: number } = {}
+  options: {
+    includeTests?: boolean;
+    includeSptIds?: boolean;
+    maxDepth?: number;
+    maxFiles?: number;
+  } = {}
 ): string[] {
   const maxDepth = options.maxDepth ?? 32;
   const includeTests = options.includeTests ?? false;
+  const includeSptIds = options.includeSptIds ?? true;
   const maxFiles =
     options.maxFiles !== undefined && options.maxFiles > 0
       ? Math.trunc(options.maxFiles)
@@ -305,7 +347,13 @@ export function discoverScannableWorkspaceFiles(
           continue;
         }
         stack.push({ dir: fullPath, depth: current.depth + 1 });
-      } else if (entry.isFile() && !shouldSkipPathForDiagnostics(fullPath, rootDir)) {
+      } else if (
+        entry.isFile() &&
+        (!shouldSkipPathForDiagnostics(fullPath, rootDir) ||
+          (includeSptIds &&
+            isSptIdsFilename(fullPath) &&
+            !hasSkippedDirectorySegment(fullPath, rootDir)))
+      ) {
         files.push(fullPath);
       }
     }
@@ -421,12 +469,18 @@ export function scanWorkspaceFoldersForDiagnostics(
   for (const { filePath, workspaceRoot } of discovered) {
     const override = normalizedOverrides?.get(normalizeOverrideKey(filePath));
     const text = override ?? readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
-    if (text === null || isGeneratedSptDataDiffArtifact(filePath, text)) {
+    if (text === null) {
+      continue;
+    }
+    const isSptIds = isSptIdsFilename(filePath);
+    if (!isSptIds && isGeneratedSptDataDiffArtifact(filePath, text)) {
       continue;
     }
     loadedFiles.push({ filePath, workspaceRoot, text });
-    for (const id of extractSelfIdsFromFile(filePath, text)) {
-      workspaceSelfIds.add(id);
+    if (!isSptIds) {
+      for (const id of extractSelfIdsFromFile(filePath, text)) {
+        workspaceSelfIds.add(id);
+      }
     }
   }
 

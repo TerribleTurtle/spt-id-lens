@@ -1,7 +1,10 @@
 import * as vscode from 'vscode';
+import type { CompactIndex } from '../core/compactIndex.js';
 import {
   evaluateFileDiagnostics,
+  hasWorkspaceScanInputsChanged,
   MAX_SCAN_FILE_BYTES,
+  type WorkspaceScanInputsSnapshot,
 } from '../core/diagnosticsEngine.js';
 import { readUtf8FileCapped } from '../core/scanner.js';
 import { isSptIdsFilename } from '../core/sptidsLoader.js';
@@ -46,6 +49,7 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     this.scanSummaryEmitter.event;
 
   private lastScanSummary: WorkspaceScanSummary | null = null;
+  private lastWorkspaceScanInputs: WorkspaceScanInputsSnapshot | null = null;
   private scanGeneration = 0;
   private disposed = false;
 
@@ -62,6 +66,10 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
       this.workspaceContext.onDidChange(() => this.refreshAllOpenDocuments()),
       vscode.workspace.onDidOpenTextDocument((doc) => this.evaluateDocument(doc)),
       vscode.workspace.onDidChangeTextDocument((e) => this.scheduleEvaluate(e.document)),
+      vscode.workspace.onDidSaveTextDocument((doc) => {
+        this.clearTimer(doc.uri.toString());
+        this.evaluateDocument(doc);
+      }),
       vscode.workspace.onDidCloseTextDocument((doc) => {
         const key = doc.uri.toString();
         this.clearTimer(key);
@@ -99,11 +107,31 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     return this.lastScanSummary;
   }
 
+  private captureWorkspaceScanInputs(index: CompactIndex): WorkspaceScanInputsSnapshot {
+    const enabledFoldersKey = this.workspaceContext
+      .getSptWorkspaceFolders()
+      .filter((folder) => readSettings(vscode.Uri.file(folder)).diagnosticsEnabled)
+      .map((folder) => normalizeFsPrefix(folder))
+      .sort()
+      .join('|');
+    return {
+      index,
+      customEntities: this.workspaceContext.getCustomEntities(),
+      ignoredIds: this.workspaceContext.getIgnoredIds(),
+      watchedIds: this.workspaceContext.getWatchedIds(),
+      watchedParents: this.workspaceContext.getWatchedParents(),
+      locale: readSettings().locale,
+      enabledFoldersKey,
+    };
+  }
+
   public refreshAllOpenDocuments(): void {
-    if (!this.workspaceContext.isSptWorkspace() || !this.client.getIndex()) {
+    const index = this.client.getIndex();
+    if (!this.workspaceContext.isSptWorkspace() || !index) {
       this.scanGeneration++;
       this.collection.clear();
       this.workspaceScanUris.clear();
+      this.lastWorkspaceScanInputs = null;
       this.setLastScanSummary(null);
       return;
     }
@@ -124,8 +152,15 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
         }
       }
       if (!anyEnabled) {
+        this.lastWorkspaceScanInputs = null;
         this.setLastScanSummary(null);
-      } else {
+      } else if (
+        !this.workspaceContext.isIndexingExternalMods() &&
+        hasWorkspaceScanInputsChanged(
+          this.lastWorkspaceScanInputs,
+          this.captureWorkspaceScanInputs(index)
+        )
+      ) {
         void this.scanWorkspace({ silent: true });
       }
     }
@@ -197,6 +232,7 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
       this.scanGeneration++;
       this.collection.clear();
       this.workspaceScanUris.clear();
+      this.lastWorkspaceScanInputs = null;
       this.setLastScanSummary(null);
       if (!options.silent) {
         void vscode.window.showInformationMessage(
@@ -215,8 +251,10 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
 
     const gen = ++this.scanGeneration;
 
+    const scanInputs = this.captureWorkspaceScanInputs(index);
+    this.lastWorkspaceScanInputs = scanInputs;
     const externalCustomIds = this.workspaceContext.getExternalCustomIds();
-    const preferredLocale = readSettings().locale;
+    const preferredLocale = scanInputs.locale;
     const executeScan = () =>
       this.client.scanWorkspace(enabledFolders, {
         openFileOverrides: openFileOverrides.length > 0 ? openFileOverrides : undefined,

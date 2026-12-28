@@ -33,6 +33,8 @@ export interface OnboardingNoticeTracker {
   shown: OnboardingNoticeKind[];
   dualInstallNoticedInSession: boolean;
   multiInstallNoticedInSession: boolean;
+  /** Tracks a user-initiated `Select Data Source` path so `onDidChangeConfiguration` surfaces load errors even outside SPT workspaces. */
+  pendingExplicitDataSource?: string;
 }
 
 export function createOnboardingNoticeTracker(): OnboardingNoticeTracker {
@@ -400,7 +402,7 @@ export async function initializeDataSource(
           .showWarningMessage(detailMsg, 'Select Data Source')
           .then((choice) => {
             if (choice === 'Select Data Source') {
-              void runSelectDataSource(client, output, report.installs);
+              void runSelectDataSource(client, output, report.installs, undefined, tracker);
             }
           });
       }
@@ -440,7 +442,7 @@ export async function initializeDataSource(
           )
           .then((choice) => {
             if (choice === 'Select Data Source') {
-              void runSelectDataSource(client, output, report.installs);
+              void runSelectDataSource(client, output, report.installs, undefined, tracker);
             } else if (choice === "Don't Show Again") {
               void context.globalState.update(DISMISSED_MULTI_INSTALL_KEY, true);
             }
@@ -478,7 +480,7 @@ export async function initializeDataSource(
         )
         .then((choice) => {
           if (choice === 'Select Data Source') {
-            void runSelectDataSource(client, output, []);
+            void runSelectDataSource(client, output, [], undefined, tracker);
           } else if (choice === "Don't Show Again") {
             void context.globalState.update(DISMISSED_NO_INSTALL_KEY, true);
           }
@@ -533,7 +535,7 @@ export async function loadAndReport(
       )
       .then((choice) => {
         if (choice === 'Select Data Source') {
-          void runSelectDataSource(client, output);
+          void runSelectDataSource(client, output, undefined, undefined, options.tracker);
         } else if (choice === 'Show Output') {
           output.show(true);
         } else if (choice === 'Retry') {
@@ -590,7 +592,8 @@ export async function runSelectDataSource(
   client: IndexClient,
   output: vscode.OutputChannel,
   preDiscovered?: readonly (string | DiscoveredSptInstall)[],
-  arg?: string | SelectDataSourceArgs
+  arg?: string | SelectDataSourceArgs,
+  tracker?: OnboardingNoticeTracker
 ): Promise<void> {
   let selectedPath = extractExplicitSourcePath(arg);
   let explicitScope: 'global' | 'workspace' | undefined =
@@ -732,6 +735,7 @@ export async function runSelectDataSource(
     return;
   }
 
+  const trimmedPath = selectedPath.trim();
   const resource = getActiveConfigResource();
   const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const prevSource = cfg.get<string>('dataSource', '').trim();
@@ -743,7 +747,17 @@ export async function runSelectDataSource(
           resource,
         });
   client.setSourceOrigin('configured');
-  await cfg.update('dataSource', selectedPath, target);
+  if (tracker) {
+    tracker.pendingExplicitDataSource = trimmedPath;
+  }
+  try {
+    await cfg.update('dataSource', trimmedPath, target);
+  } catch (err) {
+    if (tracker?.pendingExplicitDataSource === trimmedPath) {
+      tracker.pendingExplicitDataSource = undefined;
+    }
+    throw err;
+  }
 
   if (!vscode.workspace.isTrusted && hasTrustGatedWorkspaceDataSource()) {
     output.appendLine(
@@ -753,16 +767,23 @@ export async function runSelectDataSource(
 
   // Changing `sptIdLens.dataSource` fires `onDidChangeConfiguration`, which triggers `loadAndReport`.
   // Only invoke directly when the setting value did not change (e.g. re-selecting the same source).
-  if (prevSource === selectedPath.trim()) {
+  if (prevSource === trimmedPath) {
+    if (tracker?.pendingExplicitDataSource === trimmedPath) {
+      tracker.pendingExplicitDataSource = undefined;
+    }
     const settings = readSettings(resource);
-    await loadAndReport(client, selectedPath, settings.locale, output);
+    await loadAndReport(client, trimmedPath, settings.locale, output, {
+      notifyOnError: true,
+      tracker,
+    });
   }
 }
 
 export async function runSelectLocale(
   client: IndexClient,
   output: vscode.OutputChannel,
-  arg?: string | SelectLocaleArgs
+  arg?: string | SelectLocaleArgs,
+  tracker?: OnboardingNoticeTracker
 ): Promise<void> {
   const index = client.getIndex();
   if (!index) {
@@ -786,7 +807,7 @@ export async function runSelectLocale(
       'Select SPT_Data Folder'
     );
     if (action === 'Select SPT_Data Folder') {
-      await runSelectDataSource(client, output);
+      await runSelectDataSource(client, output, undefined, undefined, tracker);
     }
     return;
   }
@@ -859,7 +880,8 @@ export async function runSelectLocale(
 export async function runReloadDatabase(
   client: IndexClient,
   output: vscode.OutputChannel,
-  workspaceContext?: WorkspaceContext
+  workspaceContext?: WorkspaceContext,
+  tracker?: OnboardingNoticeTracker
 ): Promise<void> {
   const settings = readSettings();
   const status = client.getStatus();
@@ -874,12 +896,16 @@ export async function runReloadDatabase(
     '';
 
   if (!currentSource) {
-    await runSelectDataSource(client, output);
+    await runSelectDataSource(client, output, undefined, undefined, tracker);
     return;
   }
 
   await Promise.all([
-    loadAndReport(client, currentSource, settings.locale, output, { bypassCache: true }),
+    loadAndReport(client, currentSource, settings.locale, output, {
+      bypassCache: true,
+      notifyOnError: true,
+      tracker,
+    }),
     workspaceContext
       ? workspaceContext.refresh({ forceSelfIds: true, forceExternalMods: true })
       : Promise.resolve(),
@@ -888,7 +914,8 @@ export async function runReloadDatabase(
 
 export async function runToggleIndexInstalledMods(
   client: IndexClient,
-  output: vscode.OutputChannel
+  output: vscode.OutputChannel,
+  tracker?: OnboardingNoticeTracker
 ): Promise<boolean | null> {
   if (!vscode.workspace.isTrusted) {
     output.appendLine(
@@ -924,7 +951,7 @@ export async function runToggleIndexInstalledMods(
       )
       .then((action) => {
         if (action === 'Select SPT Folder') {
-          void runSelectDataSource(client, output);
+          void runSelectDataSource(client, output, undefined, undefined, tracker);
         }
       });
     return null;

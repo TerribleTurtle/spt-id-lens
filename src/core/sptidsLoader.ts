@@ -19,7 +19,6 @@ import {
   type JsonRecord,
 } from './json.js';
 import {
-  isRegularNonSymlinkFileInsideRoot,
   isSkippedRelativeDir,
   readUtf8FileCapped,
   resolveNearestWorkspaceConfigFile,
@@ -624,16 +623,6 @@ export function loadWorkspaceSptIds(
   }
 
   return { entities, locations, filesLoaded, warnings };
-}
-
-export function findPreferredSptIdsFile(workspaceFolder: string): string {
-  for (const filename of SPTIDS_FILENAMES) {
-    const candidate = join(workspaceFolder, filename);
-    if (isRegularNonSymlinkFileInsideRoot(candidate, workspaceFolder)) {
-      return candidate;
-    }
-  }
-  return join(workspaceFolder, '.sptids.jsonc');
 }
 
 /**

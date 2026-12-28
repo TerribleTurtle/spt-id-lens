@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { exportModToSptIdsJsonc, type ExportModSptIdsResult } from '../core/modIndexer.js';
@@ -6,11 +6,14 @@ import {
   isPathContainedInRoot,
   isSafeExternalDirectory,
   isUncOrDevicePath,
+  readUtf8FileCapped,
 } from '../core/scanner.js';
 import { resolveWritableSptIdsTarget } from '../core/sptidsLoader.js';
 import type { ExternalModsWorkerResult, IndexClient } from './indexClient.js';
 import { readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';
+
+const MAX_EXPORT_TARGET_BYTES = 2 * 1024 * 1024;
 
 export interface ExportSptIdsFromModArgs {
   modDir?: string;
@@ -29,7 +32,7 @@ async function pickModDirectory(arg?: ExportSptIdsFromModArgs): Promise<string |
 
   const wsFolders = vscode.workspace.workspaceFolders ?? [];
   if (wsFolders.length >= 1) {
-    const items = [
+    const items: Array<vscode.QuickPickItem & { fsPath?: string }> = [
       ...wsFolders.map((f) => ({
         label: `$(root-folder) ${f.name}`,
         description: f.uri.fsPath,
@@ -38,7 +41,6 @@ async function pickModDirectory(arg?: ExportSptIdsFromModArgs): Promise<string |
       {
         label: '$(folder-opened) Browse for another mod folder...',
         description: 'Select any external or installed SPT mod folder',
-        fsPath: undefined as string | undefined,
       },
     ];
     const picked = await vscode.window.showQuickPick(items, {
@@ -137,12 +139,10 @@ export async function runExportSptIdsFromMod(
     if (openDoc) {
       text = openDoc.getText();
     } else if (exists) {
-      try {
-        text = readFileSync(candidatePath, 'utf8');
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+      text = readUtf8FileCapped(candidatePath, MAX_EXPORT_TARGET_BYTES);
+      if (text === null) {
         void vscode.window.showErrorMessage(
-          `SPT ID Lens: Cannot read export target "${candidatePath}": ${msg}`
+          `SPT ID Lens: Cannot read export target "${candidatePath}" (unreadable, symlink, or exceeds 2 MB limit).`
         );
         return null;
       }
@@ -264,6 +264,7 @@ export async function runExportSptIdsFromMod(
     };
   }
 
+  const wasDirty = openDoc?.isDirty ?? false;
   const edit = new vscode.WorkspaceEdit();
   if (openDoc) {
     const lastLine = Math.max(0, openDoc.lineCount - 1);
@@ -286,7 +287,9 @@ export async function runExportSptIdsFromMod(
   }
 
   const doc = await vscode.workspace.openTextDocument(targetUri);
-  await doc.save();
+  if (!wasDirty) {
+    await doc.save();
+  }
   await workspaceContext.refresh();
 
   void vscode.window

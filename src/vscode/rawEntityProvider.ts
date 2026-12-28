@@ -4,7 +4,6 @@ import { normalizeMongoId } from '../core/json.js';
 import {
   buildRawEntityUriString,
   formatRawEntityDocument,
-  isValidEntityKind,
   parseRawEntityUriParts,
   RAW_ENTITY_SCHEME,
 } from '../core/rawEntityExtractor.js';
@@ -16,6 +15,7 @@ import {
 } from '../core/search.js';
 import {
   ENTITY_KIND_LABELS,
+  isValidEntityKind,
   type CompactEntity,
   type EntityKind,
   type EntityLocation,
@@ -198,16 +198,15 @@ export async function runOpenRawJson(
   arg?: string | OpenRawJsonArgs,
   kindArg?: EntityKind
 ): Promise<vscode.Uri | undefined> {
-  const rawArg = arg instanceof vscode.Uri ? undefined : arg;
   let rawId: string | undefined;
   let explicitKind: EntityKind | undefined;
 
-  if (typeof rawArg === 'string') {
-    rawId = rawArg;
+  if (typeof arg === 'string') {
+    rawId = arg;
     explicitKind = kindArg;
-  } else if (rawArg && typeof rawArg === 'object') {
-    rawId = rawArg.id;
-    explicitKind = rawArg.kind;
+  } else if (arg && typeof arg === 'object') {
+    rawId = arg.id;
+    explicitKind = arg.kind;
   } else {
     const editor = vscode.window.activeTextEditor;
     if (editor) {
@@ -235,7 +234,7 @@ export async function runOpenRawJson(
     );
     return undefined;
   }
-  if (!normalizedId && rawArg === undefined) {
+  if (!normalizedId && arg === undefined) {
     const allEntities = collectCombinedEntities(index, workspaceContext.getCustomEntities());
     const parentChildrenMap = buildParentChildrenMap(allEntities);
     const chosen = await new Promise<CompactEntity | null>((resolvePick) => {

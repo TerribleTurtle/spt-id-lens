@@ -155,7 +155,7 @@ export function extractJsonSelfIdLocations(text: string): SelfIdOccurrence[] {
  * Extracts self-declared custom 24-hex IDs from a JSON/JSONC file
  * (matching ModDirectoryScanner.JsonInspection.cs).
  */
-export function extractJsonSelfIds(text: string, _sourceLabel = '<json>'): Set<string> {
+export function extractJsonSelfIds(text: string): Set<string> {
   const ids = new Set<string>();
   for (const occ of extractJsonSelfIdLocations(text)) {
     ids.add(occ.id);
@@ -289,7 +289,7 @@ export function extractSelfIdLocationsFromFile(
 export function extractSelfIdsFromFile(filePath: string, text: string): Set<string> {
   const lowerExt = extname(filePath).toLowerCase();
   if (lowerExt === '.json' || lowerExt === '.jsonc') {
-    return extractJsonSelfIds(text, filePath);
+    return extractJsonSelfIds(text);
   }
   if (CODE_EXTENSIONS.has(lowerExt)) {
     return extractCodeSelfIds(text, lowerExt);

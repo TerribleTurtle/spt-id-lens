@@ -35,10 +35,6 @@ export class CatalogBuilder {
     }
   }
 
-  public addCatalogId(id: string): void {
-    this.catalogIds.add(id);
-  }
-
   public get(id: string): CompactEntity | undefined {
     return this.entities.get(id);
   }

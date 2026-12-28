@@ -1292,6 +1292,24 @@ async function runSptWorkspaceMatrix(
         .join('; ')}`
     );
 
+    // Dirty .sptids.jsonc buffer must stay dirty (not force-saved) across exportSptIdsFromMod
+    const dirtyMarker = '// keep-unsaved-export-edit';
+    const dirtyEdit = new vscode.WorkspaceEdit();
+    dirtyEdit.insert(exportedDoc.uri, new vscode.Position(0, 0), `${dirtyMarker}\n`);
+    await vscode.workspace.applyEdit(dirtyEdit);
+    assert.equal(exportedDoc.isDirty, true, 'Expected .sptids.jsonc buffer to be dirty before re-export');
+    const reExportSummary = await vscode.commands.executeCommand<{
+      updatedCount: number;
+    } | null>('sptIdLens.exportSptIdsFromMod', { modDir: wttModDir, overwriteExisting: true });
+    assert.equal(reExportSummary?.updatedCount, 1);
+    assert.equal(
+      exportedDoc.isDirty,
+      true,
+      'exportSptIdsFromMod must preserve !wasDirty and avoid force-saving an already-dirty buffer'
+    );
+    assert.ok(exportedDoc.getText().includes(dirtyMarker));
+    await exportedDoc.save();
+
     // Reset extraIdFiles
     await cfg.update('extraIdFiles', [], vscode.ConfigurationTarget.Workspace);
   }
@@ -1591,6 +1609,16 @@ async function runNonSptGlobalScenario(
       [],
       'Automatic startup load error in non-SPT workspace must suppress error toasts'
     );
+
+    // Explicit user Select Data Source in a non-SPT workspace must still surface load errors
+    await vscode.commands.executeCommand('sptIdLens.selectDataSource', {
+      sourcePath: corruptAutoDir,
+      scope: 'global',
+    });
+    await waitFor(() =>
+      api.getShownOnboardingNotices().includes('load-error') ? true : null
+    );
+    await nonSptCfg.update('dataSource', '', vscode.ConfigurationTarget.Global);
   } finally {
     if (prevSptDataDir === undefined) {
       delete process.env['SPT_DATA_DIR'];

@@ -531,4 +531,52 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
       })
     ).toThrow(/legacy \.sptids/i);
   });
+
+  it('tracks filesScanned and enforces total installed-mod file cap even when earlier mods yield 0 custom IDs', () => {
+    const modsDir = makeTempDir('spt-id-lens-cap-mods-');
+    const modA = join(modsDir, '01_EmptyModA');
+    const modB = join(modsDir, '02_EmptyModB');
+    const modC = join(modsDir, '03_CustomModC');
+    mkdirSync(modA, { recursive: true });
+    mkdirSync(modB, { recursive: true });
+    mkdirSync(join(modC, 'db', 'CustomItems'), { recursive: true });
+
+    for (let i = 0; i < 5; i++) {
+      writeFileSync(join(modA, `cfg_${i}.json`), JSON.stringify({ enabled: true, idx: i }), 'utf8');
+      writeFileSync(join(modB, `cfg_${i}.json`), JSON.stringify({ enabled: true, idx: i }), 'utf8');
+    }
+    const modCItemId = '696000000000000000000001';
+    writeFileSync(
+      join(modC, 'db', 'CustomItems', 'items.json'),
+      JSON.stringify({
+        [modCItemId]: {
+          itemTplToClone: '5447a9cd4bdc2dbd208b4567',
+          locales: { en: { name: 'ModC Custom Rifle' } },
+        },
+      }),
+      'utf8'
+    );
+
+    const single = indexModDirectory(modA);
+    expect(single.filesLoaded).toEqual([]);
+    expect(single.filesScanned).toBe(5);
+
+    // Budget of 8 files is exhausted across ModA (5) + ModB (3), so ModC must not be scanned
+    const capped = indexExternalIdSources({
+      extraIdFiles: [],
+      installedModsDir: modsDir,
+      maxTotalInstalledModFiles: 8,
+    });
+    expect(capped.filesScanned).toBe(8);
+    expect(capped.entities.has(modCItemId)).toBe(false);
+
+    // Higher budget (12) reaches ModC cleanly
+    const uncapped = indexExternalIdSources({
+      extraIdFiles: [],
+      installedModsDir: modsDir,
+      maxTotalInstalledModFiles: 12,
+    });
+    expect(uncapped.filesScanned).toBe(11);
+    expect(uncapped.entities.get(modCItemId)?.name).toBe('ModC Custom Rifle');
+  });
 });

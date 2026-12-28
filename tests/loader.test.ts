@@ -12,6 +12,11 @@ import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  computeLiveSptFingerprint,
+  readCachedIndex,
+  writeCachedIndex,
+} from '../src/core/cache.js';
+import {
   CompactIndex,
   encodeCommandUri,
   extractMongoIdAtColumn,
@@ -933,6 +938,49 @@ describe('Disk cache & worker handler + hover helpers', () => {
     expect(scan2.totalDiagnostics).toBe(0);
     expect(scan2.results).toEqual([]);
   });
+
+  it('names shadowed vanilla entities in worker scanWorkspace .sptids* diagnostics and caps readCachedIndex inflation', async () => {
+    resetWorkerCatalogCacheForTest();
+    const loaded = await handleWorkerRequest({
+      type: 'load',
+      requestId: 610,
+      sourcePath: FIXTURE_SPT50,
+      locale: 'en',
+    });
+    expect(loaded.type).toBe('loaded');
+    if (loaded.type !== 'loaded') {
+      return;
+    }
+
+    const ws = makeTempDir('spt-worker-shadow-');
+    const sptIdsPath = join(ws, '.sptids.jsonc');
+    writeFileSync(
+      sptIdsPath,
+      JSON.stringify({ schemaVersion: 1, '100000000000000000000002': 'Shadow Attempt' }, null, 2),
+      'utf8'
+    );
+
+    const scan = await handleWorkerRequest({
+      type: 'scanWorkspace',
+      requestId: 611,
+      workspaceFolders: [ws],
+    });
+    expect(scan.type).toBe('workspaceScan');
+    if (scan.type === 'workspaceScan') {
+      expect(scan.totalDiagnostics).toBe(1);
+      expect(scan.results[0]?.filePath).toBe(sptIdsPath);
+      expect(scan.results[0]?.diagnostics[0]?.code).toBe('sptIdLens.vanillaShadow');
+      expect(scan.results[0]?.diagnostics[0]?.message).toContain('Test Carbines Mk1');
+    }
+
+    // readCachedIndex must reject cache payloads exceeding maxInflatedBytes
+    const cacheDir = makeTempDir('spt-cache-cap-');
+    const resolved = resolveSptDataPaths(FIXTURE_SPT50)!;
+    const fp = computeLiveSptFingerprint(resolved, 'en');
+    writeCachedIndex(cacheDir, FIXTURE_SPT50, 'en', fp, loaded.payload);
+    expect(readCachedIndex(cacheDir, FIXTURE_SPT50, 'en', fp)).not.toBeNull();
+    expect(readCachedIndex(cacheDir, FIXTURE_SPT50, 'en', fp, 128)).toBeNull();
+  });
 });
 
 describe('Kind-routed raw SPT JSON extraction, virtual URIs & scoped hover action links', () => {
@@ -1383,6 +1431,33 @@ describe('Kind-routed raw SPT JSON extraction, virtual URIs & scoped hover actio
       expect(r2.found).toBe(true);
       expect(r2.rawJson).toContain('"Small_Item"');
     }
+  });
+
+  it('falls through cleanly when direct trader base.json is malformed instead of throwing', async () => {
+    const isolated = makeTempDir('spt-raw-trader-corrupt-');
+    cpSync(FIXTURE_SPT50, isolated, { recursive: true });
+    const traderId = '500000000000000000000001';
+    writeFileSync(
+      join(isolated, 'SPT_Data', 'database', 'traders', traderId, 'base.json'),
+      '{ MALFORMED TRADER BASE JSON',
+      'utf8'
+    );
+
+    const missingRes = await extractRawEntity(isolated, traderId, 'trader');
+    expect(missingRes.found).toBe(false);
+
+    // Fallback scan over sibling trader folders still succeeds if another directory matches _id
+    const altDir = join(isolated, 'SPT_Data', 'database', 'traders', 'zzz_alt_trader');
+    mkdirSync(altDir, { recursive: true });
+    writeFileSync(
+      join(altDir, 'base.json'),
+      JSON.stringify({ _id: traderId, nickname: 'Fallback Trader' }),
+      'utf8'
+    );
+    const fallbackRes = await extractRawEntity(isolated, traderId, 'trader');
+    expect(fallbackRes.found).toBe(true);
+    expect(fallbackRes.sourceRelPath).toBe('database/traders/zzz_alt_trader/base.json');
+    expect(fallbackRes.rawJson).toContain('Fallback Trader');
   });
 });
 

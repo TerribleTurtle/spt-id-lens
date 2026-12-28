@@ -303,7 +303,11 @@ async function applyWorkspaceJsoncUpdate(
     }
     exists = true;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+        ? err.code
+        : undefined;
+    if (code !== 'ENOENT') {
       throw err;
     }
     if (!isPathContainedInRoot(dirname(resolve(targetPath)), workspaceRoot)) {
