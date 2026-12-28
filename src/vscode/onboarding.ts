@@ -1,13 +1,13 @@
 import * as vscode from 'vscode';
+import { isUncOrDevicePath } from '../core/fsSecurity.js';
 import {
   discoverSptInstallsDetailed,
   formatInstallLabel,
   formatLocaleDisplayName,
+  isSafeLocaleCode,
   resolveInstalledModsDir,
   type DiscoveredSptInstall,
 } from '../core/paths.js';
-import { isUncOrDevicePath } from '../core/scanner.js';
-import { isSafeLocaleCode } from '../core/sptLoader.js';
 import type { DataSourceOrigin, IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 

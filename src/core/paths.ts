@@ -1,7 +1,12 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { isSafeExternalDirectory, isUncOrDevicePath, readUtf8FileCapped } from './scanner.js';
+import {
+  isSafeExternalDirectory,
+  isUncOrDevicePath,
+  normalizePathKey,
+  readUtf8FileCapped,
+} from './fsSecurity.js';
 import type { DataSourceDescriptor } from './types.js';
 
 const MAX_DOTENV_BYTES = 64 * 1024;
@@ -156,6 +161,12 @@ export function detectDataSource(inputPath: string): DataSourceDescriptor {
   }
 
   throw new Error(`Unsupported SPT data source path: ${fullPath}`);
+}
+
+const SAFE_LOCALE_CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
+
+export function isSafeLocaleCode(locale: string): boolean {
+  return SAFE_LOCALE_CODE_RE.test(locale);
 }
 
 export function listAvailableLocales(databaseDir: string): string[] {
@@ -423,10 +434,7 @@ export function discoverSptInstallsDetailed(options: DiscoverOptions = {}): SptD
       }
       return;
     }
-    const dbKey =
-      process.platform === 'win32'
-        ? resolved.databaseDir.toLowerCase()
-        : resolved.databaseDir;
+    const dbKey = normalizePathKey(resolved.databaseDir);
     const entry: DiscoveredSptInstall = { dataRoot: resolved.dataRoot, origin };
     if ((origin === 'env' || origin === 'dotenv') && !seenExplicitDb.has(dbKey)) {
       seenExplicitDb.add(dbKey);
@@ -487,7 +495,7 @@ export function discoverSptInstallsDetailed(options: DiscoverOptions = {}): SptD
       if (isUncOrDevicePath(parent)) {
         continue;
       }
-      const parentKey = process.platform === 'win32' ? parent.toLowerCase() : parent;
+      const parentKey = normalizePathKey(parent);
       if (seenParents.has(parentKey)) {
         continue;
       }
@@ -533,14 +541,12 @@ export function resolveInstalledModsDir(sourcePath: string): string | null {
   }
 
   const candidates: string[] = [];
+  const seenKeys = new Set<string>();
   const pushUnique = (dir: string): void => {
     const norm = resolve(dir);
-    const key = process.platform === 'win32' ? norm.toLowerCase() : norm;
-    if (
-      !candidates.some(
-        (existing) => (process.platform === 'win32' ? existing.toLowerCase() : existing) === key
-      )
-    ) {
+    const key = normalizePathKey(norm);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
       candidates.push(norm);
     }
   };

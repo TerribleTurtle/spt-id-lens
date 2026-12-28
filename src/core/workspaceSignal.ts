@@ -2,9 +2,10 @@ import { readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   isRegularNonSymlinkFileInsideRoot,
-  isSkippedRelativeDir,
   readUtf8FileCapped,
-} from './scanner.js';
+  walkWorkspaceFiles,
+} from './fsSecurity.js';
+import { isSptIdsFilename, SPTIDS_FILENAMES } from './sptidsLoader.js';
 
 const MAX_SIGNAL_FILE_BYTES = 512 * 1024;
 
@@ -137,46 +138,6 @@ function hasSptMarkersForBepInExDir(bepInExDir: string): boolean {
   return false;
 }
 
-function walkShallowFiles(
-  root: string,
-  maxDepth: number,
-  matcher: (name: string) => boolean
-): string[] {
-  const results: string[] = [];
-  const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current) {
-      break;
-    }
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = readdirSync(current.dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const fullPath = join(current.dir, entry.name);
-      if (entry.isDirectory()) {
-        if (
-          current.depth < maxDepth &&
-          !entry.name.startsWith('.') &&
-          !isSkippedRelativeDir(entry.name, basename(current.dir))
-        ) {
-          stack.push({ dir: fullPath, depth: current.depth + 1 });
-        }
-      } else if (entry.isFile() && matcher(entry.name)) {
-        results.push(fullPath);
-      }
-    }
-  }
-  return results;
-}
-
 export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): WorkspaceSignalResult {
   const reasons: string[] = [];
   const addReason = (reason: string): void => {
@@ -229,8 +190,7 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
     }
 
     // Check root markers first (regular non-symlink files inside folder only)
-    const rootSptids = ['.sptids', '.sptids.json', '.sptids.jsonc'];
-    for (const name of rootSptids) {
+    for (const name of SPTIDS_FILENAMES) {
       if (isRegularNonSymlinkFileInsideRoot(join(folder, name), folder)) {
         addReason(name);
       }
@@ -240,21 +200,22 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
     }
 
     // Shallow scan for .sptids*, mod.watch.jsonc, .csproj, and package.json
-    const nestedMarkers = walkShallowFiles(folder, 2, (name) => {
-      const lower = name.toLowerCase();
-      return (
-        lower === '.sptids' ||
-        lower === '.sptids.json' ||
-        lower === '.sptids.jsonc' ||
-        lower === 'mod.watch.jsonc' ||
-        lower.endsWith('.csproj') ||
-        lower === 'package.json'
-      );
-    });
+    const nestedMarkers = walkWorkspaceFiles(folder, {
+      maxDepth: 2,
+      matchFile: (name) => {
+        const lower = name.toLowerCase();
+        return (
+          SPTIDS_FILENAMES.includes(lower) ||
+          lower === 'mod.watch.jsonc' ||
+          lower.endsWith('.csproj') ||
+          lower === 'package.json'
+        );
+      },
+    }).map((entry) => entry.filePath);
 
     for (const filePath of nestedMarkers) {
       const lower = filePath.toLowerCase();
-      if (lower.endsWith('.sptids') || lower.endsWith('.sptids.json') || lower.endsWith('.sptids.jsonc')) {
+      if (isSptIdsFilename(filePath)) {
         addReason('.sptids');
       } else if (lower.endsWith('mod.watch.jsonc')) {
         addReason('mod.watch.jsonc');

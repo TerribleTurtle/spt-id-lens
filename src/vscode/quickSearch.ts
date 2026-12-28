@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import { CMD_OPEN_RAW_JSON } from '../core/rawEntityExtractor.js';
 import {
   BULK_PARENT_KINDS,
   buildParentChildrenMap,
@@ -9,6 +8,7 @@ import {
   searchEntities,
 } from '../core/search.js';
 import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
+import { CMD_OPEN_RAW_JSON } from './commands.js';
 import {
   insertOrCopyBulkDescendants,
   insertOrCopyCommentedId,

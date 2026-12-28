@@ -10,7 +10,7 @@ export interface ParsedCliArgs extends McpRuntimeConfig {
   showVersion?: boolean;
 }
 
-export function parseMcpCliArgs(
+function parseMcpCliArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env
 ): ParsedCliArgs {

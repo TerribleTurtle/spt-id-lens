@@ -33,16 +33,18 @@ import {
 } from '../src/core/paths.js';
 import {
   buildRawEntityUriString,
-  CMD_OPEN_RAW_JSON,
   extractRawEntity,
   formatRawEntityDocument,
-  INTERNAL_CMD_COPY_ID,
   parseRawEntityUriParts,
   RAW_ENTITY_AUTHORITY,
   SNAPSHOT_PRUNED_BANNER,
 } from '../src/core/rawEntityExtractor.js';
 import { loadFromSnapshot, SnapshotLoadError } from '../src/core/snapshotLoader.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
+import {
+  CMD_OPEN_RAW_JSON,
+  INTERNAL_CMD_COPY_ID,
+} from '../src/vscode/commands.js';
 import {
   handleWorkerRequest,
   resetWorkerCatalogCacheForTest,

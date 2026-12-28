@@ -1,3 +1,4 @@
+import { normalizePathKey } from './fsSecurity.js';
 import { normalizeMongoId } from './json.js';
 import { buildRawEntityUriString } from './rawEntityExtractor.js';
 import type { CompactEntity, EntityKind, EntityLocation } from './types.js';
@@ -27,8 +28,7 @@ export interface ResolveDefinitionInput {
 }
 
 function normalizePathForCompare(filePath: string): string {
-  const norm = filePath.replace(/\\/g, '/');
-  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+  return normalizePathKey(filePath.replace(/\\/g, '/'));
 }
 
 function isSameCursorLocation(

@@ -10,7 +10,6 @@ import { ENTITY_KIND_LABELS, type CompactEntity, type EntityKind } from './types
 
 export type BrowserMode = 'nodes' | 'handbook' | 'kinds';
 
-export const CMD_PEEK_DESCENDANTS = 'sptIdLens.peekDescendants';
 export const BROWSER_PAGE_SIZE = 200;
 
 export type BrowserNode =

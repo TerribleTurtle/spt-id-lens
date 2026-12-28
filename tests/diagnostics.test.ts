@@ -881,4 +881,21 @@ describe('False-positive guards, self-IDs, and precedence', () => {
       true
     );
   });
+
+  it('accepts a ReadonlySet<string> for customEntities in evaluateFileDiagnostics', () => {
+    const index = loadFixtureIndex();
+    const knownCustomId = '696100000000000000000001';
+    const unknownId = '696100000000000000000002';
+    const diags = evaluateFileDiagnostics({
+      filePath: 'c:/mod/items.jsonc',
+      text: `{"a": "${knownCustomId}", "b": "${unknownId}"}`,
+      isSptWorkspace: true,
+      index,
+      customEntities: new Set<string>([knownCustomId]),
+    });
+
+    expect(diags).toHaveLength(1);
+    expect(diags[0]?.code).toBe(UNKNOWN_ID_DIAGNOSTIC_CODE);
+    expect(diags[0]?.id).toBe(unknownId);
+  });
 });

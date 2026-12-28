@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, extname, relative } from 'node:path';
+import { isSkippedRelativeDir } from './fsSecurity.js';
 import { getArray, getNumber, getRecord, isRecord, parseJsoncText } from './json.js';
 
 export const MAX_SCAN_LINE_LENGTH = 2000;
@@ -29,297 +29,6 @@ const SUPPORTED_SCAN_EXTENSIONS = new Set([
   '.toml',
   '.ini',
 ]);
-
-export const SHARED_SKIP_DIR_SEGMENTS: ReadonlySet<string> = new Set([
-  'node_modules',
-  'bin',
-  'obj',
-  'dist',
-  'build',
-  'out',
-  'artifacts',
-  '.git',
-  '.vs',
-  '.vscode',
-  'spt_data',
-  'aki_data',
-  'spt_runtime',
-  'escapefromtarkov_data',
-]);
-
-const SKIPPED_NESTED_RUNTIME_DIRS: Readonly<Record<string, ReadonlySet<string>>> = {
-  bepinex: new Set(['core', 'cache', 'patchers']),
-  user: new Set(['logs', 'profiles', 'cache']),
-};
-
-export function isSkippedRelativeDir(
-  dirName: string,
-  parentDirName?: string,
-  extraSkipDirs?: ReadonlySet<string>
-): boolean {
-  const lower = dirName.toLowerCase();
-  if (SHARED_SKIP_DIR_SEGMENTS.has(lower) || (extraSkipDirs?.has(lower) ?? false)) {
-    return true;
-  }
-  if (parentDirName) {
-    const nested = SKIPPED_NESTED_RUNTIME_DIRS[parentDirName.toLowerCase()];
-    if (nested?.has(lower)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function normalizeComparePath(p: string): string {
-  const resolved = resolve(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-const UNC_OR_DEVICE_PATH_RE = /^[\\/]{2}/;
-
-/**
- * Returns true for Windows UNC network paths (`\\server\share`, `//server/share`, `\/server\share`,
- * `\\?\UNC\...`) and Windows device paths (`\\.\...`, `\\?\...`). Call strictly BEFORE any `fs.*`
- * call to prevent outbound SMB/NTLM handshakes.
- */
-export function isUncOrDevicePath(filePath: string): boolean {
-  const trimmed = filePath.trim();
-  return UNC_OR_DEVICE_PATH_RE.test(trimmed);
-}
-
-/**
- * Verifies that `targetPath` resolves inside `rootDir` (after resolving symlinks on existing paths).
- */
-export function isPathContainedInRoot(targetPath: string, rootDir: string): boolean {
-  if (isUncOrDevicePath(targetPath) || isUncOrDevicePath(rootDir)) {
-    return false;
-  }
-  const resolvedRoot = resolve(rootDir);
-  const resolvedTarget = resolve(targetPath);
-  if (isUncOrDevicePath(resolvedRoot) || isUncOrDevicePath(resolvedTarget)) {
-    return false;
-  }
-  try {
-    const realRoot = realpathSync(resolvedRoot);
-    const realTarget = realpathSync(resolvedTarget);
-    const rel = relative(realRoot, realTarget);
-    if (rel === '') {
-      return true;
-    }
-    return rel !== '..' && !rel.startsWith('..\\') && !rel.startsWith('../') && !isAbsolute(rel);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Returns true iff `filePath` is a non-UNC regular non-symlink file whose realpath matches
- * its resolved path (blocking intermediate parent symlinks / Windows junctions).
- */
-export function isSafeExternalFile(filePath: string): boolean {
-  if (isUncOrDevicePath(filePath)) {
-    return false;
-  }
-  const resolved = resolve(filePath);
-  if (isUncOrDevicePath(resolved)) {
-    return false;
-  }
-  try {
-    const st = lstatSync(resolved);
-    if (st.isSymbolicLink() || !st.isFile()) {
-      return false;
-    }
-    return normalizeComparePath(realpathSync(resolved)) === normalizeComparePath(resolved);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Returns true iff `dirPath` is a non-UNC real non-symlink directory whose realpath matches
- * its resolved path (blocking intermediate parent symlinks / Windows junctions).
- */
-export function isSafeExternalDirectory(dirPath: string): boolean {
-  if (isUncOrDevicePath(dirPath)) {
-    return false;
-  }
-  const resolved = resolve(dirPath);
-  if (isUncOrDevicePath(resolved)) {
-    return false;
-  }
-  try {
-    const st = lstatSync(resolved);
-    if (st.isSymbolicLink() || !st.isDirectory()) {
-      return false;
-    }
-    return normalizeComparePath(realpathSync(resolved)) === normalizeComparePath(resolved);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Returns true iff `filePath` exists as a regular non-symlink file whose real path stays inside `rootDir`.
- */
-export function isRegularNonSymlinkFileInsideRoot(filePath: string, rootDir: string): boolean {
-  if (isUncOrDevicePath(filePath) || isUncOrDevicePath(rootDir)) {
-    return false;
-  }
-  const resolvedFile = resolve(filePath);
-  if (isUncOrDevicePath(resolvedFile)) {
-    return false;
-  }
-  try {
-    const st = lstatSync(resolvedFile);
-    if (st.isSymbolicLink() || !st.isFile()) {
-      return false;
-    }
-    return isPathContainedInRoot(resolvedFile, rootDir);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Reads a regular non-symlink UTF-8 file only if its size is within `maxBytes`.
- * Returns `null` when the file is UNC/device, missing, a symlink/directory, unreadable, or exceeds `maxBytes`.
- */
-export function readUtf8FileCapped(filePath: string, maxBytes: number): string | null {
-  if (isUncOrDevicePath(filePath)) {
-    return null;
-  }
-  const resolved = resolve(filePath);
-  if (isUncOrDevicePath(resolved)) {
-    return null;
-  }
-  try {
-    const st = lstatSync(resolved);
-    if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
-      return null;
-    }
-    return readFileSync(resolved, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-function hasHiddenOrSkippedRelativeSegment(dir: string, root: string): boolean {
-  const rel = relative(root, dir);
-  if (rel === '') {
-    return false;
-  }
-  const parts = rel.split(/[/\\]/).filter((p) => p.length > 0);
-  let parentName = basename(root);
-  for (const part of parts) {
-    if (part.startsWith('.') || isSkippedRelativeDir(part, parentName)) {
-      return true;
-    }
-    parentName = part;
-  }
-  return false;
-}
-
-function getRelativeDepthWithinRoot(dir: string, root: string): number | null {
-  const rel = relative(root, dir);
-  if (rel === '') {
-    return 0;
-  }
-  if (rel.startsWith('..') || isAbsolute(rel)) {
-    return null;
-  }
-  return rel.split(/[/\\]/).length;
-}
-
-/**
- * Resolves the target workspace config file for Quick Fixes (e.g. `.sptids*` or `mod.watch.jsonc`):
- * 1. Nearest existing/loaded ancestor config (within discovery depth <= `maxDepth`, skipping hidden/excluded dirs) of `documentPath`.
- * 2. Existing/loaded workspace-root config.
- * 3. Sole loaded config inside `workspaceFolder` (e.g. `Server/mod.watch.jsonc`).
- * 4. Default `<workspaceFolder>/<defaultFilename>`.
- */
-export function resolveNearestWorkspaceConfigFile(options: {
-  workspaceFolder: string;
-  filenames: readonly string[];
-  defaultFilename: string;
-  documentPath?: string;
-  loadedFiles?: readonly string[];
-  maxDepth?: number;
-}): string {
-  const maxDepth = options.maxDepth ?? 2;
-  const loadedFiles = options.loadedFiles ?? [];
-  const wsRoot = resolve(options.workspaceFolder);
-  const wsRootKey = normalizeComparePath(wsRoot);
-  const loadedByKey = new Map<string, string>();
-  for (const file of loadedFiles) {
-    if (isRegularNonSymlinkFileInsideRoot(file, wsRoot)) {
-      loadedByKey.set(normalizeComparePath(file), file);
-    }
-  }
-
-  const findInDir = (dir: string): string | null => {
-    if (hasHiddenOrSkippedRelativeSegment(dir, wsRoot)) {
-      return null;
-    }
-    for (const filename of options.filenames) {
-      const candidate = join(dir, filename);
-      const loaded = loadedByKey.get(normalizeComparePath(candidate));
-      if (loaded) {
-        return loaded;
-      }
-      if (isRegularNonSymlinkFileInsideRoot(candidate, wsRoot)) {
-        return candidate;
-      }
-    }
-    return null;
-  };
-
-  if (options.documentPath) {
-    let dir = dirname(resolve(options.documentPath));
-    if (getRelativeDepthWithinRoot(dir, wsRoot) !== null) {
-      while (true) {
-        const depth = getRelativeDepthWithinRoot(dir, wsRoot);
-        if (depth === null) {
-          break;
-        }
-        if (depth <= maxDepth) {
-          const hit = findInDir(dir);
-          if (hit) {
-            return hit;
-          }
-        }
-        if (normalizeComparePath(dir) === wsRootKey) {
-          break;
-        }
-        const parent = dirname(dir);
-        if (parent === dir) {
-          break;
-        }
-        dir = parent;
-      }
-    }
-  }
-
-  const rootHit = findInDir(wsRoot);
-  if (rootHit) {
-    return rootHit;
-  }
-
-  const inFolderLoaded = loadedFiles.filter((file) => {
-    const dir = dirname(resolve(file));
-    const depth = getRelativeDepthWithinRoot(dir, wsRoot);
-    return (
-      depth !== null &&
-      depth <= maxDepth &&
-      !hasHiddenOrSkippedRelativeSegment(dir, wsRoot) &&
-      isRegularNonSymlinkFileInsideRoot(file, wsRoot)
-    );
-  });
-  if (inFolderLoaded.length === 1 && inFolderLoaded[0]) {
-    return inFolderLoaded[0];
-  }
-
-  return join(options.workspaceFolder, options.defaultFilename);
-}
 
 const SKIPPED_LOCKFILES = new Set([
   'package-lock.json',
@@ -387,7 +96,7 @@ const SNAPSHOT_ROOT_KEYS = new Set([
   'customization',
 ]);
 
-export function isSupportedModExtension(filePath: string): boolean {
+function isSupportedModExtension(filePath: string): boolean {
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.d.ts') || lower.endsWith('.d.mts') || lower.endsWith('.d.cts')) {
     return false;
@@ -777,11 +486,105 @@ function isIdentPart(ch: string): boolean {
   return isIdentStart(ch) || (code >= 48 && code <= 57);
 }
 
-function stripCStyleComments(text: string, mode: 'csharp' | 'json' | 'jsts'): string {
-  const len = text.length;
-  const out = text.split('');
+export type StringLiteralScanMode = 'csharp' | 'json' | 'jsts';
+
+/**
+ * If `text` at index `start` begins a string, char, or template literal for `mode`
+ * (including C# raw `"""..."""` and verbatim `@"..."` / `@$"..."` / `$@"..."` strings),
+ * advances past the closing delimiter and returns the index immediately after the literal.
+ * Returns `-1` when `text[start]` does not begin a string literal.
+ */
+export function advanceStringLiteral(
+  text: string,
+  start: number,
+  mode: StringLiteralScanMode,
+  limit = text.length,
+  onBodyChar?: (index: number, ch: string) => void
+): number {
+  const ch = text[start] ?? '';
+  const next = start + 1 < limit ? (text[start + 1] ?? '') : '';
   const isCSharp = mode === 'csharp';
   const isJson = mode === 'json';
+  const isJsTs = mode === 'jsts';
+
+  // 1. C# raw string literal """...""" (3+ quotes, including $"""...""" where $ was scanned before)
+  if (isCSharp && ch === '"' && start + 2 < limit && text[start + 1] === '"' && text[start + 2] === '"') {
+    let quoteCount = 3;
+    while (start + quoteCount < limit && text[start + quoteCount] === '"') {
+      quoteCount++;
+    }
+    let i = start + quoteCount;
+    while (i < limit) {
+      const c = text[i] ?? '';
+      if (c === '"') {
+        let closeCount = 1;
+        while (i + closeCount < limit && text[i + closeCount] === '"') {
+          closeCount++;
+        }
+        i += closeCount;
+        if (closeCount >= quoteCount) {
+          return i;
+        }
+        continue;
+      }
+      onBodyChar?.(i, c);
+      i++;
+    }
+    return i;
+  }
+
+  // 2. C# verbatim / verbatim-interpolated string @"...", @$"...", $@"..."
+  if (
+    isCSharp &&
+    ((ch === '@' && next === '"') ||
+      (ch === '@' && next === '$' && start + 2 < limit && text[start + 2] === '"') ||
+      (ch === '$' && next === '@' && start + 2 < limit && text[start + 2] === '"'))
+  ) {
+    let i = start + (next === '"' ? 2 : 3);
+    while (i < limit) {
+      const c = text[i] ?? '';
+      if (c === '"') {
+        if (i + 1 < limit && text[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        return i + 1;
+      }
+      onBodyChar?.(i, c);
+      i++;
+    }
+    return i;
+  }
+
+  // 3. Normal string / char / template literals
+  if (ch === '"' || (!isJson && ch === "'") || (isJsTs && ch === '`')) {
+    const quote = ch;
+    let i = start + 1;
+    while (i < limit) {
+      const c = text[i] ?? '';
+      if (c === '\\' && i + 1 < limit) {
+        onBodyChar?.(i + 1, text[i + 1] ?? '');
+        i += 2;
+        continue;
+      }
+      if (c === quote) {
+        return i + 1;
+      }
+      if ((c === '\n' || c === '\r') && quote !== '`') {
+        return i + 1;
+      }
+      onBodyChar?.(i, c);
+      i++;
+    }
+    return i;
+  }
+
+  return -1;
+}
+
+function stripCStyleComments(text: string, mode: StringLiteralScanMode): string {
+  const len = text.length;
+  const out = text.split('');
   const isJsTs = mode === 'jsts';
   let i = 0;
   let canStartRegex = true;
@@ -791,74 +594,14 @@ function stripCStyleComments(text: string, mode: 'csharp' | 'json' | 'jsts'): st
     const ch = text[i] ?? '';
     const next = i + 1 < len ? (text[i + 1] ?? '') : '';
 
-    // 1. C# raw string literal """...""" (3+ quotes, including $"""...""" where $ was scanned before)
-    if (isCSharp && ch === '"' && i + 2 < len && text[i + 1] === '"' && text[i + 2] === '"') {
-      let quoteCount = 3;
-      while (i + quoteCount < len && text[i + quoteCount] === '"') {
-        quoteCount++;
+    // 1-3. String / char / template / C# verbatim & raw string literals
+    const afterString = advanceStringLiteral(text, i, mode, len);
+    if (afterString !== -1) {
+      i = afterString;
+      if (isJsTs) {
+        canStartRegex = false;
+        prevWasDot = false;
       }
-      i += quoteCount;
-      while (i < len) {
-        if (text[i] === '"') {
-          let closeCount = 1;
-          while (i + closeCount < len && text[i + closeCount] === '"') {
-            closeCount++;
-          }
-          i += closeCount;
-          if (closeCount >= quoteCount) {
-            break;
-          }
-          continue;
-        }
-        i++;
-      }
-      continue;
-    }
-
-    // 2. C# verbatim / verbatim-interpolated string @"...", @$"...", $@"..."
-    if (
-      isCSharp &&
-      ((ch === '@' && next === '"') ||
-        (ch === '@' && next === '$' && i + 2 < len && text[i + 2] === '"') ||
-        (ch === '$' && next === '@' && i + 2 < len && text[i + 2] === '"'))
-    ) {
-      i += next === '"' ? 2 : 3;
-      while (i < len) {
-        if (text[i] === '"') {
-          if (i + 1 < len && text[i + 1] === '"') {
-            i += 2;
-            continue;
-          }
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-
-    // 3. Normal string / char / template literals
-    if (ch === '"' || (!isJson && ch === "'") || (isJsTs && ch === '`')) {
-      const quote = ch;
-      i++;
-      while (i < len) {
-        const c = text[i] ?? '';
-        if (c === '\\' && i + 1 < len) {
-          i += 2;
-          continue;
-        }
-        if (c === quote) {
-          i++;
-          break;
-        }
-        if ((c === '\n' || c === '\r') && quote !== '`') {
-          i++;
-          break;
-        }
-        i++;
-      }
-      canStartRegex = false;
-      prevWasDot = false;
       continue;
     }
 

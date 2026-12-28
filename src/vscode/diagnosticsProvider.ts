@@ -6,9 +6,9 @@ import {
   MAX_SCAN_FILE_BYTES,
   type WorkspaceScanInputsSnapshot,
 } from '../core/diagnosticsEngine.js';
-import { readUtf8FileCapped } from '../core/scanner.js';
+import { readUtf8FileCapped } from '../core/fsSecurity.js';
 import { isSptIdsFilename } from '../core/sptidsLoader.js';
-import type { WorkspaceDiagnosticItem } from '../core/types.js';
+import type { WorkspaceDiagnosticItem } from '../worker/protocol.js';
 import type { IndexClient } from './indexClient.js';
 import { resolveDocumentScanExt } from './inlineLabels.js';
 import { getWorkspaceFolderPaths, readSettings } from './onboarding.js';

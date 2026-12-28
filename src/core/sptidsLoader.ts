@@ -1,4 +1,3 @@
-import { readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import {
   applyEdits,
@@ -9,21 +8,23 @@ import {
   type ParseError,
 } from 'jsonc-parser';
 import {
+  normalizePathKey,
+  readUtf8FileCapped,
+  resolveNearestWorkspaceConfigFile,
+  walkWorkspaceFiles,
+} from './fsSecurity.js';
+import {
   buildLineStarts,
+  getJsoncStringSpan,
   getNonEmptyString,
   isRecord,
   normalizeMongoId,
-  offsetToLineCol,
   parseJsoncText,
   stripBom,
   type JsonRecord,
 } from './json.js';
 import {
-  isSkippedRelativeDir,
-  readUtf8FileCapped,
-  resolveNearestWorkspaceConfigFile,
-} from './scanner.js';
-import {
+  ENTITY_KIND_LABELS,
   isValidEntityKind,
   type CompactEntity,
   type EntityKind,
@@ -125,21 +126,16 @@ function buildKeyNodeLocation(
   id: string,
   rawId: string
 ): SptIdsKeyLocation | null {
-  const tokenText = clean.slice(keyNode.offset, keyNode.offset + keyNode.length);
-  const hasQuotes = tokenText.length >= 2 && tokenText.startsWith('"') && tokenText.endsWith('"');
-  const startOffset = hasQuotes ? keyNode.offset + 1 : keyNode.offset;
-  const endOffset = startOffset + rawId.length;
-  const start = offsetToLineCol(lineStarts, startOffset);
-  const end = offsetToLineCol(lineStarts, endOffset);
-  if (start.line !== end.line) {
+  const span = getJsoncStringSpan(clean, lineStarts, keyNode, rawId.length);
+  if (!span) {
     return null;
   }
   return {
     id,
     raw: rawId,
-    line: start.line,
-    startCol: start.col,
-    endCol: end.col,
+    line: span.line,
+    startCol: span.startCol,
+    endCol: span.endCol,
   };
 }
 
@@ -531,43 +527,70 @@ export function parseSptIdsText(
 }
 
 function discoverSptIdsFilesInFolder(root: string, maxDepth = 2): string[] {
-  const found: Array<{ depth: number; path: string }> = [];
-  const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current) {
-      break;
-    }
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = readdirSync(current.dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const fullPath = join(current.dir, entry.name);
-      if (entry.isDirectory()) {
-        if (
-          current.depth < maxDepth &&
-          !entry.name.startsWith('.') &&
-          !isSkippedRelativeDir(entry.name, basename(current.dir))
-        ) {
-          stack.push({ dir: fullPath, depth: current.depth + 1 });
-        }
-      } else if (entry.isFile() && SPTIDS_FILENAMES.includes(entry.name.toLowerCase())) {
-        found.push({ depth: current.depth, path: fullPath });
-      }
-    }
-  }
+  const found = walkWorkspaceFiles(root, {
+    maxDepth,
+    matchFile: (name) => SPTIDS_FILENAMES.includes(name.toLowerCase()),
+  });
 
   // Deepest first so root-level .sptids overrides nested ones deterministically
   // and .sptids.jsonc loads after .sptids at the same depth.
-  found.sort((a, b) => (b.depth !== a.depth ? b.depth - a.depth : a.path.localeCompare(b.path)));
-  return found.map((f) => f.path);
+  found.sort((a, b) =>
+    b.depth !== a.depth ? b.depth - a.depth : a.filePath.localeCompare(b.filePath)
+  );
+  return found.map((f) => f.filePath);
+}
+
+export interface LoadSptIdsFileIntoOptions {
+  filePath: string;
+  textOverride?: string;
+  preferredLocale?: string;
+  entities: Map<string, CompactEntity>;
+  locations: Map<string, EntityLocation>;
+  filesLoaded: string[];
+  warnings: string[];
+  skipWarning?: string;
+  errorPrefix?: string;
+}
+
+/**
+ * Reads (or uses `textOverride`), parses, and records entities + exact key locations
+ * from a single `.sptids*` file into the caller's accumulator maps.
+ */
+export function loadSptIdsFileInto(options: LoadSptIdsFileIntoOptions): boolean {
+  const preferredLocale = options.preferredLocale ?? 'en';
+  const text =
+    options.textOverride ?? readUtf8FileCapped(options.filePath, MAX_CONFIG_FILE_BYTES);
+  if (text === null) {
+    if (options.skipWarning) {
+      options.warnings.push(options.skipWarning);
+    }
+    return false;
+  }
+  try {
+    const parsed = parseSptIdsText(text, options.filePath, preferredLocale);
+    for (const [id, entity] of parsed) {
+      options.entities.set(id, entity);
+    }
+    const seenLocsInFile = new Set<string>();
+    for (const loc of extractSptIdsKeyLocations(text, preferredLocale)) {
+      if (parsed.has(loc.id) && !seenLocsInFile.has(loc.id)) {
+        seenLocsInFile.add(loc.id);
+        options.locations.set(loc.id, {
+          filePath: options.filePath,
+          line: loc.line,
+          startCol: loc.startCol,
+          endCol: loc.endCol,
+        });
+      }
+    }
+    options.filesLoaded.push(options.filePath);
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const prefix = options.errorPrefix ?? `Failed to load ${options.filePath}`;
+    options.warnings.push(`${prefix}: ${msg}`);
+    return false;
+  }
 }
 
 export function loadWorkspaceSptIds(
@@ -588,37 +611,17 @@ export function loadWorkspaceSptIds(
   for (const folder of workspaceFolders) {
     const discovered = discoverSptIdsFilesInFolder(folder, 2);
     for (const fullPath of discovered) {
-      try {
-        const overrideKey =
-          process.platform === 'win32' ? fullPath.toLowerCase() : fullPath;
-        const text =
-          openFileOverrides?.get(overrideKey) ??
-          readUtf8FileCapped(fullPath, MAX_CONFIG_FILE_BYTES);
-        if (text === null) {
-          warnings.push(`Skipped ${fullPath}: file is a symlink, unreadable, or exceeds 2 MB.`);
-          continue;
-        }
-        const parsed = parseSptIdsText(text, fullPath, preferredLocale);
-        for (const [id, entity] of parsed) {
-          entities.set(id, entity);
-        }
-        const seenLocsInFile = new Set<string>();
-        for (const loc of extractSptIdsKeyLocations(text, preferredLocale)) {
-          if (parsed.has(loc.id) && !seenLocsInFile.has(loc.id)) {
-            seenLocsInFile.add(loc.id);
-            locations.set(loc.id, {
-              filePath: fullPath,
-              line: loc.line,
-              startCol: loc.startCol,
-              endCol: loc.endCol,
-            });
-          }
-        }
-        filesLoaded.push(fullPath);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        warnings.push(`Failed to load ${fullPath}: ${msg}`);
-      }
+      const overrideKey = normalizePathKey(fullPath);
+      loadSptIdsFileInto({
+        filePath: fullPath,
+        textOverride: openFileOverrides?.get(overrideKey),
+        preferredLocale,
+        entities,
+        locations,
+        filesLoaded,
+        warnings,
+        skipWarning: `Skipped ${fullPath}: file is a symlink, unreadable, or exceeds 2 MB.`,
+      });
     }
   }
 
@@ -656,7 +659,7 @@ export function resolveTargetSptIdsFile(
     documentPath,
     loadedFiles,
   });
-  const overrideKey = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+  const overrideKey = normalizePathKey(candidate);
   const overrideText = openFileOverrides?.get(overrideKey);
   return resolveWritableSptIdsTarget(candidate, overrideText);
 }
@@ -697,4 +700,126 @@ export function upsertSptIdsEntry(
     formattingOptions: DEFAULT_FORMATTING,
   });
   return applyEdits(existingText, edits);
+}
+
+export interface ExportModSptIdsInput {
+  existingText: string | null;
+  extracted: ReadonlyMap<string, CompactEntity>;
+  vanillaCatalogHasId?: (id: string) => boolean;
+  overwriteExisting?: boolean;
+}
+
+export interface ExportModSptIdsResult {
+  text: string;
+  addedCount: number;
+  updatedCount: number;
+  skippedExistingCount: number;
+  skippedVanillaCount: number;
+}
+
+function toSptIdsSchemaValue(
+  entity: CompactEntity
+): string | { name: string; shortName?: string; kind?: EntityKind; description?: string } {
+  const cleanName = entity.name.trim() || `Custom ID ${entity.id.slice(0, 8)}`;
+  const cleanShort =
+    entity.shortName && entity.shortName.trim().length > 0 && entity.shortName.trim() !== cleanName
+      ? entity.shortName.trim()
+      : undefined;
+  const cleanDesc =
+    entity.description && entity.description.trim().length > 0
+      ? entity.description.trim()
+      : undefined;
+  const validKind =
+    entity.kind !== 'custom' && entity.kind in ENTITY_KIND_LABELS ? entity.kind : undefined;
+
+  if (!cleanShort && !cleanDesc && !validKind) {
+    return cleanName;
+  }
+
+  const obj: { name: string; shortName?: string; kind?: EntityKind; description?: string } = {
+    name: cleanName,
+  };
+  if (cleanShort) {
+    obj.shortName = cleanShort;
+  }
+  if (validKind) {
+    obj.kind = validKind;
+  }
+  if (cleanDesc) {
+    obj.description = cleanDesc;
+  }
+  return obj;
+}
+
+/**
+ * Comment-safely merges extracted mod entities into `.sptids.jsonc` via `jsonc-parser`:
+ * - Excludes vanilla catalog IDs (avoiding `sptIdLens.vanillaShadow` warnings)
+ * - Deduplicates existing keys case-insensitively (skipping user-edited entries unless `overwriteExisting: true`)
+ * - Produces output strictly conforming to `schemas/sptids.v1.schema.json` (draft-07).
+ */
+export function exportModToSptIdsJsonc(
+  input: ExportModSptIdsInput
+): ExportModSptIdsResult {
+  const overwriteExisting = input.overwriteExisting ?? false;
+  if (input.existingText !== null && isLegacySptIdsText(input.existingText)) {
+    throw new Error(
+      'Cannot export v1 entries into a legacy .sptids file; export to sibling .sptids.jsonc instead.'
+    );
+  }
+  let text =
+    input.existingText !== null && input.existingText.trim().length > 0
+      ? input.existingText
+      : '{\n  "schemaVersion": 1\n}\n';
+
+  // Map normalized lowercase ID -> existing raw key casing so we never emit duplicate-case keys
+  const existingKeyByNorm = new Map<string, string>();
+  for (const loc of extractSptIdsKeyLocations(text)) {
+    existingKeyByNorm.set(loc.id, loc.raw);
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let skippedExistingCount = 0;
+  let skippedVanillaCount = 0;
+
+  const sortedIds = [...input.extracted.keys()].sort((a, b) => a.localeCompare(b));
+  for (const rawId of sortedIds) {
+    const id = normalizeMongoId(rawId);
+    const entity = input.extracted.get(rawId);
+    if (!id || !entity) {
+      continue;
+    }
+    if (input.vanillaCatalogHasId?.(id)) {
+      skippedVanillaCount++;
+      continue;
+    }
+
+    const existingRawKey = existingKeyByNorm.get(id);
+    if (existingRawKey !== undefined && !overwriteExisting) {
+      skippedExistingCount++;
+      continue;
+    }
+
+    const targetKey = existingRawKey ?? id;
+    const value = toSptIdsSchemaValue(entity);
+    const edits = modify(text, [targetKey], value, {
+      formattingOptions: DEFAULT_FORMATTING,
+    });
+    text = applyEdits(text, edits);
+
+    if (existingRawKey !== undefined) {
+      updatedCount++;
+    } else {
+      existingKeyByNorm.set(id, targetKey);
+      addedCount++;
+    }
+  }
+
+  return {
+    text,
+    addedCount,
+    updatedCount,
+    skippedExistingCount,
+    skippedVanillaCount,
+  };
 }

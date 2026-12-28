@@ -8,7 +8,7 @@ import type { CompactEntity } from './types.js';
 
 export const MAX_INLINE_LABELS_PER_VIEWPORT = 200;
 
-export const PLAIN_TEXT_LABEL_EXTENSIONS: ReadonlySet<string> = new Set([
+const PLAIN_TEXT_LABEL_EXTENSIONS: ReadonlySet<string> = new Set([
   '.log',
   '.txt',
   '.md',

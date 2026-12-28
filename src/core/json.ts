@@ -46,6 +46,41 @@ export function offsetToLineCol(
   return { line: lo, col: offset - (lineStarts[lo] ?? 0) };
 }
 
+export interface LineColSpan {
+  line: number;
+  startCol: number;
+  endCol: number;
+}
+
+/**
+ * Computes the single-line 0-based line/column span for a `jsonc-parser` string node
+ * (excluding surrounding quotes). Pass `prefixLength` to highlight a leading substring
+ * such as the 24-hex ID in `"<id> Name"` suffix keys.
+ */
+export function getJsoncStringSpan(
+  cleanText: string,
+  lineStarts: readonly number[],
+  node: { offset: number; length: number },
+  prefixLength?: number
+): LineColSpan | null {
+  const tokenText = cleanText.slice(node.offset, node.offset + node.length);
+  const hasQuotes =
+    tokenText.length >= 2 && tokenText.startsWith('"') && tokenText.endsWith('"');
+  const startOffset = hasQuotes ? node.offset + 1 : node.offset;
+  const endOffset =
+    prefixLength !== undefined
+      ? startOffset + prefixLength
+      : hasQuotes
+        ? node.offset + node.length - 1
+        : node.offset + node.length;
+  const start = offsetToLineCol(lineStarts, startOffset);
+  const end = offsetToLineCol(lineStarts, endOffset);
+  if (start.line !== end.line) {
+    return null;
+  }
+  return { line: start.line, startCol: start.col, endCol: end.col };
+}
+
 export function parseJsoncText(text: string, sourceLabel: string): unknown {
   const clean = stripBom(text);
   try {

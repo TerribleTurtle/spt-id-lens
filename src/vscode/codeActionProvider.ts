@@ -7,11 +7,8 @@ import {
   UNKNOWN_ID_DIAGNOSTIC_CODE,
   VANILLA_SHADOW_DIAGNOSTIC_CODE,
 } from '../core/diagnosticsEngine.js';
-import { CMD_OPEN_RAW_JSON } from '../core/rawEntityExtractor.js';
-import {
-  isPathContainedInRoot,
-  stripCommentsPreservingPositions,
-} from '../core/scanner.js';
+import { isPathContainedInRoot } from '../core/fsSecurity.js';
+import { stripCommentsPreservingPositions } from '../core/scanner.js';
 import { resolveTargetSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
 import {
   addIgnoredIdToWatchProfile,
@@ -20,6 +17,7 @@ import {
   WATCH_PROFILE_FILENAME,
   type WatchProfileTargetArray,
 } from '../core/watchProfile.js';
+import { CMD_OPEN_RAW_JSON } from './commands.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 

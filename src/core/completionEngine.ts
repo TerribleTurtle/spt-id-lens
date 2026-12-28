@@ -1,4 +1,8 @@
-import { stripCommentsPreservingPositions } from './scanner.js';
+import {
+  advanceStringLiteral,
+  stripCommentsPreservingPositions,
+  type StringLiteralScanMode,
+} from './scanner.js';
 import { searchEntities } from './search.js';
 import type { CompactEntity, EntityKind } from './types.js';
 
@@ -161,98 +165,26 @@ function isBracketOrBrace(ch: string): boolean {
  */
 function maskStringBrackets(commentStripped: string, ext: string): string {
   const lowerExt = ext.toLowerCase();
-  const isCSharp = lowerExt === '.cs';
-  const isJson = lowerExt === '.json' || lowerExt === '.jsonc';
+  const mode: StringLiteralScanMode =
+    lowerExt === '.cs'
+      ? 'csharp'
+      : lowerExt === '.json' || lowerExt === '.jsonc'
+        ? 'json'
+        : 'jsts';
   const len = commentStripped.length;
   const out = commentStripped.split('');
   let i = 0;
 
   while (i < len) {
-    const ch = commentStripped[i] ?? '';
-    const next = i + 1 < len ? (commentStripped[i + 1] ?? '') : '';
-
-    // C# raw string literal """..."""
-    if (isCSharp && ch === '"' && i + 2 < len && commentStripped[i + 1] === '"' && commentStripped[i + 2] === '"') {
-      let quoteCount = 3;
-      while (i + quoteCount < len && commentStripped[i + quoteCount] === '"') {
-        quoteCount++;
+    const afterString = advanceStringLiteral(commentStripped, i, mode, len, (idx, ch) => {
+      if (isBracketOrBrace(ch)) {
+        out[idx] = ' ';
       }
-      i += quoteCount;
-      while (i < len) {
-        const c = commentStripped[i] ?? '';
-        if (c === '"') {
-          let closeCount = 1;
-          while (i + closeCount < len && commentStripped[i + closeCount] === '"') {
-            closeCount++;
-          }
-          i += closeCount;
-          if (closeCount >= quoteCount) {
-            break;
-          }
-          continue;
-        }
-        if (isBracketOrBrace(c)) {
-          out[i] = ' ';
-        }
-        i++;
-      }
+    });
+    if (afterString !== -1) {
+      i = afterString;
       continue;
     }
-
-    // C# verbatim / verbatim-interpolated string @"...", @$"...", $@"..."
-    if (
-      isCSharp &&
-      ((ch === '@' && next === '"') ||
-        (ch === '@' && next === '$' && i + 2 < len && commentStripped[i + 2] === '"') ||
-        (ch === '$' && next === '@' && i + 2 < len && commentStripped[i + 2] === '"'))
-    ) {
-      i += next === '"' ? 2 : 3;
-      while (i < len) {
-        const c = commentStripped[i] ?? '';
-        if (c === '"') {
-          if (i + 1 < len && commentStripped[i + 1] === '"') {
-            i += 2;
-            continue;
-          }
-          i++;
-          break;
-        }
-        if (isBracketOrBrace(c)) {
-          out[i] = ' ';
-        }
-        i++;
-      }
-      continue;
-    }
-
-    if (ch === '"' || (!isJson && (ch === "'" || (!isCSharp && ch === '`')))) {
-      const quote = ch;
-      i++;
-      while (i < len) {
-        const c = commentStripped[i] ?? '';
-        if (c === '\\' && i + 1 < len) {
-          if (isBracketOrBrace(commentStripped[i + 1] ?? '')) {
-            out[i + 1] = ' ';
-          }
-          i += 2;
-          continue;
-        }
-        if (c === quote) {
-          i++;
-          break;
-        }
-        if ((c === '\n' || c === '\r') && quote !== '`') {
-          i++;
-          break;
-        }
-        if (isBracketOrBrace(c)) {
-          out[i] = ' ';
-        }
-        i++;
-      }
-      continue;
-    }
-
     i++;
   }
 

@@ -1,10 +1,13 @@
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import { extractMongoIdAtColumn, formatHoverMarkdown } from '../core/compactIndex.js';
-import { CMD_PEEK_DESCENDANTS } from '../core/hierarchyBrowser.js';
-import { CMD_OPEN_RAW_JSON, INTERNAL_CMD_COPY_ID } from '../core/rawEntityExtractor.js';
 import { BULK_PARENT_KINDS } from '../core/search.js';
 import type { CompactEntity, EntityLocation } from '../core/types.js';
+import {
+  CMD_OPEN_RAW_JSON,
+  CMD_PEEK_DESCENDANTS,
+  INTERNAL_CMD_COPY_ID,
+} from './commands.js';
 
 export type EntityLookup = (id: string) => {
   entity: CompactEntity;

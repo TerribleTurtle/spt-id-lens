@@ -1,14 +1,17 @@
 import { lstatSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import * as vscode from 'vscode';
-import { exportModToSptIdsJsonc, type ExportModSptIdsResult } from '../core/modIndexer.js';
 import {
   isPathContainedInRoot,
   isSafeExternalDirectory,
   isUncOrDevicePath,
   readUtf8FileCapped,
-} from '../core/scanner.js';
-import { resolveWritableSptIdsTarget } from '../core/sptidsLoader.js';
+} from '../core/fsSecurity.js';
+import {
+  exportModToSptIdsJsonc,
+  resolveWritableSptIdsTarget,
+  type ExportModSptIdsResult,
+} from '../core/sptidsLoader.js';
 import type { ExternalModsWorkerResult, IndexClient } from './indexClient.js';
 import { readSettings } from './onboarding.js';
 import type { WorkspaceContext } from './workspaceContext.js';

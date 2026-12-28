@@ -16,9 +16,8 @@ import type {
   CompactEntity,
   EntityLocation,
   SerializedIndexPayload,
-  WorkerRequest,
-  WorkerResponse,
 } from '../core/types.js';
+import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
 let cachedCatalogIds: ReadonlySet<string> | null = null;
 let cachedCatalogEntities: ReadonlyMap<string, CompactEntity> | null = null;
@@ -121,18 +120,13 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         }
       }
 
-      let externalCustomEntities: Map<string, CompactEntity> | undefined;
+      let externalCustomIds: Set<string> | undefined;
       if (req.externalCustomIds && req.externalCustomIds.length > 0) {
-        externalCustomEntities = new Map<string, CompactEntity>();
+        externalCustomIds = new Set<string>();
         for (const rawId of req.externalCustomIds) {
           const norm = normalizeMongoId(rawId);
           if (norm) {
-            externalCustomEntities.set(norm, {
-              id: norm,
-              kind: 'custom',
-              name: norm,
-              source: 'sptids',
-            });
+            externalCustomIds.add(norm);
           }
         }
       }
@@ -156,7 +150,7 @@ export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerRes
         {
           includeTests: req.includeTests,
           openFileOverrides,
-          externalCustomEntities,
+          externalCustomEntities: externalCustomIds,
           preferredLocale: req.preferredLocale,
         }
       );

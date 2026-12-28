@@ -1,31 +1,31 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  CatalogBuilder,
-  disambiguateLocationNames,
-  extractConfigIds,
-  extractItemSlots,
-  extractProtosRecursive,
-  extractRawQuestConditionsRecursive,
-  getEntityKindForTemplate,
-  recordQuestVariableTargets,
-  resolveLocaleText,
-} from './catalogHelpers.js';
+  assembleCustomizationEntities,
+  assembleHideoutArea,
+  assembleHideoutCustomisation,
+  assembleHideoutRecipe,
+  assembleItemAndNodeEntities,
+  assembleItemPreset,
+  assembleLocations,
+  assembleQuestEntityAndChildren,
+  assembleScavCaseRecipe,
+  assembleTraderAndSuits,
+  indexCustomizationProtos,
+  indexItemSlotsAndProtos,
+  ordinalCompare,
+  type NormalizedCustomizationRecord,
+  type NormalizedItemRecord,
+  type NormalizedLocationRecord,
+} from './catalogAssembly.js';
 import {
-  buildCustomizationHoverMeta,
-  buildHideoutAreaHoverMeta,
-  buildHideoutRecipeHoverMeta,
-  buildItemHoverMeta,
-  buildItemPresetHoverMeta,
-  buildLocationHoverMeta,
-  buildQuestHoverMeta,
-  buildScavCaseHoverMeta,
-  buildSuitHoverMeta,
-  buildTraderHoverMeta,
-  extractStimulatorBuffsFromGlobals,
-  parseFiniteNumber,
-  type HoverMeta,
-} from './hoverStats.js';
+  CatalogBuilder,
+  extractConfigIds,
+  extractRawQuestConditionsRecursive,
+  resolveLocaleText,
+  walkQuestConditions,
+} from './catalogHelpers.js';
+import type { HoverMeta } from './hoverStats.js';
 import {
   getArray,
   getNonEmptyString,
@@ -36,8 +36,21 @@ import {
   readJsoncFile,
   type JsonRecord,
 } from './json.js';
-import { listAvailableLocales, type ResolvedSptDataPaths } from './paths.js';
+import {
+  isSafeLocaleCode,
+  listAvailableLocales,
+  type ResolvedSptDataPaths,
+} from './paths.js';
 import type { DataSourceDescriptor, SerializedIndexPayload } from './types.js';
+
+const LIVE_QUEST_CONDITION_STAGES: readonly string[] = [
+  'AvailableForStart',
+  'AvailableForFinish',
+  'Fail',
+  'AutoStart',
+];
+
+const LIVE_QUEST_REWARD_STAGES: readonly string[] = ['Started', 'Success', 'Fail'];
 
 function readOptionalJsonc(filePath: string, warnings: string[]): unknown {
   if (!existsSync(filePath)) {
@@ -50,12 +63,6 @@ function readOptionalJsonc(filePath: string, warnings: string[]): unknown {
     warnings.push(`Skipped unreadable file ${filePath}: ${msg}`);
     return undefined;
   }
-}
-
-const SAFE_LOCALE_CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
-
-export function isSafeLocaleCode(locale: string): boolean {
-  return SAFE_LOCALE_CODE_RE.test(locale);
 }
 
 function loadSingleLocale(
@@ -117,30 +124,6 @@ function loadSingleLocale(
   return { activeLocale, localeMap };
 }
 
-function ordinalCompare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function collectNestedConditionIds(rawList: unknown, out: Set<string>): void {
-  if (!Array.isArray(rawList)) {
-    return;
-  }
-  for (const item of rawList) {
-    if (!isRecord(item)) {
-      continue;
-    }
-    const id = normalizeMongoId(item['id'] ?? item['_id']);
-    if (id) {
-      out.add(id);
-    }
-    const counter = getRecord(item, 'counter');
-    if (counter) {
-      collectNestedConditionIds(counter['conditions'], out);
-    }
-    collectNestedConditionIds(item['visibilityConditions'], out);
-  }
-}
-
 function findStoryObjectiveLabelInStage(
   stageRaw: unknown,
   enLookup: ReadonlyMap<string, string>
@@ -165,17 +148,14 @@ function findStoryObjectiveLabelInStage(
       return label;
     }
   }
+
   const nested = new Set<string>();
-  for (const item of stageRaw) {
-    if (!isRecord(item)) {
-      continue;
+  walkQuestConditions(stageRaw, (rawCond) => {
+    const id = normalizeMongoId(rawCond['id'] ?? rawCond['_id']);
+    if (id) {
+      nested.add(id);
     }
-    const counter = getRecord(item, 'counter');
-    if (counter) {
-      collectNestedConditionIds(counter['conditions'], nested);
-    }
-    collectNestedConditionIds(item['visibilityConditions'], nested);
-  }
+  });
   for (const id of [...nested].sort(ordinalCompare)) {
     const label = enLookup.get(id);
     if (label) {
@@ -185,7 +165,11 @@ function findStoryObjectiveLabelInStage(
   return undefined;
 }
 
-function resolveEmbeddedQuestEnName(quest: JsonRecord, questId: string, nameLocaleKey?: string): string | undefined {
+function resolveEmbeddedQuestEnName(
+  quest: JsonRecord,
+  questId: string,
+  nameLocaleKey?: string
+): string | undefined {
   const loc = getRecord(quest, 'localization');
   const en = loc ? getRecord(loc, 'en') : undefined;
   if (!en) {
@@ -283,8 +267,10 @@ export function loadFromSptData(
         }
         const id = normalizeMongoId(cat['Id']);
         if (id) {
-          const parentId = normalizeMongoId(cat['ParentId']) ?? undefined;
-          handbookCategories.push({ id, parentId });
+          handbookCategories.push({
+            id,
+            parentId: normalizeMongoId(cat['ParentId']) ?? undefined,
+          });
         }
       }
     }
@@ -320,22 +306,10 @@ export function loadFromSptData(
     }
   }
 
-  // Helper to resolve item display name for child/parent references
-  const itemDisplayName = (id: string, fallback?: string): string =>
-    resolveLocaleText(localeMap, `${id} Name`) ?? fallback ?? id;
-
   const builder = new CatalogBuilder();
 
   // --- Priority 1a (TryAdd): ItemSlots & ItemPrototypes from items.json ---
-  const parsedItems: Array<{
-    id: string;
-    rawName?: string;
-    parentId?: string;
-    type?: string;
-    protoId?: string;
-    props?: JsonRecord;
-  }> = [];
-
+  const parsedItems: NormalizedItemRecord[] = [];
   for (const [rawKey, rawVal] of Object.entries(itemsRaw)) {
     if (!isRecord(rawVal)) {
       continue;
@@ -344,39 +318,19 @@ export function loadFromSptData(
     if (!id) {
       continue;
     }
-    const rawName = getNonEmptyString(rawVal, '_name');
-    const parentId = normalizeMongoId(rawVal['_parent']) ?? undefined;
-    const type = getNonEmptyString(rawVal, '_type');
-    const protoId = normalizeMongoId(rawVal['_proto']) ?? undefined;
-    const props = getRecord(rawVal, '_props');
-    parsedItems.push({ id, rawName, parentId, type, protoId, props });
-
-    const ownerName = itemDisplayName(id, rawName);
-    extractItemSlots(props, ownerName, id, builder);
-    if (protoId) {
-      builder.tryAdd({
-        id: protoId,
-        kind: 'itemPrototype',
-        name: `${ownerName} prototype`,
-        parentId: id,
-        parentName: ownerName,
-        source: 'vanilla',
-      });
-    }
-    if (props) {
-      extractProtosRecursive(props, ownerName, id, builder);
-    }
+    parsedItems.push({
+      id,
+      rawName: getNonEmptyString(rawVal, '_name'),
+      parentId: normalizeMongoId(rawVal['_parent']) ?? undefined,
+      type: getNonEmptyString(rawVal, '_type'),
+      protoId: normalizeMongoId(rawVal['_proto']) ?? undefined,
+      props: getRecord(rawVal, '_props'),
+    });
   }
+  indexItemSlotsAndProtos(parsedItems, localeMap, builder);
 
   // Customization protos (Priority 1c TryAdd)
-  const parsedCustomizations: Array<{
-    id: string;
-    rawName?: string;
-    parentId?: string;
-    type?: string;
-    protoId?: string;
-    props?: JsonRecord;
-  }> = [];
+  const parsedCustomizations: NormalizedCustomizationRecord[] = [];
   if (isRecord(customizationRaw)) {
     for (const [rawKey, rawVal] of Object.entries(customizationRaw)) {
       if (!isRecord(rawVal)) {
@@ -386,33 +340,17 @@ export function loadFromSptData(
       if (!id) {
         continue;
       }
-      const rawName = getNonEmptyString(rawVal, '_name');
-      const parentId = normalizeMongoId(rawVal['_parent']) ?? undefined;
-      const type = getNonEmptyString(rawVal, '_type');
-      const protoId = normalizeMongoId(rawVal['_proto']) ?? undefined;
-      const props = getRecord(rawVal, '_props');
-      parsedCustomizations.push({ id, rawName, parentId, type, protoId, props });
-
-      const custName =
-        resolveLocaleText(localeMap, `${id} Name`, `${id} name`) ??
-        rawName ??
-        (props ? getNonEmptyString(props, 'Name') : undefined) ??
-        id;
-      if (protoId) {
-        builder.tryAdd({
-          id: protoId,
-          kind: 'itemPrototype',
-          name: `${custName} prototype`,
-          parentId: id,
-          parentName: custName,
-          source: 'vanilla',
-        });
-      }
-      if (props) {
-        extractProtosRecursive(props, custName, id, builder);
-      }
+      parsedCustomizations.push({
+        id,
+        rawName: getNonEmptyString(rawVal, '_name'),
+        parentId: normalizeMongoId(rawVal['_parent']) ?? undefined,
+        type: getNonEmptyString(rawVal, '_type'),
+        protoId: normalizeMongoId(rawVal['_proto']) ?? undefined,
+        props: getRecord(rawVal, '_props'),
+      });
     }
   }
+  indexCustomizationProtos(parsedCustomizations, localeMap, builder);
 
   // --- Priority 1b (TryAdd): Story chapters, QuestConditions, QuestVariables ---
   const addStoryChapter = (chapterIdRaw: unknown): void => {
@@ -420,12 +358,10 @@ export function loadFromSptData(
     if (!chId) {
       return;
     }
-    const chName =
-      resolveLocaleText(localeMap, `${chId} name`, `${chId} Name`) ?? chId;
     builder.tryAdd({
       id: chId,
       kind: 'storyChapter',
-      name: chName,
+      name: resolveLocaleText(localeMap, `${chId} name`, `${chId} Name`) ?? chId,
       source: 'vanilla',
     });
   };
@@ -496,8 +432,6 @@ export function loadFromSptData(
   // --- Traders & Suits (Priority 2 & 5) ---
   const traderNames = new Map<string, string>();
   const suitMetaBySuiteId = new Map<string, HoverMeta>();
-  const resolveLocaleItemName = (id: string): string | undefined =>
-    resolveLocaleText(localeMap, `${id} Name`);
   const tradersDir = join(db, 'traders');
   if (existsSync(tradersDir)) {
     let dirs: import('node:fs').Dirent[] = [];
@@ -517,108 +451,28 @@ export function loadFromSptData(
       if (!traderId) {
         continue;
       }
-      const rawNick = getNonEmptyString(baseRaw, 'nickname');
-      const traderName =
-        resolveLocaleText(localeMap, `${traderId} Nickname`) ?? rawNick ?? traderId;
-      traderNames.set(traderId, traderName);
-
       // Suits (skip bearsuits.json and usecsuits.json per TraderReader.cs)
       const suitsRaw = readOptionalJsonc(join(tradersDir, dir.name, 'suits.json'), warnings);
-      const uniqueSuiteIds = new Set<string>();
-      const validSuits: Array<{ suiteId: string; offerId: string | null; raw: JsonRecord }> = [];
-      const fallbackOfferOnlySuits: Array<{ offerId: string; raw: JsonRecord }> = [];
-
-      if (Array.isArray(suitsRaw)) {
-        for (const suit of suitsRaw) {
-          if (!isRecord(suit)) {
-            continue;
-          }
-          const suiteId = normalizeMongoId(suit['suiteId']);
-          const offerId = normalizeMongoId(suit['_id']);
-          if (suiteId) {
-            uniqueSuiteIds.add(suiteId);
-            validSuits.push({ suiteId, offerId, raw: suit });
-          } else if (offerId) {
-            fallbackOfferOnlySuits.push({ offerId, raw: suit });
-          }
-        }
-      }
-      validSuits.sort(
-        (a, b) =>
-          ordinalCompare(a.suiteId, b.suiteId) ||
-          ordinalCompare(a.offerId ?? '', b.offerId ?? '')
-      );
-
-      const traderMeta = buildTraderHoverMeta({
+      assembleTraderAndSuits({
+        traderId,
         base: baseRaw,
-        uniqueSuitCount: uniqueSuiteIds.size,
+        suitsRaw,
+        suitOfferIdKey: '_id',
+        localeMap,
+        traderNames,
+        suitMetaBySuiteId,
+        builder,
+        includeDescriptions: true,
       });
-      builder.set({
-        id: traderId,
-        kind: 'trader',
-        name: traderName,
-        description: resolveLocaleText(localeMap, `${traderId} Description`),
-        source: 'vanilla',
-        meta: Object.keys(traderMeta).length > 0 ? traderMeta : undefined,
-      });
-
-      for (const { suiteId, offerId, raw: suit } of validSuits) {
-        const suitName = resolveLocaleText(localeMap, `${suiteId} Name`) ?? suiteId;
-        const suitMeta = buildSuitHoverMeta({
-          rawSuit: suit,
-          resolveItemName: resolveLocaleItemName,
-        });
-        const optSuitMeta = Object.keys(suitMeta).length > 0 ? suitMeta : undefined;
-        if (optSuitMeta && !suitMetaBySuiteId.has(suiteId)) {
-          suitMetaBySuiteId.set(suiteId, optSuitMeta);
-        }
-        builder.set({
-          id: suiteId,
-          kind: 'suit',
-          name: suitName,
-          parentId: traderId,
-          parentName: traderName,
-          source: 'vanilla',
-          meta: suitMetaBySuiteId.get(suiteId),
-        });
-        if (offerId && offerId !== suiteId) {
-          builder.tryAdd({
-            id: offerId,
-            kind: 'suit',
-            name: `${suitName} (offer)`,
-            parentId: traderId,
-            parentName: traderName,
-            source: 'vanilla',
-            meta: optSuitMeta,
-          });
-        }
-      }
-      for (const { offerId, raw: suit } of fallbackOfferOnlySuits) {
-        const suitMeta = buildSuitHoverMeta({
-          rawSuit: suit,
-          resolveItemName: resolveLocaleItemName,
-        });
-        builder.tryAdd({
-          id: offerId,
-          kind: 'suit',
-          name: resolveLocaleText(localeMap, `${offerId} Name`) ?? offerId,
-          parentId: traderId,
-          parentName: traderName,
-          source: 'vanilla',
-          meta: Object.keys(suitMeta).length > 0 ? suitMeta : undefined,
-        });
-      }
     }
   }
 
   // --- Priority 3: Handbook Categories ---
   for (const cat of handbookCategories) {
-    const catName =
-      resolveLocaleText(localeMap, cat.id, `${cat.id} Name`) ?? cat.id;
     builder.set({
       id: cat.id,
       kind: 'handbookCategory',
-      name: catName,
+      name: resolveLocaleText(localeMap, cat.id, `${cat.id} Name`) ?? cat.id,
       parentId: cat.parentId,
       source: 'vanilla',
     });
@@ -636,13 +490,7 @@ export function loadFromSptData(
     } catch {
       dirs = [];
     }
-    const rawLocs: Array<{
-      id: string;
-      mapKey: string;
-      baseName: string;
-      desc?: string;
-      baseRaw: JsonRecord;
-    }> = [];
+    const rawLocs: NormalizedLocationRecord[] = [];
     for (const dir of dirs) {
       const baseRaw = readOptionalJsonc(join(locationsDir, dir.name, 'base.json'), warnings);
       if (!isRecord(baseRaw)) {
@@ -657,26 +505,15 @@ export function loadFromSptData(
         getNonEmptyString(baseRaw, 'Name') ??
         getNonEmptyString(baseRaw, 'Id') ??
         dir.name;
-      const desc = resolveLocaleText(localeMap, `${baseId} Description`);
-      rawLocs.push({ id: baseId, mapKey: dir.name, baseName, desc, baseRaw });
-    }
-    const disambiguated = disambiguateLocationNames(rawLocs);
-    for (const loc of rawLocs) {
-      const displayName = disambiguated.get(loc.id) ?? loc.baseName;
-      locationNames.set(loc.id, displayName);
-      builder.set({
-        id: loc.id,
-        kind: 'location',
-        name: displayName,
-        description: loc.desc,
-        source: 'vanilla',
-        meta: buildLocationHoverMeta({
-          mapKey: loc.mapKey,
-          base: loc.baseRaw,
-          resolveItemName: resolveLocaleItemName,
-        }),
+      rawLocs.push({
+        id: baseId,
+        mapKey: dir.name,
+        baseName,
+        desc: resolveLocaleText(localeMap, `${baseId} Description`),
+        base: baseRaw,
       });
     }
+    assembleLocations({ rawLocations: rawLocs, localeMap, locationNames, builder });
   }
 
   // --- Priority 6: Quests (+ conditions, variables, storyChapter) ---
@@ -707,80 +544,24 @@ export function loadFromSptData(
       if (!questId) {
         continue;
       }
-      const questName = questNames.get(questId) ?? questId;
-      const questDesc = resolveLocaleText(
+      assembleQuestEntityAndChildren({
+        questId,
+        questName: questNames.get(questId) ?? questId,
+        questDesc: resolveLocaleText(
+          localeMap,
+          getNonEmptyString(rawVal, 'description'),
+          `${questId} description`,
+          `${questId} Description`
+        ),
+        rawQuest: rawVal,
+        conditionStages: LIVE_QUEST_CONDITION_STAGES,
+        rewardStages: LIVE_QUEST_REWARD_STAGES,
+        traderNames,
+        locationNames,
+        questNames,
         localeMap,
-        getNonEmptyString(rawVal, 'description'),
-        `${questId} description`,
-        `${questId} Description`
-      );
-      const traderId = normalizeMongoId(rawVal['traderId']) ?? undefined;
-      const traderName = traderId ? traderNames.get(traderId) : undefined;
-      const meta: Record<string, string | number | boolean> = {};
-      if (traderName) {
-        meta['Trader'] = traderName;
-      } else if (traderId) {
-        meta['Trader'] = traderId;
-      }
-      const qType = getNonEmptyString(rawVal, 'type');
-      if (qType) {
-        meta['Type'] = qType;
-      }
-      Object.assign(
-        meta,
-        buildQuestHoverMeta({
-          rawQuest: rawVal,
-          resolveLocationName: (id) => locationNames.get(id),
-          resolveQuestName: (id) => questNames.get(id),
-        })
-      );
-
-      builder.set({
-        id: questId,
-        kind: 'quest',
-        name: questName,
-        description: questDesc,
-        parentId: traderId,
-        parentName: traderName,
-        source: 'vanilla',
-        meta: Object.keys(meta).length > 0 ? meta : undefined,
+        builder,
       });
-
-      const conds = getRecord(rawVal, 'conditions');
-      if (conds) {
-        for (const stage of ['AvailableForStart', 'AvailableForFinish', 'Fail', 'AutoStart']) {
-          extractRawQuestConditionsRecursive(conds[stage], questId, questName, builder);
-        }
-      }
-
-      const rewards = getRecord(rawVal, 'rewards');
-      if (rewards) {
-        for (const stage of ['Started', 'Success', 'Fail']) {
-          const list = getArray(rewards, stage);
-          if (!list) {
-            continue;
-          }
-          for (const rew of list) {
-            if (!isRecord(rew)) {
-              continue;
-            }
-            const rewType = getNonEmptyString(rew, 'type');
-            if (rewType === 'GlobalVariable') {
-              recordQuestVariableTargets(rew['target'], questId, questName, builder);
-            } else if (rewType === 'Achievement') {
-              const achId = normalizeMongoId(rew['target']);
-              if (achId) {
-                builder.tryAdd({
-                  id: achId,
-                  kind: 'achievement',
-                  name: resolveLocaleText(localeMap, `${achId} name`, `${achId} Name`) ?? achId,
-                  source: 'vanilla',
-                });
-              }
-            }
-          }
-        }
-      }
     }
   }
 
@@ -809,11 +590,6 @@ export function loadFromSptData(
         resolveLocaleText(localeMap, `${achId} name`, `${achId} Name`) ??
         getNonEmptyString(ach, 'name') ??
         achId;
-      const achDesc = resolveLocaleText(
-        localeMap,
-        `${achId} description`,
-        `${achId} Description`
-      );
       const meta: Record<string, string | number | boolean> = {};
       const rarity = getNonEmptyString(ach, 'rarity');
       if (rarity) {
@@ -823,7 +599,11 @@ export function loadFromSptData(
         id: achId,
         kind: 'achievement',
         name: achName,
-        description: achDesc,
+        description: resolveLocaleText(
+          localeMap,
+          `${achId} description`,
+          `${achId} Description`
+        ),
         source: 'vanilla',
         meta: Object.keys(meta).length > 0 ? meta : undefined,
       });
@@ -844,27 +624,9 @@ export function loadFromSptData(
         continue;
       }
       const areaId = normalizeMongoId(area['_id']);
-      if (!areaId) {
-        continue;
+      if (areaId) {
+        assembleHideoutArea(areaId, area, localeMap, builder);
       }
-      const areaType = getNumber(area, 'type');
-      const areaName =
-        (areaType !== undefined
-          ? resolveLocaleText(localeMap, `hideout_area_${areaType}_name`)
-          : undefined) ??
-        (areaType !== undefined ? `Area ${areaType}` : areaId);
-      const areaMeta: Record<string, string | number | boolean> = {};
-      if (areaType !== undefined) {
-        areaMeta['AreaType'] = areaType;
-      }
-      Object.assign(areaMeta, buildHideoutAreaHoverMeta(area));
-      builder.set({
-        id: areaId,
-        kind: 'hideoutArea',
-        name: areaName,
-        source: 'vanilla',
-        meta: Object.keys(areaMeta).length > 0 ? areaMeta : undefined,
-      });
     }
   }
 
@@ -877,29 +639,9 @@ export function loadFromSptData(
           continue;
         }
         const recId = normalizeMongoId(rec['_id']);
-        if (!recId) {
-          continue;
+        if (recId) {
+          assembleHideoutRecipe(recId, rec, localeMap, builder);
         }
-        const endProduct = normalizeMongoId(rec['endProduct']);
-        const productName = endProduct ? itemDisplayName(endProduct) : recId;
-        const areaType = getNumber(rec, 'areaType');
-        const meta: Record<string, string | number | boolean> = {};
-        if (areaType !== undefined) {
-          const aName = resolveLocaleText(localeMap, `hideout_area_${areaType}_name`);
-          meta['Station'] = aName ?? `Area ${areaType}`;
-        }
-        const rawCount = parseFiniteNumber(rec['count']);
-        meta['Count'] = rawCount !== undefined ? Math.trunc(rawCount) : 1;
-        Object.assign(meta, buildHideoutRecipeHoverMeta(rec));
-        builder.set({
-          id: recId,
-          kind: 'hideoutRecipe',
-          name: `Craft: ${productName}`,
-          parentId: endProduct ?? undefined,
-          parentName: endProduct ? productName : undefined,
-          source: 'vanilla',
-          meta: Object.keys(meta).length > 0 ? meta : undefined,
-        });
       }
     }
 
@@ -911,20 +653,9 @@ export function loadFromSptData(
           continue;
         }
         const scavId = normalizeMongoId(scav['_id']);
-        if (!scavId) {
-          continue;
+        if (scavId) {
+          assembleScavCaseRecipe(scavId, scav, localeMap, builder);
         }
-        const scavMeta = buildScavCaseHoverMeta({
-          rawRecipe: scav,
-          resolveItemName: resolveLocaleItemName,
-        });
-        builder.set({
-          id: scavId,
-          kind: 'hideoutRecipe',
-          name: 'Scav Case Recipe',
-          source: 'vanilla',
-          meta: Object.keys(scavMeta).length > 0 ? scavMeta : undefined,
-        });
       }
     }
   }
@@ -935,20 +666,9 @@ export function loadFromSptData(
         continue;
       }
       const scavId = normalizeMongoId(scav['_id']);
-      if (!scavId) {
-        continue;
+      if (scavId) {
+        assembleScavCaseRecipe(scavId, scav, localeMap, builder);
       }
-      const scavMeta = buildScavCaseHoverMeta({
-        rawRecipe: scav,
-        resolveItemName: resolveLocaleItemName,
-      });
-      builder.set({
-        id: scavId,
-        kind: 'hideoutRecipe',
-        name: 'Scav Case Recipe',
-        source: 'vanilla',
-        meta: Object.keys(scavMeta).length > 0 ? scavMeta : undefined,
-      });
     }
   }
 
@@ -963,21 +683,9 @@ export function loadFromSptData(
           continue;
         }
         const cid = normalizeMongoId(entry['id'] ?? entry['_id']);
-        if (!cid) {
-          continue;
+        if (cid) {
+          assembleHideoutCustomisation(cid, entry, localeMap, builder);
         }
-        const itemId = normalizeMongoId(entry['itemId']);
-        const sysName = getNonEmptyString(entry, 'systemName');
-        const label =
-          (itemId ? itemDisplayName(itemId) : undefined) ??
-          sysName ??
-          cid;
-        builder.set({
-          id: cid,
-          kind: 'hideoutCustomisation',
-          name: label,
-          source: 'vanilla',
-        });
       }
     }
   }
@@ -994,143 +702,44 @@ export function loadFromSptData(
         if (!presetId) {
           continue;
         }
-        const rawName = getNonEmptyString(rawVal, '_name');
-        const encTpl = normalizeMongoId(rawVal['_encyclopedia']) ?? undefined;
         const presetItems = getArray(rawVal, '_items');
         let rootTpl: string | undefined;
         if (presetItems && presetItems.length > 0 && isRecord(presetItems[0])) {
           rootTpl = normalizeMongoId(presetItems[0]['_tpl']) ?? undefined;
         }
-        const resolvedName =
-          resolveLocaleText(localeMap, presetId, `${presetId} Name`) ??
-          rawName ??
-          (rootTpl ? `${itemDisplayName(rootTpl)} preset` : undefined) ??
-          (encTpl ? `${itemDisplayName(encTpl)} preset` : undefined) ??
-          presetId;
-        const presetMeta = buildItemPresetHoverMeta({ rawPreset: rawVal });
-        builder.set({
-          id: presetId,
-          kind: 'itemPreset',
-          name: resolvedName,
-          shortName: resolveLocaleText(localeMap, `${presetId} ShortName`),
-          parentId: rootTpl ?? encTpl,
-          parentName: rootTpl ? itemDisplayName(rootTpl) : undefined,
-          source: 'vanilla',
-          meta: Object.keys(presetMeta).length > 0 ? presetMeta : undefined,
+        assembleItemPreset({
+          presetId,
+          rawName: getNonEmptyString(rawVal, '_name'),
+          rootTpl,
+          encTpl: normalizeMongoId(rawVal['_encyclopedia']) ?? undefined,
+          rawPreset: rawVal,
+          localeMap,
+          builder,
         });
       }
     }
   }
 
   // --- Priority 6d: Customization / CustomizationNode ---
-  for (const cust of parsedCustomizations) {
-    const kind = getEntityKindForTemplate(cust.type, 'customizationNode', 'customization');
-    const name =
-      resolveLocaleText(localeMap, `${cust.id} Name`, `${cust.id} name`) ??
-      cust.rawName ??
-      (cust.props ? getNonEmptyString(cust.props, 'Name') : undefined) ??
-      cust.id;
-    const custMeta =
-      kind === 'customization'
-        ? buildCustomizationHoverMeta({
-            props: cust.props,
-            mergedSuitMeta: suitMetaBySuiteId.get(cust.id),
-          })
-        : {};
-    builder.set({
-      id: cust.id,
-      kind,
-      name,
-      shortName: resolveLocaleText(localeMap, `${cust.id} ShortName`),
-      description: resolveLocaleText(localeMap, `${cust.id} Description`),
-      parentId: cust.parentId,
-      source: 'vanilla',
-      meta: Object.keys(custMeta).length > 0 ? custMeta : undefined,
-    });
-  }
+  assembleCustomizationEntities({
+    customizations: parsedCustomizations,
+    localeMap,
+    suitMetaBySuiteId,
+    builder,
+    includeDescriptions: true,
+  });
 
   // --- Priority 7 (highest): Items / Nodes ---
-  const stimulatorBuffsByKey = extractStimulatorBuffsFromGlobals(globalsRaw);
-  const parentNameLookup = new Map<string, string>();
-  const parentById = new Map<string, string>();
-  const propsById = new Map<string, JsonRecord>();
-  for (const item of parsedItems) {
-    const resolvedName =
-      resolveLocaleText(localeMap, `${item.id} Name`) ?? item.rawName ?? item.id;
-    parentNameLookup.set(item.id, resolvedName);
-    if (item.parentId) {
-      parentById.set(item.id, item.parentId);
-    }
-    if (item.props) {
-      propsById.set(item.id, item.props);
-    }
-  }
-
-  for (const item of parsedItems) {
-    const kind = getEntityKindForTemplate(item.type, 'node', 'item');
-    const name = parentNameLookup.get(item.id) ?? item.id;
-    const shortName = resolveLocaleText(localeMap, `${item.id} ShortName`);
-    const description = resolveLocaleText(localeMap, `${item.id} Description`);
-    const parentName = item.parentId ? parentNameLookup.get(item.parentId) : undefined;
-    const handbookCategoryId =
-      kind === 'item' ? handbookCategoryByItem.get(item.id) : undefined;
-
-    const meta: Record<string, string | number | boolean> = {};
-    const hbPrice = handbookPriceByItem.get(item.id);
-    if (hbPrice !== undefined) {
-      meta['Handbook'] = `${hbPrice.toLocaleString('en-US')} ₽`;
-    }
-    const fleaBlacklisted = kind === 'item' && item.props?.['CanSellOnRagfair'] === false;
-    const fleaPrice = fleaPriceByItem.get(item.id);
-    if (fleaPrice !== undefined) {
-      meta['Flea'] = fleaBlacklisted
-        ? `${fleaPrice.toLocaleString('en-US')} ₽ (blacklisted)`
-        : `${fleaPrice.toLocaleString('en-US')} ₽`;
-    } else if (fleaBlacklisted) {
-      meta['Flea'] = 'Blacklisted';
-    }
-    if (item.props) {
-      const w = getNumber(item.props, 'Width');
-      const h = getNumber(item.props, 'Height');
-      const stackMax =
-        kind === 'item' ? parseFiniteNumber(item.props['StackMaxSize']) : undefined;
-      if (w !== undefined && h !== undefined) {
-        meta['Size'] =
-          stackMax !== undefined && stackMax > 1
-            ? `${w}×${h} · Stack ${Math.trunc(stackMax).toLocaleString('en-US')}`
-            : `${w}×${h}`;
-      }
-      if (item.props['QuestItem'] === true) {
-        meta['QuestItem'] = true;
-      }
-      if (kind === 'item') {
-        Object.assign(
-          meta,
-          buildItemHoverMeta({
-            id: item.id,
-            props: item.props,
-            parentById,
-            propsById,
-            nameById: parentNameLookup,
-            stimulatorBuffsByKey,
-          })
-        );
-      }
-    }
-
-    builder.set({
-      id: item.id,
-      kind,
-      name,
-      shortName: shortName !== name ? shortName : undefined,
-      description,
-      parentId: item.parentId,
-      parentName,
-      handbookCategoryId,
-      source: 'vanilla',
-      meta: Object.keys(meta).length > 0 ? meta : undefined,
-    });
-  }
+  assembleItemAndNodeEntities({
+    items: parsedItems,
+    localeMap,
+    handbookPriceByItem,
+    handbookCategoryByItem,
+    fleaPriceByItem,
+    globalsRaw,
+    builder,
+    includeDescriptions: true,
+  });
 
   // --- Priority 8 (lowest, TryAdd): Config-referenced 24-hex IDs ---
   const configsDir = join(resolved.dataRoot, 'configs');

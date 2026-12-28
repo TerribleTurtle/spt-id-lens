@@ -1,11 +1,13 @@
-import { readdirSync } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { extname } from 'node:path';
 import type { CompactIndex } from './compactIndex.js';
+import {
+  normalizePathKey,
+  readUtf8FileCapped,
+  walkWorkspaceFiles,
+} from './fsSecurity.js';
 import {
   hasSkippedDirectorySegment,
   isGeneratedSptDataDiffArtifact,
-  isSkippedRelativeDir,
-  readUtf8FileCapped,
   scanMongoIdOccurrences,
   shouldSkipPathForDiagnostics,
 } from './scanner.js';
@@ -86,13 +88,15 @@ export function hasWorkspaceScanInputsChanged(
   );
 }
 
+export type CustomIdCollection = ReadonlySet<string> | ReadonlyMap<string, CompactEntity>;
+
 export interface EvaluateDiagnosticsInput {
   filePath: string;
   workspaceRoot?: string;
   text: string;
   isSptWorkspace: boolean;
   index: CatalogIdLookup;
-  customEntities?: ReadonlyMap<string, CompactEntity>;
+  customEntities?: CustomIdCollection;
   ignoredIds?: ReadonlySet<string>;
   watchedIds?: ReadonlySet<string>;
   workspaceSelfIds?: ReadonlySet<string>;
@@ -224,7 +228,7 @@ const EXTRA_WALK_SKIP_DIRS: ReadonlySet<string> = new Set([
 ]);
 
 export const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
-export const MAX_LOCATIONS_PER_SELF_ID = 20;
+const MAX_LOCATIONS_PER_SELF_ID = 20;
 
 export interface WorkspaceSelfIdData {
   selfIds: Set<string>;
@@ -239,10 +243,10 @@ export function appendUniqueEntityLocation(
   if (target.length >= maxCount) {
     return;
   }
-  const nextPath = normalizeOverrideKey(loc.filePath);
+  const nextPath = normalizePathKey(loc.filePath);
   const duplicate = target.some(
     (existing) =>
-      normalizeOverrideKey(existing.filePath) === nextPath &&
+      normalizePathKey(existing.filePath) === nextPath &&
       existing.line === loc.line &&
       existing.startCol === loc.startCol
   );
@@ -307,63 +311,20 @@ export function discoverScannableWorkspaceFiles(
     maxFiles?: number;
   } = {}
 ): string[] {
-  const maxDepth = options.maxDepth ?? 32;
   const includeTests = options.includeTests ?? false;
   const includeSptIds = options.includeSptIds ?? true;
-  const maxFiles =
-    options.maxFiles !== undefined && options.maxFiles > 0
-      ? Math.trunc(options.maxFiles)
-      : Number.POSITIVE_INFINITY;
-  const files: string[] = [];
-  const stack: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 0 }];
 
-  while (stack.length > 0 && files.length < maxFiles) {
-    const current = stack.pop();
-    if (!current) {
-      break;
-    }
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = readdirSync(current.dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (files.length >= maxFiles) {
-        break;
-      }
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const fullPath = join(current.dir, entry.name);
-      if (entry.isDirectory()) {
-        const lower = entry.name.toLowerCase();
-        if (
-          current.depth >= maxDepth ||
-          entry.name.startsWith('.') ||
-          isSkippedRelativeDir(entry.name, basename(current.dir), EXTRA_WALK_SKIP_DIRS) ||
-          (!includeTests && (lower === 'tests' || lower.includes('tests')))
-        ) {
-          continue;
-        }
-        stack.push({ dir: fullPath, depth: current.depth + 1 });
-      } else if (
-        entry.isFile() &&
-        (!shouldSkipPathForDiagnostics(fullPath, rootDir) ||
-          (includeSptIds &&
-            isSptIdsFilename(fullPath) &&
-            !hasSkippedDirectorySegment(fullPath, rootDir)))
-      ) {
-        files.push(fullPath);
-      }
-    }
-  }
-
-  return files;
-}
-
-function normalizeOverrideKey(filePath: string): string {
-  return process.platform === 'win32' ? filePath.toLowerCase() : filePath;
+  return walkWorkspaceFiles(rootDir, {
+    maxDepth: options.maxDepth ?? 32,
+    maxFiles: options.maxFiles,
+    extraSkipDirs: EXTRA_WALK_SKIP_DIRS,
+    skipDir: (dirName) => !includeTests && dirName.toLowerCase().includes('tests'),
+    matchFile: (_fileName, fullPath) =>
+      !shouldSkipPathForDiagnostics(fullPath, rootDir) ||
+      (includeSptIds &&
+        isSptIdsFilename(fullPath) &&
+        !hasSkippedDirectorySegment(fullPath, rootDir)),
+  }).map((entry) => entry.filePath);
 }
 
 export interface WorkspaceScanOptions {
@@ -374,11 +335,11 @@ export interface WorkspaceScanOptions {
   /** Preferred locale for legacy `.sptids` custom ID files (defaults to `'en'`). */
   preferredLocale?: string;
   /**
-   * Optional custom entities from trusted external sources (`extraIdFiles` / `user/mods/`).
+   * Optional custom entities/IDs from trusted external sources (`extraIdFiles` / `user/mods/`).
    * Kept strictly separate from vanilla `index.hasCatalogId` so `.sptids*` entries overriding
    * external mod IDs never trigger false `sptIdLens.vanillaShadow` warnings.
    */
-  externalCustomEntities?: ReadonlyMap<string, CompactEntity>;
+  externalCustomEntities?: CustomIdCollection;
 }
 
 /**
@@ -399,7 +360,7 @@ export function scanWorkspaceFoldersForDiagnostics(
   if (options.openFileOverrides && options.openFileOverrides.size > 0) {
     normalizedOverrides = new Map<string, string>();
     for (const [filePath, text] of options.openFileOverrides.entries()) {
-      normalizedOverrides.set(normalizeOverrideKey(filePath), text);
+      normalizedOverrides.set(normalizePathKey(filePath), text);
     }
   }
 
@@ -410,14 +371,14 @@ export function scanWorkspaceFoldersForDiagnostics(
   );
   const watch = loadWorkspaceWatchProfiles(workspaceFolders, normalizedOverrides);
 
-  // Merge external custom entities below workspace .sptids (workspace .sptids wins)
-  let mergedCustomEntities: ReadonlyMap<string, CompactEntity> = sptids.entities;
+  // Merge external custom IDs with workspace .sptids without allocating synthetic CompactEntity shells
+  let mergedCustomIds: CustomIdCollection = sptids.entities;
   if (options.externalCustomEntities && options.externalCustomEntities.size > 0) {
-    const combined = new Map<string, CompactEntity>(options.externalCustomEntities);
-    for (const [id, entity] of sptids.entities) {
-      combined.set(id, entity);
+    const combined = new Set<string>(sptids.entities.keys());
+    for (const id of options.externalCustomEntities.keys()) {
+      combined.add(id);
     }
-    mergedCustomEntities = combined;
+    mergedCustomIds = combined;
   }
 
   const maxFiles =
@@ -435,7 +396,7 @@ export function scanWorkspaceFoldersForDiagnostics(
         includeTests: options.includeTests,
         maxFiles: seenPaths.size + 1,
       });
-      if (probe.some((p) => !seenPaths.has(normalizeOverrideKey(p)))) {
+      if (probe.some((p) => !seenPaths.has(normalizePathKey(p)))) {
         truncatedByFileCap = true;
         break;
       }
@@ -447,7 +408,7 @@ export function scanWorkspaceFoldersForDiagnostics(
       maxFiles: remaining !== undefined ? remaining + seenPaths.size + 1 : undefined,
     });
     for (const filePath of files) {
-      const key = normalizeOverrideKey(filePath);
+      const key = normalizePathKey(filePath);
       if (seenPaths.has(key)) {
         continue;
       }
@@ -467,7 +428,7 @@ export function scanWorkspaceFoldersForDiagnostics(
   const loadedFiles: Array<{ filePath: string; workspaceRoot: string; text: string }> = [];
   const workspaceSelfIds = new Set<string>();
   for (const { filePath, workspaceRoot } of discovered) {
-    const override = normalizedOverrides?.get(normalizeOverrideKey(filePath));
+    const override = normalizedOverrides?.get(normalizePathKey(filePath));
     const text = override ?? readUtf8FileCapped(filePath, MAX_SCAN_FILE_BYTES);
     if (text === null) {
       continue;
@@ -494,7 +455,7 @@ export function scanWorkspaceFoldersForDiagnostics(
       text,
       isSptWorkspace: true,
       index,
-      customEntities: mergedCustomEntities,
+      customEntities: mergedCustomIds,
       ignoredIds: watch.ignoredIds,
       watchedIds: watch.watchedIds,
       workspaceSelfIds,

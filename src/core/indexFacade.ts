@@ -8,11 +8,17 @@ import {
 import type { JsonRecord } from './json.js';
 import { detectDataSource } from './paths.js';
 import {
-  extractRawEntity,
-  parseSnapshotObject,
+  notFoundResult,
   type RawEntityExtractionResult,
-} from './rawEntityExtractor.js';
-import { formatSnapshotLocaleWarning, loadFromSnapshot } from './snapshotLoader.js';
+} from './rawEntityHelpers.js';
+import { extractRawEntityFromSnapshot } from './rawEntitySnapshot.js';
+import { extractRawEntityFromSptData } from './rawEntitySptData.js';
+import {
+  formatSnapshotLocaleWarning,
+  loadFromSnapshot,
+  MAX_SNAPSHOT_INFLATED_BYTES,
+  parseSnapshotObject,
+} from './snapshotLoader.js';
 import { loadFromSptData } from './sptLoader.js';
 import type {
   EntityKind,
@@ -20,7 +26,7 @@ import type {
   SerializedIndexPayload,
 } from './types.js';
 
-export const RAW_SNAPSHOT_CACHE_TTL_MS = 30_000;
+const RAW_SNAPSHOT_CACHE_TTL_MS = 30_000;
 
 export class SnapshotObjectCache {
   private cached: {
@@ -223,15 +229,27 @@ export async function extractRawEntityCached(
   options: ExtractRawEntityCachedOptions
 ): Promise<RawEntityExtractionResult> {
   const source = detectDataSource(options.sourcePath);
-  const preParsedSnapshot =
-    source.kind === 'snapshot'
-      ? await options.snapshotCache.getOrParse(source.rootPath)
-      : undefined;
-  return extractRawEntity(
-    options.sourcePath,
+  if (source.kind === 'snapshot') {
+    const preParsedSnapshot = await options.snapshotCache.getOrParse(source.rootPath);
+    return extractRawEntityFromSnapshot(
+      source.rootPath,
+      options.id,
+      options.kind,
+      options.hint,
+      MAX_SNAPSHOT_INFLATED_BYTES,
+      preParsedSnapshot
+    );
+  }
+  if (!source.resolvedDataRoot || !source.resolvedDatabasePath) {
+    return notFoundResult(
+      'spt-data',
+      `Could not resolve SPT database/ directory under: ${source.rootPath}`
+    );
+  }
+  return extractRawEntityFromSptData(
+    { dataRoot: source.resolvedDataRoot, databaseDir: source.resolvedDatabasePath },
     options.id,
     options.kind,
-    options.hint,
-    preParsedSnapshot
+    options.hint
   );
 }

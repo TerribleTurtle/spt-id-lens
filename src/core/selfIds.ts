@@ -1,6 +1,6 @@
 import { extname } from 'node:path';
 import { parseTree, type Node as JsoncNode, type ParseError } from 'jsonc-parser';
-import { buildLineStarts, normalizeMongoId, offsetToLineCol, stripBom } from './json.js';
+import { buildLineStarts, getJsoncStringSpan, normalizeMongoId, offsetToLineCol, stripBom } from './json.js';
 import { MAX_SCAN_LINE_LENGTH, stripCommentsPreservingPositions } from './scanner.js';
 import type { EntityLocation } from './types.js';
 
@@ -39,23 +39,15 @@ function extractStringNodeLocation(
   node: JsoncNode,
   id: string
 ): SelfIdOccurrence | null {
-  const tokenText = text.slice(node.offset, node.offset + node.length);
-  const hasQuotes =
-    tokenText.length >= 2 && tokenText.startsWith('"') && tokenText.endsWith('"');
-  const startOffset = hasQuotes ? node.offset + 1 : node.offset;
-  const endOffset = hasQuotes
-    ? node.offset + node.length - 1
-    : node.offset + node.length;
-  const start = offsetToLineCol(lineStarts, startOffset);
-  const end = offsetToLineCol(lineStarts, endOffset);
-  if (start.line !== end.line) {
+  const span = getJsoncStringSpan(text, lineStarts, node);
+  if (!span) {
     return null;
   }
   return {
     id,
-    line: start.line,
-    startCol: start.col,
-    endCol: end.col,
+    line: span.line,
+    startCol: span.startCol,
+    endCol: span.endCol,
   };
 }
 

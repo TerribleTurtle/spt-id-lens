@@ -14,7 +14,6 @@ import {
   prepareInlineLabelLines,
 } from '../src/core/inlineLabelsCore.js';
 import { parseJsoncText } from '../src/core/json.js';
-import { exportModToSptIdsJsonc } from '../src/core/modIndexer.js';
 import {
   prepareScanLines,
   scanMongoIdOccurrences,
@@ -25,7 +24,7 @@ import {
   extractCodeSelfIdLocations,
   extractJsonSelfIdLocations,
 } from '../src/core/selfIds.js';
-import { upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
+import { exportModToSptIdsJsonc, upsertSptIdsEntry } from '../src/core/sptidsLoader.js';
 import type { CompactEntity } from '../src/core/types.js';
 import {
   addIgnoredIdToWatchProfile,

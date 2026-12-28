@@ -24,25 +24,11 @@ export const STRUCTURAL_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>([
   'config',
 ]);
 
-/** Container kinds traversed recursively during transitive descendant expansion. */
-const RECURSIVE_CONTAINER_KINDS = new Set<EntityKind>([
-  'node',
-  'customizationNode',
-  'handbookCategory',
-]);
-
-/** Abstract container kinds excluded from leaf descendant results. */
-const EXCLUDED_NODE_KINDS = new Set<EntityKind>([
-  'node',
-  'customizationNode',
-  'handbookCategory',
-]);
-
 export const MAX_SEARCH_QUERY_CHARS = 512;
 const MAX_PARENT_FILTERS = 10;
 const MAX_TEXT_TOKENS = 20;
 
-/** Entity kinds eligible for the Quick Search "Insert all descendants" bulk button. */
+/** Container kinds traversed recursively during descendant expansion and eligible for bulk insert. */
 export const BULK_PARENT_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>([
   'node',
   'customizationNode',
@@ -50,9 +36,7 @@ export const BULK_PARENT_KINDS: ReadonlySet<EntityKind> = new Set<EntityKind>([
 ]);
 
 const PARENT_QUERY_CAPABLE_KINDS = new Set<EntityKind>([
-  'node',
-  'customizationNode',
-  'handbookCategory',
+  ...BULK_PARENT_KINDS,
   'trader',
 ]);
 
@@ -289,10 +273,9 @@ export function findTransitiveDescendants(
         continue;
       }
       visited.add(child.id);
-      if (RECURSIVE_CONTAINER_KINDS.has(child.kind)) {
+      if (BULK_PARENT_KINDS.has(child.kind)) {
         queue.push(child.id);
-      }
-      if (!EXCLUDED_NODE_KINDS.has(child.kind)) {
+      } else {
         descendants.push(child);
       }
     }

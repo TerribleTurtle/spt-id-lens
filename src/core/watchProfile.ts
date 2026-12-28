@@ -1,12 +1,12 @@
-import { readdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { applyEdits, modify, type FormattingOptions } from 'jsonc-parser';
-import { getArray, getNumber, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
 import {
-  isSkippedRelativeDir,
+  normalizePathKey,
   readUtf8FileCapped,
   resolveNearestWorkspaceConfigFile,
-} from './scanner.js';
+  walkWorkspaceFiles,
+} from './fsSecurity.js';
+import { getArray, getNumber, isRecord, normalizeMongoId, parseJsoncText } from './json.js';
 
 export const WATCH_PROFILE_FILENAME = 'mod.watch.jsonc';
 const MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024;
@@ -112,38 +112,10 @@ export function parseWatchProfileText(
 }
 
 function discoverWatchProfilesInFolder(root: string, maxDepth = 2): string[] {
-  const found: string[] = [];
-  const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current) {
-      break;
-    }
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = readdirSync(current.dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) {
-        continue;
-      }
-      const fullPath = join(current.dir, entry.name);
-      if (entry.isDirectory()) {
-        if (
-          current.depth < maxDepth &&
-          !entry.name.startsWith('.') &&
-          !isSkippedRelativeDir(entry.name, basename(current.dir))
-        ) {
-          stack.push({ dir: fullPath, depth: current.depth + 1 });
-        }
-      } else if (entry.isFile() && entry.name.toLowerCase() === WATCH_PROFILE_FILENAME) {
-        found.push(fullPath);
-      }
-    }
-  }
+  const found = walkWorkspaceFiles(root, {
+    maxDepth,
+    matchFile: (name) => name.toLowerCase() === WATCH_PROFILE_FILENAME,
+  }).map((entry) => entry.filePath);
 
   found.sort((a, b) => a.localeCompare(b));
   return found;
@@ -169,8 +141,7 @@ export function loadWorkspaceWatchProfiles(
     const discovered = discoverWatchProfilesInFolder(folder, 2);
     for (const fullPath of discovered) {
       try {
-        const overrideKey =
-          process.platform === 'win32' ? fullPath.toLowerCase() : fullPath;
+        const overrideKey = normalizePathKey(fullPath);
         const text =
           openFileOverrides?.get(overrideKey) ??
           readUtf8FileCapped(fullPath, MAX_CONFIG_FILE_BYTES);

@@ -4,15 +4,15 @@ import { join } from 'node:path';
 import Ajv from 'ajv';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanWorkspaceFoldersForDiagnostics } from '../src/core/diagnosticsEngine.js';
+import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/fsSecurity.js';
 import { parseJsoncText } from '../src/core/json.js';
 import {
-  exportModToSptIdsJsonc,
   indexExternalIdSources,
   indexModDirectory,
 } from '../src/core/modIndexer.js';
 import { detectDataSource, discoverSptInstalls, resolveInstalledModsDir } from '../src/core/paths.js';
-import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/scanner.js';
 import {
+  exportModToSptIdsJsonc,
   isLegacySptIdsText,
   resolveTargetSptIdsFile,
   resolveWritableSptIdsTarget,
@@ -578,5 +578,30 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
     });
     expect(uncapped.filesScanned).toBe(11);
     expect(uncapped.entities.get(modCItemId)?.name).toBe('ModC Custom Rifle');
+  });
+
+  it('indexes C# NewItemFromCloneDetails containing raw """ string literals with braces', () => {
+    const modDir = makeTempDir('spt-mod-cs-raw-');
+    const customId = '696000000000000000000099';
+    writeFileSync(
+      join(modDir, 'CustomItems.cs'),
+      [
+        'var item = new NewItemFromCloneDetails {',
+        '  Description = """Includes {braces} and } closing brace inside raw string""",',
+        `  NewId = "${customId}",`,
+        '  Name = """Raw String Carbine""",',
+        '  ShortName = "RSC"',
+        '};',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const indexed = indexModDirectory(modDir);
+    const entity = indexed.entities.get(customId);
+    expect(entity).toBeDefined();
+    expect(entity?.name).toBe('Raw String Carbine');
+    expect(entity?.shortName).toBe('RSC');
+    expect(entity?.description).toBe('Includes {braces} and } closing brace inside raw string');
+    expect(indexed.locations.get(customId)?.line).toBe(2);
   });
 });

@@ -11,13 +11,13 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { normalizePathKey } from './fsSecurity.js';
 import { getArray, getNumber, getRecord, getString, isRecord } from './json.js';
-import { isSafeLocaleCode } from './sptLoader.js';
-import type { ResolvedSptDataPaths } from './paths.js';
+import { isSafeLocaleCode, type ResolvedSptDataPaths } from './paths.js';
 import type { SerializedIndexPayload } from './types.js';
 
 export const CACHE_FORMAT_VERSION = 3;
-export const MAX_CACHE_INFLATED_BYTES = 64 * 1024 * 1024; // 64 MB (typical SPT 5.0 index is ~7 MB)
+const MAX_CACHE_INFLATED_BYTES = 64 * 1024 * 1024; // 64 MB (typical SPT 5.0 index is ~7 MB)
 
 export interface FileStamp {
   rel: string;
@@ -157,7 +157,7 @@ export function computeLiveSptFingerprint(
   };
 }
 
-export function fingerprintsMatch(a: SourceFingerprint, b: SourceFingerprint): boolean {
+function fingerprintsMatch(a: SourceFingerprint, b: SourceFingerprint): boolean {
   if (
     a.formatVersion !== b.formatVersion ||
     a.kind !== b.kind ||
@@ -176,8 +176,8 @@ export function fingerprintsMatch(a: SourceFingerprint, b: SourceFingerprint): b
   return true;
 }
 
-export function getCacheFilePath(cacheDir: string, sourcePath: string, locale: string): string {
-  const normalizedPath = process.platform === 'win32' ? sourcePath.toLowerCase() : sourcePath;
+function getCacheFilePath(cacheDir: string, sourcePath: string, locale: string): string {
+  const normalizedPath = normalizePathKey(sourcePath);
   const hash = createHash('sha256')
     .update(`${CACHE_FORMAT_VERSION}\0${normalizedPath}\0${locale}`)
     .digest('hex')

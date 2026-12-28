@@ -1,7 +1,8 @@
 import { isAbsolute, resolve } from 'node:path';
 import * as vscode from 'vscode';
+import { isUncOrDevicePath } from '../core/fsSecurity.js';
 import { resolveInstalledModsDir } from '../core/paths.js';
-import { isUncOrDevicePath, shouldSkipPathForDiagnostics } from '../core/scanner.js';
+import { shouldSkipPathForDiagnostics } from '../core/scanner.js';
 import { isSptIdsFilename, loadWorkspaceSptIds } from '../core/sptidsLoader.js';
 import type { CompactEntity, EntityLocation } from '../core/types.js';
 import { isWatchProfileFilename, loadWorkspaceWatchProfiles } from '../core/watchProfile.js';

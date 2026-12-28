@@ -1,15 +1,16 @@
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { annotateTextWithNames } from './core/annotateSelection.js';
-import { CMD_PEEK_DESCENDANTS, type BrowserMode, type BrowserNode } from './core/hierarchyBrowser.js';
+import type { BrowserMode, BrowserNode } from './core/hierarchyBrowser.js';
 import type { InlineLabelDecoration } from './core/inlineLabelsCore.js';
 import { generateMongoId } from './core/mongoId.js';
+import { RAW_ENTITY_SCHEME } from './core/rawEntityExtractor.js';
+import type { CompactEntity, EntityKind, IndexSummary } from './core/types.js';
 import {
   CMD_OPEN_RAW_JSON,
+  CMD_PEEK_DESCENDANTS,
   INTERNAL_CMD_COPY_ID,
-  RAW_ENTITY_SCHEME,
-} from './core/rawEntityExtractor.js';
-import type { CompactEntity, EntityKind, IndexSummary } from './core/types.js';
+} from './vscode/commands.js';
 import {
   INTERNAL_CMD_BROWSER_SHOW_MORE,
   runBrowserBulkInsert,

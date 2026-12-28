@@ -10,6 +10,11 @@ import {
   SnapshotObjectCache,
 } from '../core/indexFacade.js';
 import {
+  isPathContainedInRoot,
+  isUncOrDevicePath,
+  normalizePathKey,
+} from '../core/fsSecurity.js';
+import {
   getArray,
   getBoolean,
   getNonEmptyString,
@@ -18,19 +23,15 @@ import {
   type JsonRecord,
 } from '../core/json.js';
 import { generateMongoId } from '../core/mongoId.js';
-import { discoverSptInstalls } from '../core/paths.js';
+import { discoverSptInstalls, isSafeLocaleCode } from '../core/paths.js';
 import { formatRawEntityDocument } from '../core/rawEntityExtractor.js';
 import {
-  isPathContainedInRoot,
-  isUncOrDevicePath,
-} from '../core/scanner.js';
-import {
+  buildParentChildrenMap,
   collectCombinedEntities,
   formatBulkDescendantsSnippet,
   MAX_SEARCH_QUERY_CHARS,
   searchEntities,
 } from '../core/search.js';
-import { isSafeLocaleCode } from '../core/sptLoader.js';
 import { loadWorkspaceSptIds } from '../core/sptidsLoader.js';
 import {
   isValidEntityKind,
@@ -50,6 +51,8 @@ const MAX_MCP_SCAN_FILES = 2000;
 interface LoadedMcpState {
   index: CompactIndex;
   customEntities: ReadonlyMap<string, CompactEntity>;
+  combinedEntities: readonly CompactEntity[];
+  parentChildrenMap: ReadonlyMap<string, readonly CompactEntity[]>;
   browserModel: HierarchyBrowserModel;
 }
 
@@ -107,7 +110,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
       if (!statSync(realWs).isDirectory()) {
         continue;
       }
-      const dedupeKey = process.platform === 'win32' ? realWs.toLowerCase() : realWs;
+      const dedupeKey = normalizePathKey(realWs);
       if (!seenWorkspaces.has(dedupeKey)) {
         seenWorkspaces.add(dedupeKey);
         allowedWorkspaces.push(realWs);
@@ -160,10 +163,13 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
             ? loadWorkspaceSptIds(allowedWorkspaces, undefined, locale)
             : { entities: new Map<string, CompactEntity>() };
         const combined = collectCombinedEntities(idx, sptids.entities);
+        const parentChildrenMap = buildParentChildrenMap(combined);
 
         const state: LoadedMcpState = {
           index: idx,
           customEntities: sptids.entities,
+          combinedEntities: combined,
+          parentChildrenMap,
           browserModel: new HierarchyBrowserModel(combined),
         };
         loadedState = state;
@@ -286,9 +292,12 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
         const limit = Math.max(1, Math.min(Math.trunc(rawLimit), MAX_SEARCH_LIMIT));
         const includeStructural = getBoolean(args, 'includeStructural') ?? false;
 
-        const { index, customEntities } = await ensureIndex();
-        const combined = collectCombinedEntities(index, customEntities);
-        const result = searchEntities(combined, query, { limit, includeStructural });
+        const { combinedEntities, parentChildrenMap } = await ensureIndex();
+        const result = searchEntities(combinedEntities, query, {
+          limit,
+          includeStructural,
+          parentChildrenMap,
+        });
 
         return okJson({
           query,

@@ -249,15 +249,18 @@ export function resolveLocaleText(
   return undefined;
 }
 
-export function extractRawQuestConditionsRecursive(
+/**
+ * Traverses nested quest/achievement condition arrays (`counter.conditions`,
+ * `counterConditions`, `visibilityConditions`) up to `MAX_RECURSION_DEPTH`.
+ * Returning `true` from `visitor` short-circuits traversal immediately.
+ */
+export function walkQuestConditions(
   conditionsRaw: unknown,
-  questId: string,
-  questName: string,
-  builder: CatalogBuilder,
+  visitor: (rawCond: JsonRecord, props: JsonRecord | undefined) => boolean | void,
   depth = 0
-): void {
+): boolean {
   if (depth > MAX_RECURSION_DEPTH || !Array.isArray(conditionsRaw)) {
-    return;
+    return false;
   }
   for (const rawCond of conditionsRaw) {
     if (!isRecord(rawCond)) {
@@ -268,6 +271,39 @@ export function extractRawQuestConditionsRecursive(
       : isRecord(rawCond['_props'])
         ? rawCond['_props']
         : undefined;
+    if (visitor(rawCond, props) === true) {
+      return true;
+    }
+
+    const counter = isRecord(rawCond['counter'])
+      ? rawCond['counter']
+      : isRecord(props?.['counter'])
+        ? props['counter']
+        : undefined;
+    if (counter && walkQuestConditions(counter['conditions'], visitor, depth + 1)) {
+      return true;
+    }
+    if (
+      Array.isArray(rawCond['counterConditions']) &&
+      walkQuestConditions(rawCond['counterConditions'], visitor, depth + 1)
+    ) {
+      return true;
+    }
+    const vis = rawCond['visibilityConditions'] ?? props?.['visibilityConditions'];
+    if (Array.isArray(vis) && walkQuestConditions(vis, visitor, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function extractRawQuestConditionsRecursive(
+  conditionsRaw: unknown,
+  questId: string,
+  questName: string,
+  builder: CatalogBuilder
+): void {
+  walkQuestConditions(conditionsRaw, (rawCond, props) => {
     const condId = normalizeMongoId(rawCond['id'] ?? props?.['id']);
     if (condId) {
       builder.tryAdd({
@@ -283,7 +319,6 @@ export function extractRawQuestConditionsRecursive(
     const condType =
       getNonEmptyString(rawCond, 'conditionType') ??
       getNonEmptyString(rawCond, '_parent');
-
     if (condType === 'GlobalVariableValue') {
       const targetRaw =
         rawCond['target'] ??
@@ -291,36 +326,7 @@ export function extractRawQuestConditionsRecursive(
         rawCond['targets'];
       recordQuestVariableTargets(targetRaw, questId, questName, builder);
     }
-
-    // Recurse into counter.conditions & visibilityConditions (both raw SPT_Data and snapshot shapes)
-    const counter = isRecord(rawCond['counter'])
-      ? rawCond['counter']
-      : isRecord(props?.['counter'])
-        ? props['counter']
-        : undefined;
-    if (counter) {
-      extractRawQuestConditionsRecursive(
-        counter['conditions'],
-        questId,
-        questName,
-        builder,
-        depth + 1
-      );
-    }
-    if (Array.isArray(rawCond['counterConditions'])) {
-      extractRawQuestConditionsRecursive(
-        rawCond['counterConditions'],
-        questId,
-        questName,
-        builder,
-        depth + 1
-      );
-    }
-    const vis = rawCond['visibilityConditions'] ?? props?.['visibilityConditions'];
-    if (Array.isArray(vis)) {
-      extractRawQuestConditionsRecursive(vis, questId, questName, builder, depth + 1);
-    }
-  }
+  });
 }
 
 export function recordQuestVariableTargets(

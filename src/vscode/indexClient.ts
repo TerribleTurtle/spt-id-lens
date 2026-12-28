@@ -4,18 +4,20 @@ import * as vscode from 'vscode';
 import { CompactIndex } from '../core/compactIndex.js';
 import type { RawEntityExtractionResult } from '../core/rawEntityExtractor.js';
 import type {
-  CollectSelfIdsRequest,
   CompactEntity,
   EntityKind,
   EntityLocation,
   ExtractRawEntityHint,
+} from '../core/types.js';
+import type {
+  CollectSelfIdsRequest,
   ExtractRawEntityRequest,
   IndexExternalModsRequest,
   LoadIndexRequest,
   ScanWorkspaceRequest,
   WorkerResponse,
   WorkspaceScanFileDiagnostics,
-} from '../core/types.js';
+} from '../worker/protocol.js';
 
 export type DataSourceOrigin =
   | 'configured'

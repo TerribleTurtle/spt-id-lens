@@ -8,7 +8,7 @@ import {
   type JsonRecord,
 } from './json.js';
 
-export const MAX_HOVER_STAT_KEYS = 6;
+const MAX_HOVER_STAT_KEYS = 6;
 const MAX_ANCESTOR_DEPTH = 16;
 
 // Stable Tarkov base node IDs (walk _parent ancestor chains to support SPT 5.0 intermediate nodes)
@@ -294,15 +294,9 @@ export function formatDurationSeconds(seconds: number): string {
   return `${secs}s`;
 }
 
-export function coerceArmorClass(raw: unknown): number {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0;
-  }
-  if (typeof raw === 'string') {
-    const parsed = Number(raw.trim());
-    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
-  }
-  return 0;
+function coerceArmorClass(raw: unknown): number {
+  const parsed = parseFiniteNumber(raw);
+  return parsed !== undefined && parsed > 0 ? Math.trunc(parsed) : 0;
 }
 
 function getAncestors(
