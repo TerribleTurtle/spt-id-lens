@@ -80,9 +80,16 @@ function findLiveSpt50DataDir(): { dataRoot: string; gameRoot: string } | null {
 function findSnapshotFile(dir: string, matcher: RegExp): string | null {
   const files = readdirSync(dir)
     .filter((f) => matcher.test(f))
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const picked = files[files.length - 1];
   return picked ? join(dir, picked) : null;
+}
+
+function findLatestSpt50Snapshot(dir: string): string | null {
+  return (
+    findSnapshotFile(dir, /^spt-5\.0\.\d+-release.*\.v2\.json\.gz$/i) ??
+    findSnapshotFile(dir, /^spt-5\.0\.\d+.*\.v2\.json\.gz$/i)
+  );
 }
 
 function isSptDataDiffAvailable(): boolean {
@@ -131,7 +138,7 @@ async function runSptDataDiffCheck(
 }
 
 describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)', () => {
-  it('validates v1 snapshot rejection and loads 4.1.6, 4.1.7, and 5.0.0 v2 snapshots cleanly', async () => {
+  it('validates v1 snapshot rejection and loads 4.1.6, 4.1.7, and 5.0.x v2 snapshots cleanly', async () => {
     const snapDir = findSnapshotsDir();
     if (!snapDir) {
       console.log('[corpus] Skipped snapshot matrix: SPT_SNAPSHOTS_DIR not present.');
@@ -150,6 +157,7 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
       { label: '4.1.6 v2', re: /^spt-4\.1\.6.*\.v2\.json\.gz$/i },
       { label: '4.1.7 v2', re: /^spt-4\.1\.7.*\.v2\.json\.gz$/i },
       { label: '5.0.0 v2', re: /^spt-5\.0\.0.*\.v2\.json\.gz$/i },
+      { label: '5.0.1 v2', re: /^spt-5\.0\.1.*\.v2\.json\.gz$/i },
     ];
 
     let loadedCount = 0;
@@ -173,7 +181,7 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
     expect(loadedCount).toBeGreaterThan(0);
   });
 
-  it('verifies 16-domain parity between 5.0.0 v2 snapshot and live SPT 5.0 SPT_Data plus live-only achievements and mainQuestNotes', async () => {
+  it('verifies 16-domain parity between 5.0.x v2 snapshot and live SPT 5.0 SPT_Data plus live-only achievements and mainQuestNotes', async () => {
     const snapDir = findSnapshotsDir();
     const live = findLiveSpt50DataDir();
     if (!snapDir || !live) {
@@ -181,10 +189,9 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
       return;
     }
 
-    const snap50 = findSnapshotFile(snapDir, /^spt-5\.0\.0-release.*\.v2\.json\.gz$/i) ??
-      findSnapshotFile(snapDir, /^spt-5\.0\.0.*\.v2\.json\.gz$/i);
+    const snap50 = findLatestSpt50Snapshot(snapDir);
     if (!snap50) {
-      console.log('[corpus] Skipped snapshot-vs-live parity: no 5.0.0 v2 snapshot found.');
+      console.log('[corpus] Skipped snapshot-vs-live parity: no 5.0.x v2 snapshot found.');
       return;
     }
 
@@ -282,7 +289,7 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
     }
 
     console.log(
-      `[corpus] 5.0.0 parity OK: snap=${snapIndex.getEntityCount()}, live=${liveIndex.getEntityCount()}, ` +
+      `[corpus] 5.0.x parity OK (${snap50}): snap=${snapIndex.getEntityCount()}, live=${liveIndex.getEntityCount()}, ` +
         `liveAchievements=${liveAchievements} (snap=${snapAchievements})`
     );
 
@@ -473,11 +480,9 @@ describe('Layer 2: Differential mod scan parity, game-root skip guard & non-SPT 
       return;
     }
 
-    const snap50 =
-      findSnapshotFile(snapDir, /^spt-5\.0\.0-release.*\.v2\.json\.gz$/i) ??
-      findSnapshotFile(snapDir, /^spt-5\.0\.0.*\.v2\.json\.gz$/i);
+    const snap50 = findLatestSpt50Snapshot(snapDir);
     if (!snap50) {
-      console.log('[corpus] Skipped differential mod scan: no 5.0.0 v2 snapshot found.');
+      console.log('[corpus] Skipped differential mod scan: no 5.0.x v2 snapshot found.');
       return;
     }
 
@@ -554,7 +559,7 @@ describe('Layer 2: Differential mod scan parity, game-root skip guard & non-SPT 
     }
   });
 
-  it('skips D:\\real5 game root runtime directories in < 100 ms', () => {
+  it('skips D:\\SPT5.0.1 game root runtime directories in < 100 ms', () => {
     const live = findLiveSpt50DataDir();
     if (!live || !existsSync(live.gameRoot)) {
       console.log('[corpus] Skipped game-root skip guard: local SPT 5.0 game root absent.');
