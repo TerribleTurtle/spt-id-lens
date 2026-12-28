@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { formatInstallLabel } from '../core/paths.js';
+import { formatInstallLabel, resolveInstalledModsDir } from '../core/paths.js';
 import { ENTITY_KIND_LABELS } from '../core/types.js';
 import type { SptDiagnosticsProvider } from './diagnosticsProvider.js';
 import type { IndexClient } from './indexClient.js';
@@ -141,6 +141,7 @@ export class SptStatusViewProvider
       });
 
     const isSnapshot = s.source.kind === 'snapshot';
+    const installedModsDir = !isSnapshot ? resolveInstalledModsDir(s.source.rootPath) : null;
     const installLabel = formatInstallLabel(s.source.rootPath);
     const originHint = formatSourceOriginHint(this.client.getSourceOrigin());
     const lastScan = this.diagnosticsProvider.getLastScanSummary();
@@ -188,12 +189,52 @@ export class SptStatusViewProvider
           externalCount > 0
             ? `${customCount.toLocaleString('en-US')} (${wsSptIdsCount} workspace, ${externalCount} external)`
             : `${customCount.toLocaleString('en-US')}`,
-        tooltip:
+        tooltip: `${
           [
             ...this.workspaceContext.getLoadedSptIdsFiles(),
             ...this.workspaceContext.getLoadedExternalModFiles(),
-          ].join('\n') || 'No .sptids* or external mod files loaded',
+          ].join('\n') || 'No .sptids* or external mod files loaded'
+        }\nClick to open SPT ID Lens settings`,
         iconId: 'tag',
+        command: {
+          command: 'workbench.action.openSettings',
+          title: 'Open SPT ID Lens Settings',
+          arguments: ['@ext:terribleturtle.spt-id-lens'],
+        },
+      },
+      {
+        id: 'installed-mods',
+        label: 'Installed Mods',
+        description: !isTrusted
+          ? 'Disabled (Restricted Mode)'
+          : isSnapshot
+            ? 'Unavailable (snapshot)'
+            : settings.indexInstalledMods
+              ? installedModsDir
+                ? 'Enabled'
+                : 'Enabled (no user/mods found)'
+              : 'Disabled',
+        tooltip: !isTrusted
+          ? 'Requires Workspace Trust. Click to manage Workspace Trust.'
+          : isSnapshot
+            ? 'Installed mod indexing requires a live SPT_Data folder (not a .json.gz snapshot). Click to switch.'
+            : settings.indexInstalledMods
+              ? installedModsDir
+                ? `Indexing ${installedModsDir}\nClick to disable`
+                : 'Enabled, but no user/mods/ folder was found next to your SPT_Data folder. Click to disable.'
+              : installedModsDir
+                ? `Click to index installed mods in ${installedModsDir} (WTT db/*, JSON templates, .sptids*)`
+                : 'Click to toggle indexing of installed user/mods/ folders (WTT db/*, JSON templates, .sptids*)',
+        iconId: 'package',
+        command: !isTrusted
+          ? {
+              command: 'workbench.trust.manage',
+              title: 'Manage Workspace Trust',
+            }
+          : {
+              command: 'sptIdLens.toggleIndexInstalledMods',
+              title: 'Toggle Installed Mods Indexing',
+            },
       },
       ...(!isTrusted
         ? [

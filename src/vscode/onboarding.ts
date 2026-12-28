@@ -3,6 +3,7 @@ import {
   discoverSptInstallsDetailed,
   formatInstallLabel,
   formatLocaleDisplayName,
+  resolveInstalledModsDir,
   type DiscoveredSptInstall,
 } from '../core/paths.js';
 import { isUncOrDevicePath } from '../core/scanner.js';
@@ -751,4 +752,74 @@ export async function runReloadDatabase(
       ? workspaceContext.refresh({ forceSelfIds: true, forceExternalMods: true })
       : Promise.resolve(),
   ]);
+}
+
+export async function runToggleIndexInstalledMods(
+  client: IndexClient,
+  output: vscode.OutputChannel
+): Promise<boolean | null> {
+  if (!vscode.workspace.isTrusted) {
+    output.appendLine(
+      '[SPT ID Lens] Installed mod indexing requires Workspace Trust (Restricted Mode).'
+    );
+    void vscode.window
+      .showWarningMessage(
+        'SPT ID Lens: Trust this workspace to index installed user/mods/ folders.',
+        'Manage Workspace Trust'
+      )
+      .then((action) => {
+        if (action === 'Manage Workspace Trust') {
+          void vscode.commands.executeCommand('workbench.trust.manage');
+        }
+      });
+    return null;
+  }
+
+  const resource = getActiveConfigResource();
+  const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
+  const current = cfg.get<boolean>('indexInstalledMods', false);
+  const next = !current;
+  const index = client.getIndex();
+
+  if (next && index?.summary.source.kind === 'snapshot') {
+    output.appendLine(
+      '[SPT ID Lens] Installed mod indexing requires a live SPT install (not a .json.gz snapshot).'
+    );
+    void vscode.window
+      .showInformationMessage(
+        'SPT ID Lens: Installed mod indexing requires a live SPT install (not a .json.gz snapshot).',
+        'Select SPT Folder'
+      )
+      .then((action) => {
+        if (action === 'Select SPT Folder') {
+          void runSelectDataSource(client, output);
+        }
+      });
+    return null;
+  }
+
+  const target = resolveSettingUpdateTarget(cfg, 'indexInstalledMods', { resource });
+  await cfg.update('indexInstalledMods', next, target);
+
+  if (next) {
+    if (index?.summary.source.kind === 'spt-data') {
+      const modsDir = resolveInstalledModsDir(index.summary.source.rootPath);
+      if (!modsDir) {
+        output.appendLine(
+          `[SPT ID Lens] Enabled installed mod indexing, but no user/mods/ folder was found next to "${index.summary.source.rootPath}".`
+        );
+        void vscode.window.showWarningMessage(
+          'SPT ID Lens: Enabled installed mod indexing, but no user/mods/ folder was found next to your SPT_Data folder.'
+        );
+      } else {
+        output.appendLine(`[SPT ID Lens] Installed mod indexing enabled (${modsDir}).`);
+      }
+    } else {
+      output.appendLine('[SPT ID Lens] Installed mod indexing enabled.');
+    }
+  } else {
+    output.appendLine('[SPT ID Lens] Installed mod indexing disabled.');
+  }
+
+  return next;
 }

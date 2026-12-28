@@ -65,6 +65,7 @@
     "onCommand:sptIdLens.selectLocale",
     "onCommand:sptIdLens.reloadDatabase",
     "onCommand:sptIdLens.toggleInlineLabels",
+    "onCommand:sptIdLens.toggleIndexInstalledMods",
     "onCommand:sptIdLens.quickSearch",
     "onCommand:sptIdLens.generateMongoId",
     "onCommand:sptIdLens.copySelectionWithNames",
@@ -161,6 +162,10 @@
       {
         "command": "sptIdLens.toggleInlineLabels",
         "title": "SPT ID Lens: Toggle Inline Labels"
+      },
+      {
+        "command": "sptIdLens.toggleIndexInstalledMods",
+        "title": "SPT ID Lens: Toggle Installed Mods Indexing"
       },
       {
         "command": "sptIdLens.quickSearch",

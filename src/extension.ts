@@ -50,6 +50,7 @@ import {
   runReloadDatabase,
   runSelectDataSource,
   runSelectLocale,
+  runToggleIndexInstalledMods,
   type OnboardingNoticeKind,
   type SelectDataSourceArgs,
   type SelectLocaleArgs,
@@ -265,6 +266,9 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ),
     vscode.commands.registerCommand('sptIdLens.toggleInlineLabels', () =>
       runToggleInlineLabels()
+    ),
+    vscode.commands.registerCommand('sptIdLens.toggleIndexInstalledMods', () =>
+      runToggleIndexInstalledMods(client, output)
     ),
     vscode.commands.registerCommand('sptIdLens.quickSearch', (arg?: QuickSearchArgs) =>
       runQuickSearch(client, workspaceContext, arg)

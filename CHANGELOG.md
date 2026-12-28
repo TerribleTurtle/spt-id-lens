@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Added a one-click **Installed Mods** toggle row to the Status sidebar and `SPT ID Lens: Toggle Installed Mods Indexing` (`sptIdLens.toggleIndexInstalledMods`) command, plus click-to-open Settings on the **Custom IDs** row.
+
 ## [1.1.0] - 2026-12-28
 
 ### Added

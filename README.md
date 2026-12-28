@@ -107,7 +107,7 @@ The server speaks newline-delimited JSON-RPC 2.0 (NDJSON) over `stdin`/`stdout` 
 | `sptIdLens.inlineLabels.enabled` | `true` | Resource | Render inline entity name labels next to recognized 24-hex IDs in the active viewport. |
 | `sptIdLens.diagnostics.enabled` | `true` | Resource | Highlight unrecognized 24-hex IDs in SPT mod workspaces. |
 | `sptIdLens.extraIdFiles` | `[]` | Resource | Opt-in external `.sptids*` files or mod directories to index for custom IDs (requires Workspace Trust). |
-| `sptIdLens.indexInstalledMods` | `false` | Resource | Opt-in indexing of installed `user/mods/` folders (including WTT `db/*` mods) under your live SPT installation (requires Workspace Trust). |
+| `sptIdLens.indexInstalledMods` | `false` | Resource | Opt-in indexing of installed `user/mods/` folders (including WTT `db/*` mods) under your live SPT installation (requires Workspace Trust; also toggleable directly from the Status sidebar). |
 
 ## Commands
 
@@ -117,6 +117,7 @@ The server speaks newline-delimited JSON-RPC 2.0 (NDJSON) over `stdin`/`stdout` 
 | SPT ID Lens: Select Locale | `sptIdLens.selectLocale` |
 | SPT ID Lens: Reload Database | `sptIdLens.reloadDatabase` |
 | SPT ID Lens: Toggle Inline Labels | `sptIdLens.toggleInlineLabels` |
+| SPT ID Lens: Toggle Installed Mods Indexing | `sptIdLens.toggleIndexInstalledMods` |
 | SPT ID Lens: Search & Insert ID | `sptIdLens.quickSearch` |
 | SPT ID Lens: Generate MongoId | `sptIdLens.generateMongoId` |
 | SPT ID Lens: Copy Selection with Resolved Names | `sptIdLens.copySelectionWithNames` |

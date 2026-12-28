@@ -77,6 +77,7 @@ async function assertCoreSmoke(
     'sptIdLens.selectLocale',
     'sptIdLens.reloadDatabase',
     'sptIdLens.toggleInlineLabels',
+    'sptIdLens.toggleIndexInstalledMods',
     'sptIdLens.quickSearch',
     'sptIdLens.generateMongoId',
     'sptIdLens.copySelectionWithNames',
@@ -237,7 +238,28 @@ async function runSptWorkspaceMatrix(
     `Expected active diagnostics in SPT workspace, got: ${byId.get('diagnostics')?.description}`
   );
   assert.equal(byId.get('inline-labels')?.description, 'Enabled');
+  assert.equal(byId.get('installed-mods')?.description, 'Disabled');
   assert.ok(byId.get('action-scan-workspace'), 'Status view must include Scan Workspace row');
+
+  // Toggle Installed Mods indexing on and back off via command + verify Status sidebar updates
+  const modsEnabled = await vscode.commands.executeCommand<boolean | null>(
+    'sptIdLens.toggleIndexInstalledMods'
+  );
+  assert.equal(modsEnabled, true);
+  await waitFor(() => {
+    const desc = new Map(api.getStatusViewItems().map((i) => [i.id, i])).get('installed-mods')
+      ?.description;
+    return desc?.startsWith('Enabled') ? desc : null;
+  });
+  const modsDisabled = await vscode.commands.executeCommand<boolean | null>(
+    'sptIdLens.toggleIndexInstalledMods'
+  );
+  assert.equal(modsDisabled, false);
+  await waitFor(() => {
+    const desc = new Map(api.getStatusViewItems().map((i) => [i.id, i])).get('installed-mods')
+      ?.description;
+    return desc === 'Disabled' ? desc : null;
+  });
 
   // 3. Nested + dirty buffer Quick Fixes + JSON schema validation (0 schema warnings)
   const nestedSptIdsPath = join(wsRoot, 'Server', '.sptids.jsonc');
@@ -1070,6 +1092,13 @@ async function runSptWorkspaceMatrix(
     const snapStatus = new Map(api.getStatusViewItems().map((item) => [item.id, item]));
     assert.equal(snapStatus.get('source')?.description, 'Snapshot (English display names)');
     assert.equal(snapStatus.get('locale')?.description, 'en (snapshot)');
+    assert.equal(snapStatus.get('installed-mods')?.description, 'Unavailable (snapshot)');
+
+    // Enabling installed mod indexing on a snapshot must return null and must not hang
+    const snapToggleRes = await vscode.commands.executeCommand<boolean | null>(
+      'sptIdLens.toggleIndexInstalledMods'
+    );
+    assert.equal(snapToggleRes, null);
 
     // Programmatic locale change on snapshot must not hang and must remain English
     await vscode.commands.executeCommand('sptIdLens.selectLocale', { locale: 'fr' });
@@ -1455,11 +1484,21 @@ async function runUntrustedWorkspaceScenario(
   assert.equal(wsState.externalCustomEntityCount, 0);
   assert.equal(api.hasCustomEntity('f11100000000000000000001'), false);
 
-  // Status Sidebar must show the Restricted Mode notice
+  // Status Sidebar must show the Restricted Mode notice and disabled Installed Mods row
   const statusItems = new Map(api.getStatusViewItems().map((i) => [i.id, i]));
   const trustItem = statusItems.get('workspace-trust');
   assert.ok(trustItem, 'Expected workspace-trust Restricted Mode row in Status Sidebar');
   assert.ok(trustItem.description?.includes('Restricted Mode'));
+  assert.equal(
+    statusItems.get('installed-mods')?.description,
+    'Disabled (Restricted Mode)'
+  );
+
+  // Toggle Installed Mods Indexing must refuse in Restricted Mode
+  const untrustedToggleRes = await vscode.commands.executeCommand<boolean | null>(
+    'sptIdLens.toggleIndexInstalledMods'
+  );
+  assert.equal(untrustedToggleRes, null);
 
   // Export .sptids.jsonc from Mod must refuse in Restricted Mode
   const wttModDir = process.env['SPT_ID_LENS_TEST_WTT_MOD'];
