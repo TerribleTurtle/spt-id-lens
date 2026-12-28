@@ -1,9 +1,9 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
   collectWorkspaceSelfIds,
@@ -27,22 +27,7 @@ import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 const SPT_DATA_DIFF_ENV = resolve(process.cwd(), '..', 'spt-data-diff', '.env');
 const PERSONAL_ROOT = resolve(process.cwd(), '..');
 const OSS_ROOT = resolve(process.cwd(), '..', '..', 'oss');
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterAll(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker('afterAll');
 
 function findSnapshotsDir(): string | null {
   const candidates = [

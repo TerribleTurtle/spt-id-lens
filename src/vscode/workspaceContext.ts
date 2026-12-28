@@ -9,19 +9,16 @@ import { isWatchProfileFilename, loadWorkspaceWatchProfiles } from '../core/watc
 import { detectSptWorkspaceSignal, type WorkspaceSignalResult } from '../core/workspaceSignal.js';
 import type { IndexClient } from './indexClient.js';
 import {
+  affectsLegacyHighlighterLocale,
   getWorkspaceFolderPaths,
   readSettings,
   readWorkspaceDataSourceForFolder,
   readWorkspaceScopedDataSource,
-} from './onboarding.js';
+} from './settings.js';
+import { collectOpenConfigOverrides, normalizeFsPrefix } from './vscodeUtils.js';
 
 const SELF_IDS_SAVE_DEBOUNCE_MS = 250;
 const CONFIG_DIRTY_DEBOUNCE_MS = 200;
-
-function normalizeFolderKey(fsPath: string): string {
-  const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
-  return process.platform === 'win32' ? norm.toLowerCase() : norm;
-}
 
 export class WorkspaceContext implements vscode.Disposable {
   private signal: WorkspaceSignalResult = { isSptWorkspace: false, reasons: [] };
@@ -84,8 +81,7 @@ export class WorkspaceContext implements vscode.Disposable {
         if (
           e.affectsConfiguration('sptIdLens.dataSource') ||
           e.affectsConfiguration('sptIdLens.locale') ||
-          e.affectsConfiguration('spt-id-highlighter.language') ||
-          e.affectsConfiguration('sptushonka-id-highlighter.language') ||
+          affectsLegacyHighlighterLocale(e) ||
           e.affectsConfiguration('sptIdLens.extraIdFiles') ||
           e.affectsConfiguration('sptIdLens.indexInstalledMods')
         ) {
@@ -174,7 +170,7 @@ export class WorkspaceContext implements vscode.Disposable {
           configuredDataSource: readWorkspaceDataSourceForFolder(wsFolder.uri),
         });
         if (folderSignal.isSptWorkspace) {
-          nextSptFolders.set(normalizeFolderKey(wsFolder.uri.fsPath), wsFolder.uri.fsPath);
+          nextSptFolders.set(normalizeFsPrefix(wsFolder.uri.fsPath), wsFolder.uri.fsPath);
           for (const r of folderSignal.reasons) {
             addCombinedReason(r);
           }
@@ -213,15 +209,7 @@ export class WorkspaceContext implements vscode.Disposable {
 
     // Honor open dirty buffers for .sptids* and mod.watch.jsonc so Quick Fixes
     // and unsaved edits take effect immediately without overwriting disk.
-    const openOverrides = new Map<string, string>();
-    for (const doc of vscode.workspace.textDocuments) {
-      if (doc.uri.scheme !== 'file') {
-        continue;
-      }
-      const key =
-        process.platform === 'win32' ? doc.uri.fsPath.toLowerCase() : doc.uri.fsPath;
-      openOverrides.set(key, doc.getText());
-    }
+    const openOverrides = collectOpenConfigOverrides();
 
     const effectiveLocale = readSettings().locale;
     const sptFolderList = this.getSptWorkspaceFolders();
@@ -494,7 +482,7 @@ export class WorkspaceContext implements vscode.Disposable {
   }
 
   public isSptFolder(folderPath: string): boolean {
-    return this.sptFolders.has(normalizeFolderKey(folderPath));
+    return this.sptFolders.has(normalizeFsPrefix(folderPath));
   }
 
   public getSptWorkspaceFolders(): string[] {

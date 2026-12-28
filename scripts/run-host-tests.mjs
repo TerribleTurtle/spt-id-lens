@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { downloadAndUnzipVSCode, runTests } from '@vscode/test-electron';
-import * as esbuild from 'esbuild';
+import { buildHostTestRunner } from './lib/packaging.mjs';
 
 const repoRoot = resolve(process.cwd());
 const fixtureSpt50 = join(repoRoot, 'tests', 'fixtures', 'spt50');
@@ -67,15 +67,7 @@ function writeSyntheticSnapshot(outPath) {
 
 try {
   // 1. Bundle extensionHost.smoke.test.ts -> CJS runner for VS Code host
-  await esbuild.build({
-    entryPoints: [join(repoRoot, 'tests', 'extensionHost.smoke.test.ts')],
-    outfile: runnerOut,
-    bundle: true,
-    platform: 'node',
-    target: 'node20',
-    format: 'cjs',
-    external: ['vscode'],
-  });
+  await buildHostTestRunner(repoRoot, runnerOut);
 
   const vscodeExecutablePath = await downloadAndUnzipVSCode();
   const snapshotPath = join(tempRoot, 'synthetic.v2.json.gz');

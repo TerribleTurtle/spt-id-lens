@@ -16,6 +16,11 @@ import {
   isActiveEditorStrictJson,
 } from './editorInsert.js';
 import type { IndexClient } from './indexClient.js';
+import {
+  formatEntityPickLabel,
+  showEntitySearchQuickPick,
+  type EntitySearchQuickPickItem,
+} from './vscodeUtils.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export interface QuickSearchArgs {
@@ -25,10 +30,8 @@ export interface QuickSearchArgs {
   mode?: 'bare' | 'commented' | 'descendants';
 }
 
-interface EntityQuickPickItem extends vscode.QuickPickItem {
-  entity?: CompactEntity;
+interface EntityQuickPickItem extends EntitySearchQuickPickItem {
   descendantsButton?: vscode.QuickInputButton;
-  isHint?: boolean;
 }
 
 const BTN_INSERT_COMMENTED: vscode.QuickInputButton = {
@@ -81,10 +84,7 @@ function toQuickPickItem(
   strictJson: boolean
 ): EntityQuickPickItem {
   const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
-  const label =
-    entity.shortName && entity.shortName !== entity.name
-      ? `${entity.name} (${entity.shortName})`
-      : entity.name;
+  const label = formatEntityPickLabel(entity);
 
   const detailParts: string[] = [];
   if (entity.parentName) {
@@ -175,45 +175,23 @@ export async function runQuickSearch(
 
   const descendantCountCache = new Map<string, number>();
   const strictJson = isActiveEditorStrictJson();
-  const insertCommentButton = strictJson
-    ? BTN_INSERT_QUOTED_JSON
-    : BTN_INSERT_COMMENTED;
-  const qp = vscode.window.createQuickPick<EntityQuickPickItem>();
-  qp.title = 'SPT ID Lens: Search & Insert ID';
-  qp.placeholder =
-    'Type name, shortName, hex ID, or filter (@item, @quest, @trader, @parent:"Assault rifle", @custom)...';
-  qp.canSelectMany = false;
-  qp.matchOnDescription = false;
-  qp.matchOnDetail = false;
-  if (arg?.query) {
-    qp.value = arg.query;
-  }
+  const insertCommentButton = strictJson ? BTN_INSERT_QUOTED_JSON : BTN_INSERT_COMMENTED;
 
-  const updateItems = (query: string): void => {
-    const { hits, totalMatches, hasMore } = searchEntities(allEntities, query, {
-      limit: DEFAULT_SEARCH_LIMIT,
-      parentChildrenMap,
-    });
-    qp.title =
+  void showEntitySearchQuickPick<EntityQuickPickItem>({
+    allEntities,
+    parentChildrenMap,
+    title: 'SPT ID Lens: Search & Insert ID',
+    formatTitle: ({ hits, totalMatches, hasMore }) =>
       totalMatches === 0
         ? 'SPT ID Lens: Search & Insert ID (0 matches)'
         : hasMore
           ? `SPT ID Lens: Search & Insert ID (showing ${hits.length} of ${totalMatches.toLocaleString('en-US')})`
-          : `SPT ID Lens: Search & Insert ID (${totalMatches.toLocaleString('en-US')} match${totalMatches === 1 ? '' : 'es'})`;
-
-    if (hits.length === 0) {
-      qp.items = [
-        {
-          label: '$(info) No matching SPT entities',
-          description: 'Try @item, @quest, @trader, @parent:"Assault rifle", or @custom',
-          alwaysShow: true,
-          isHint: true,
-        },
-      ];
-      return;
-    }
-
-    qp.items = hits.map((entity) =>
+          : `SPT ID Lens: Search & Insert ID (${totalMatches.toLocaleString('en-US')} match${totalMatches === 1 ? '' : 'es'})`,
+    placeholder:
+      'Type name, shortName, hex ID, or filter (@item, @quest, @trader, @parent:"Assault rifle", @custom)...',
+    emptyDescription: 'Try @item, @quest, @trader, @parent:"Assault rifle", or @custom',
+    initialValue: arg?.query,
+    mapEntity: (entity) =>
       toQuickPickItem(
         entity,
         allEntities,
@@ -221,31 +199,17 @@ export async function runQuickSearch(
         descendantCountCache,
         insertCommentButton,
         strictJson
-      )
-    );
-  };
-
-  updateItems(arg?.query ?? '');
-
-  const disposables: vscode.Disposable[] = [];
-  disposables.push(
-    qp.onDidChangeValue((value) => {
-      updateItems(value);
-    }),
-    qp.onDidAccept(async () => {
-      const selected = qp.selectedItems[0];
-      if (!selected || selected.isHint || !selected.entity) {
-        return;
+      ),
+    onAccept: async (selected) => {
+      if (selected.entity) {
+        await insertOrCopyEntityId(selected.entity);
       }
-      qp.hide();
-      await insertOrCopyEntityId(selected.entity);
-    }),
-    qp.onDidTriggerItemButton(async (event) => {
+    },
+    onTriggerItemButton: async (event) => {
       const item = event.item;
-      if (item.isHint || !item.entity) {
+      if (!item.entity) {
         return;
       }
-      qp.hide();
       if (event.button === BTN_OPEN_RAW_JSON) {
         await vscode.commands.executeCommand(CMD_OPEN_RAW_JSON, {
           id: item.entity.id,
@@ -260,15 +224,8 @@ export async function runQuickSearch(
       if (item.descendantsButton && event.button === item.descendantsButton) {
         await insertOrCopyDescendants(item.entity, allEntities, parentChildrenMap);
       }
-    }),
-    qp.onDidHide(() => {
-      for (const d of disposables) {
-        d.dispose();
-      }
-      qp.dispose();
-    })
-  );
+    },
+  });
 
-  qp.show();
   return undefined;
 }

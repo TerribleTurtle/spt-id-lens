@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import { extractMongoIdAtColumn } from '../core/compactIndex.js';
 import { normalizeMongoId } from '../core/json.js';
 import {
   buildRawEntityUriString,
@@ -7,21 +6,22 @@ import {
   parseRawEntityUriParts,
   RAW_ENTITY_SCHEME,
 } from '../core/rawEntityExtractor.js';
-import {
-  buildParentChildrenMap,
-  collectCombinedEntities,
-  DEFAULT_SEARCH_LIMIT,
-  searchEntities,
-} from '../core/search.js';
+import { buildParentChildrenMap, collectCombinedEntities } from '../core/search.js';
 import {
   ENTITY_KIND_LABELS,
   isValidEntityKind,
-  type CompactEntity,
   type EntityKind,
   type EntityLocation,
   type ExtractRawEntityHint,
 } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
+import {
+  formatEntityPickLabel,
+  getCursorMongoId,
+  normalizeFsPrefix,
+  openFileSafely,
+  showEntitySearchQuickPick,
+} from './vscodeUtils.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export interface OpenRawJsonArgs {
@@ -111,35 +111,13 @@ export class RawEntityContentProvider
   }
 }
 
-async function openEntityLocation(loc: EntityLocation): Promise<vscode.Uri | undefined> {
-  try {
-    const targetUri = vscode.Uri.file(loc.filePath);
-    const targetDoc = await vscode.workspace.openTextDocument(targetUri);
-    const selection = new vscode.Range(loc.line, loc.startCol, loc.line, loc.endCol);
-    await vscode.window.showTextDocument(targetDoc, {
-      preview: true,
-      preserveFocus: false,
-      selection,
-    });
-    return targetDoc.uri;
-  } catch {
-    void vscode.window
-      .showWarningMessage(
-        `SPT ID Lens: Could not open "${vscode.workspace.asRelativePath(loc.filePath, true)}" (the file may have been moved or deleted).`,
-        'Reload Database'
-      )
-      .then((choice) => {
-        if (choice === 'Reload Database') {
-          void vscode.commands.executeCommand('sptIdLens.reloadDatabase');
-        }
-      });
-    return undefined;
-  }
-}
-
-function normalizePathCompare(filePath: string): string {
-  const norm = filePath.replace(/\\/g, '/');
-  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+function openEntityLocation(loc: EntityLocation): Promise<vscode.Uri | undefined> {
+  return openFileSafely(loc.filePath, {
+    selection: new vscode.Range(loc.line, loc.startCol, loc.line, loc.endCol),
+    preview: true,
+    preserveFocus: false,
+    offerReload: true,
+  });
 }
 
 async function openSelfIdDeclaration(
@@ -155,12 +133,12 @@ async function openSelfIdDeclaration(
   let candidates = selfLocs;
   const activeEditor = vscode.window.activeTextEditor;
   if (activeEditor && activeEditor.document.uri.scheme === 'file') {
-    const curPath = normalizePathCompare(activeEditor.document.uri.fsPath);
+    const curPath = normalizeFsPrefix(activeEditor.document.uri.fsPath);
     const curPos = activeEditor.selection.active;
     const filtered = selfLocs.filter(
       (loc) =>
         !(
-          normalizePathCompare(loc.filePath) === curPath &&
+          normalizeFsPrefix(loc.filePath) === curPath &&
           loc.line === curPos.line &&
           curPos.character >= loc.startCol &&
           curPos.character <= loc.endCol
@@ -208,12 +186,7 @@ export async function runOpenRawJson(
     rawId = arg.id;
     explicitKind = arg.kind;
   } else {
-    const editor = vscode.window.activeTextEditor;
-    if (editor) {
-      const pos = editor.selection.active;
-      const token = extractMongoIdAtColumn(editor.document.lineAt(pos.line).text, pos.character);
-      rawId = token?.id;
-    }
+    rawId = getCursorMongoId() ?? undefined;
   }
 
   let normalizedId = normalizeMongoId(rawId);
@@ -237,65 +210,24 @@ export async function runOpenRawJson(
   if (!normalizedId && arg === undefined) {
     const allEntities = collectCombinedEntities(index, workspaceContext.getCustomEntities());
     const parentChildrenMap = buildParentChildrenMap(allEntities);
-    const chosen = await new Promise<CompactEntity | null>((resolvePick) => {
-      const qp = vscode.window.createQuickPick<
-        vscode.QuickPickItem & { entity?: CompactEntity; isHint?: boolean }
-      >();
-      qp.title = 'SPT ID Lens: Open Raw SPT JSON';
-      qp.placeholder = 'Search by name, shortName, hex ID, or @item/@quest/@trader...';
-      qp.matchOnDescription = false;
-      qp.matchOnDetail = false;
-
-      const update = (query: string): void => {
-        const { hits } = searchEntities(allEntities, query, {
-          limit: DEFAULT_SEARCH_LIMIT,
-          parentChildrenMap,
-        });
-        if (hits.length === 0) {
-          qp.items = [
-            {
-              label: '$(info) No matching SPT entities',
-              description: 'Try @item, @quest, @trader, @node, or @custom',
-              alwaysShow: true,
-              isHint: true,
-            },
-          ];
-          return;
-        }
-        qp.items = hits.map((e) => ({
-          label: e.shortName && e.shortName !== e.name ? `${e.name} (${e.shortName})` : e.name,
-          description: `${ENTITY_KIND_LABELS[e.kind] ?? e.kind} · ${e.id}`,
-          alwaysShow: true,
-          entity: e,
-        }));
-      };
-      update('');
-
-      let settled = false;
-      const finish = (ent: CompactEntity | null): void => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        qp.dispose();
-        resolvePick(ent);
-      };
-      qp.onDidChangeValue((val) => update(val));
-      qp.onDidAccept(() => {
-        const sel = qp.selectedItems[0];
-        if (!sel || sel.isHint || !sel.entity) {
-          return;
-        }
-        finish(sel.entity);
-      });
-      qp.onDidHide(() => finish(null));
-      qp.show();
+    const chosen = await showEntitySearchQuickPick({
+      allEntities,
+      parentChildrenMap,
+      title: 'SPT ID Lens: Open Raw SPT JSON',
+      placeholder: 'Search by name, shortName, hex ID, or @item/@quest/@trader...',
+      emptyDescription: 'Try @item, @quest, @trader, @node, or @custom',
+      mapEntity: (e) => ({
+        label: formatEntityPickLabel(e),
+        description: `${ENTITY_KIND_LABELS[e.kind] ?? e.kind} · ${e.id}`,
+        alwaysShow: true,
+        entity: e,
+      }),
     });
-    if (!chosen) {
+    if (!chosen?.entity) {
       return undefined;
     }
-    normalizedId = chosen.id;
-    explicitKind = chosen.kind;
+    normalizedId = chosen.entity.id;
+    explicitKind = chosen.entity.kind;
   }
 
   if (!normalizedId) {

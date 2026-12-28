@@ -1,8 +1,8 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { CompactIndex } from '../src/core/compactIndex.js';
 import {
   discoverScannableWorkspaceFiles,
@@ -22,22 +22,7 @@ import {
 import { createSptMcpTools } from '../src/mcp/tools.js';
 
 const fixtureSpt50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker();
 
 describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () => {
   it('loads live SPT_Data and caches raw snapshot extraction via shared indexFacade', async () => {

@@ -1,8 +1,8 @@
 import { gzipSync } from 'node:zlib';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { CACHE_FORMAT_VERSION } from '../src/core/cache.js';
 import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
@@ -23,22 +23,7 @@ import { detectDataSource, resolveSptDataPaths } from '../src/core/paths.js';
 import { loadFromSnapshot } from '../src/core/snapshotLoader.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
 
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker();
 
 describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
   it('bumps CACHE_FORMAT_VERSION to 3 for v1.1 hover metadata', () => {

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -6,14 +5,12 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
-
-const MAX_VSIX_BYTES = 500 * 1024; // 500 KB budget
+import { assertVsixSize, runVscePackage } from './lib/packaging.mjs';
 
 function parseArgs(argv) {
   let vsixPath = '';
@@ -207,36 +204,6 @@ function verifyZipArchive(zipBuf, expectedEntries) {
   }
 }
 
-function packageTempVsix(repoRoot, tempDir, vsixFileName) {
-  const distExt = join(repoRoot, 'dist', 'extension.js');
-  const distWorker = join(repoRoot, 'dist', 'indexer.worker.js');
-  const distMcp = join(repoRoot, 'dist', 'mcp-server.js');
-  if (!existsSync(distExt) || !existsSync(distWorker) || !existsSync(distMcp)) {
-    throw new Error("Missing bundled dist/*.js files. Run 'npm run build' before packaging.");
-  }
-
-  const tempVsixPath = join(tempDir, vsixFileName);
-  const vsceBin = join(
-    repoRoot,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'vsce.cmd' : 'vsce'
-  );
-  if (!existsSync(vsceBin)) {
-    throw new Error(`Missing vsce binary at ${vsceBin}. Run 'npm ci' first.`);
-  }
-
-  execFileSync(
-    process.platform === 'win32' ? 'cmd.exe' : vsceBin,
-    process.platform === 'win32'
-      ? ['/c', vsceBin, 'package', '--no-dependencies', '--out', tempVsixPath]
-      : ['package', '--no-dependencies', '--out', tempVsixPath],
-    { cwd: repoRoot, stdio: 'inherit' }
-  );
-
-  return tempVsixPath;
-}
-
 const repoRoot = resolve(process.cwd());
 let tempDir = '';
 
@@ -261,15 +228,11 @@ try {
     }
   } else {
     tempDir = mkdtempSync(join(tmpdir(), 'spt-id-lens-forge-'));
-    sourceVsixPath = packageTempVsix(repoRoot, tempDir, vsixEntryName);
+    sourceVsixPath = join(tempDir, vsixEntryName);
+    runVscePackage(repoRoot, sourceVsixPath, { checkDist: true });
   }
 
-  const vsixBytes = statSync(sourceVsixPath).size;
-  if (vsixBytes <= 0 || vsixBytes >= MAX_VSIX_BYTES) {
-    throw new Error(
-      `VSIX size ${(vsixBytes / 1024).toFixed(1)} KB is outside valid range (0 < size < 500.0 KB)`
-    );
-  }
+  assertVsixSize(sourceVsixPath);
 
   const licensePath = join(repoRoot, 'LICENSE');
   const readmePath = join(repoRoot, 'README.md');

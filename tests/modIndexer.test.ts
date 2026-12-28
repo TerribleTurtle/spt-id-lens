@@ -1,8 +1,8 @@
-import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Ajv from 'ajv';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { scanWorkspaceFoldersForDiagnostics } from '../src/core/diagnosticsEngine.js';
 import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/fsSecurity.js';
 import { parseJsoncText } from '../src/core/json.js';
@@ -20,22 +20,7 @@ import {
 } from '../src/core/sptidsLoader.js';
 import type { CompactEntity } from '../src/core/types.js';
 
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker();
 
 describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch export', () => {
   it('rejects UNC and Windows device paths strictly before any filesystem access', () => {

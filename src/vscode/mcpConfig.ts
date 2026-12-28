@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import * as vscode from 'vscode';
 import { isSafeLocaleCode } from '../core/paths.js';
 import type { IndexClient } from './indexClient.js';
-import { getWorkspaceFolderPaths, readSettings } from './onboarding.js';
+import { getWorkspaceFolderPaths, readSettings } from './settings.js';
 
 export type McpConfigFormat = 'mcpServers' | 'vscode';
 

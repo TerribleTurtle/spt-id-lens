@@ -88,6 +88,7 @@ export class HierarchyBrowserModel {
   private readonly byKind = new Map<EntityKind, CompactEntity[]>();
   private readonly templateLeafCounts = new Map<string, number>();
   private readonly handbookLeafCounts = new Map<string, number>();
+  private cachedContainers: Array<{ entity: CompactEntity; leafCount: number }> | null = null;
 
   public constructor(entities: readonly CompactEntity[]) {
     this.allEntities = entities;
@@ -419,5 +420,73 @@ export class HierarchyBrowserModel {
 
   public getEntity(entityId: string): CompactEntity | undefined {
     return this.entityById.get(entityId.toLowerCase());
+  }
+
+  public getContainerEntries(): readonly { entity: CompactEntity; leafCount: number }[] {
+    if (this.cachedContainers) {
+      return this.cachedContainers;
+    }
+
+    const visited = new Set<string>();
+    const entries: Array<{ entity: CompactEntity; leafCount: number }> = [];
+    const walk = (nodes: readonly BrowserNode[]): void => {
+      for (const node of nodes) {
+        if (node.type !== 'entity' || !BULK_PARENT_KINDS.has(node.entity.kind)) {
+          continue;
+        }
+        if (visited.has(node.entity.id)) {
+          continue;
+        }
+        visited.add(node.entity.id);
+        if (node.leafCount > 0) {
+          entries.push({ entity: node.entity, leafCount: node.leafCount });
+        }
+        if (node.hasChildren) {
+          walk(this.getChildren(node, { offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
+        }
+      }
+    };
+
+    walk(this.getRoots({ mode: 'handbook', offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
+    walk(this.getRoots({ mode: 'nodes', offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
+
+    entries.sort((a, b) => {
+      if (a.entity.kind !== b.entity.kind) {
+        if (a.entity.kind === 'handbookCategory') {
+          return -1;
+        }
+        if (b.entity.kind === 'handbookCategory') {
+          return 1;
+        }
+      }
+      const nameCmp = a.entity.name.localeCompare(b.entity.name);
+      return nameCmp !== 0 ? nameCmp : a.entity.id.localeCompare(b.entity.id);
+    });
+
+    this.cachedContainers = entries;
+    return entries;
+  }
+
+  public resolveContainerParentId(candidateId: string): string | null {
+    const entity = this.getEntity(candidateId);
+    if (!entity) {
+      return null;
+    }
+    if (BULK_PARENT_KINDS.has(entity.kind)) {
+      return entity.id;
+    }
+    if (entity.parentId) {
+      const parent = this.getEntity(entity.parentId);
+      if (parent && BULK_PARENT_KINDS.has(parent.kind)) {
+        return parent.id;
+      }
+    }
+    if (entity.handbookCategoryId) {
+      const hbParent = this.getEntity(entity.handbookCategoryId);
+      if (hbParent && BULK_PARENT_KINDS.has(hbParent.kind)) {
+        return hbParent.id;
+      }
+    }
+    return null;
   }
 }

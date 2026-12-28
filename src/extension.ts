@@ -10,6 +10,7 @@ import {
   CMD_OPEN_RAW_JSON,
   CMD_PEEK_DESCENDANTS,
   INTERNAL_CMD_COPY_ID,
+  INTERNAL_CMD_OPEN_CUSTOM_IDS,
 } from './vscode/commands.js';
 import {
   INTERNAL_CMD_BROWSER_SHOW_MORE,
@@ -18,13 +19,20 @@ import {
   runBrowserFilter,
   runBrowserInsertId,
   runBrowserSwitchMode,
-  runPeekDescendants,
   SptBrowserViewProvider,
   type BrowserTreeSnapshot,
-  type PeekDescendantsArgs,
 } from './vscode/browserView.js';
 import { registerQuickFixCommands, SptCodeActionProvider } from './vscode/codeActionProvider.js';
 import { SptCompletionProvider } from './vscode/completionProvider.js';
+import {
+  loadAndReport,
+  runReloadDatabase,
+  runSelectDataSource,
+  runSelectLocale,
+  runToggleIndexInstalledMods,
+  type SelectDataSourceArgs,
+  type SelectLocaleArgs,
+} from './vscode/dataSourceCommands.js';
 import { SptDefinitionProvider } from './vscode/definitionProvider.js';
 import {
   SptDiagnosticsProvider,
@@ -39,23 +47,15 @@ import { SptHoverProvider, type EntityLookup } from './vscode/hoverProvider.js';
 import { IndexClient } from './vscode/indexClient.js';
 import {
   InlineLabelsController,
-  resolveDocumentScanExt,
   runToggleInlineLabels,
 } from './vscode/inlineLabels.js';
 import { runCopyMcpConfig, type CopyMcpConfigArgs } from './vscode/mcpConfig.js';
 import {
   createOnboardingNoticeTracker,
   initializeDataSource,
-  loadAndReport,
-  readSettings,
-  runReloadDatabase,
-  runSelectDataSource,
-  runSelectLocale,
-  runToggleIndexInstalledMods,
   type OnboardingNoticeKind,
-  type SelectDataSourceArgs,
-  type SelectLocaleArgs,
 } from './vscode/onboarding.js';
+import { runPeekDescendants, type PeekDescendantsArgs } from './vscode/peekDescendants.js';
 import { runQuickSearch, type QuickSearchArgs } from './vscode/quickSearch.js';
 import {
   RawEntityContentProvider,
@@ -63,16 +63,14 @@ import {
   runOpenRawJson,
   type OpenRawJsonArgs,
 } from './vscode/rawEntityProvider.js';
+import { affectsLegacyHighlighterLocale, readSettings } from './vscode/settings.js';
 import {
   INTERNAL_CMD_STATUS_BAR_MENU,
   runStatusBarMenu,
   SptStatusBar,
 } from './vscode/statusBar.js';
-import {
-  INTERNAL_CMD_OPEN_CUSTOM_IDS,
-  runOpenCustomIds,
-  SptStatusViewProvider,
-} from './vscode/statusView.js';
+import { SptStatusViewProvider } from './vscode/statusView.js';
+import { resolveDocumentScanExt, runOpenCustomIds } from './vscode/vscodeUtils.js';
 import { WorkspaceContext } from './vscode/workspaceContext.js';
 
 export interface StatusViewItemSnapshot {
@@ -416,8 +414,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
         e.affectsConfiguration('sptIdLens.dataSource') ||
         e.affectsConfiguration('sptIdLens.locale') ||
         e.affectsConfiguration('sptIdLens.autoDetect') ||
-        e.affectsConfiguration('spt-id-highlighter.language') ||
-        e.affectsConfiguration('sptushonka-id-highlighter.language')
+        affectsLegacyHighlighterLocale(e)
       ) {
         const settings = readSettings();
         let isExplicitSelection = false;

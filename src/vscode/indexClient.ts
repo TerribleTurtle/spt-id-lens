@@ -10,11 +10,7 @@ import type {
   ExtractRawEntityHint,
 } from '../core/types.js';
 import type {
-  CollectSelfIdsRequest,
-  ExtractRawEntityRequest,
-  IndexExternalModsRequest,
-  LoadIndexRequest,
-  ScanWorkspaceRequest,
+  WorkerRequest,
   WorkerResponse,
   WorkspaceScanFileDiagnostics,
 } from '../worker/protocol.js';
@@ -57,37 +53,11 @@ export interface ExternalModsWorkerResult {
   elapsedMs: number;
 }
 
-type PendingRequest =
-  | {
-      kind: 'load';
-      requestId: number;
-      resolve: (index: CompactIndex) => void;
-      reject: (err: Error) => void;
-    }
-  | {
-      kind: 'collectSelfIds';
-      requestId: number;
-      resolve: (result: SelfIdsWorkerResult) => void;
-      reject: (err: Error) => void;
-    }
-  | {
-      kind: 'scanWorkspace';
-      requestId: number;
-      resolve: (scan: WorkspaceScanWorkerResult) => void;
-      reject: (err: Error) => void;
-    }
-  | {
-      kind: 'extractRawEntity';
-      requestId: number;
-      resolve: (result: RawEntityWorkerResult) => void;
-      reject: (err: Error) => void;
-    }
-  | {
-      kind: 'indexExternalMods';
-      requestId: number;
-      resolve: (result: ExternalModsWorkerResult) => void;
-      reject: (err: Error) => void;
-    };
+interface PendingRequest {
+  readonly kind: WorkerRequest['type'];
+  readonly resolve: (msg: WorkerResponse) => void;
+  readonly reject: (err: Error) => void;
+}
 
 export class IndexClient implements vscode.Disposable {
   private readonly workerScriptPath: string;
@@ -125,33 +95,69 @@ export class IndexClient implements vscode.Disposable {
     return this.status.state === 'ready' ? this.status.index : null;
   }
 
+  private sendRequest<T>(
+    kind: WorkerRequest['type'],
+    buildRequest: (requestId: number) => WorkerRequest,
+    parseResponse: (msg: WorkerResponse) => T | undefined,
+    onBeforeSend?: (requestId: number) => void
+  ): Promise<T> {
+    if (this.disposed) {
+      return Promise.reject(new Error('IndexClient has been disposed.'));
+    }
+
+    const requestId = this.nextRequestId++;
+    onBeforeSend?.(requestId);
+    const worker = this.ensureWorker();
+    const request = buildRequest(requestId);
+
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(requestId, {
+        kind,
+        resolve: (msg) => {
+          const parsed = parseResponse(msg);
+          if (parsed !== undefined) {
+            resolve(parsed);
+          } else {
+            reject(new Error(`Unexpected worker response "${msg.type}" for request "${kind}".`));
+          }
+        },
+        reject,
+      });
+      worker.postMessage(request);
+    });
+  }
+
   public async load(
     sourcePath: string,
     locale: string,
     options: { bypassCache?: boolean } = {}
   ): Promise<CompactIndex> {
-    if (this.disposed) {
-      throw new Error('IndexClient has been disposed.');
-    }
-
-    const requestId = this.nextRequestId++;
-    this.activeLoadRequestId = requestId;
-    this.setStatus({ state: 'loading', sourcePath });
-
-    const worker = this.ensureWorker();
-    const request: LoadIndexRequest = {
-      type: 'load',
-      requestId,
-      sourcePath,
-      locale,
-      cacheDir: this.cacheDir,
-      bypassCache: options.bypassCache,
-    };
-
-    return new Promise<CompactIndex>((resolve, reject) => {
-      this.pending.set(requestId, { kind: 'load', requestId, resolve, reject });
-      worker.postMessage(request);
-    });
+    return this.sendRequest(
+      'load',
+      (requestId) => ({
+        type: 'load',
+        requestId,
+        sourcePath,
+        locale,
+        cacheDir: this.cacheDir,
+        bypassCache: options.bypassCache,
+      }),
+      (msg) => {
+        if (msg.type !== 'loaded') {
+          return undefined;
+        }
+        const index = new CompactIndex(msg.payload);
+        if (msg.requestId === this.activeLoadRequestId) {
+          this.workerHasCatalog = true;
+          this.setStatus({ state: 'ready', index });
+        }
+        return index;
+      },
+      (requestId) => {
+        this.activeLoadRequestId = requestId;
+        this.setStatus({ state: 'loading', sourcePath });
+      }
+    );
   }
 
   public async collectWorkspaceSelfIds(
@@ -165,19 +171,28 @@ export class IndexClient implements vscode.Disposable {
       return { selfIds: new Set(), locations: new Map() };
     }
 
-    const requestId = this.nextRequestId++;
-    const worker = this.ensureWorker();
-    const request: CollectSelfIdsRequest = {
-      type: 'collectSelfIds',
-      requestId,
-      workspaceFolders: [...workspaceFolders],
-      includeTests: options.includeTests,
-    };
-
-    return new Promise<SelfIdsWorkerResult>((resolve, reject) => {
-      this.pending.set(requestId, { kind: 'collectSelfIds', requestId, resolve, reject });
-      worker.postMessage(request);
-    });
+    return this.sendRequest(
+      'collectSelfIds',
+      (requestId) => ({
+        type: 'collectSelfIds',
+        requestId,
+        workspaceFolders: [...workspaceFolders],
+        includeTests: options.includeTests,
+      }),
+      (msg) => {
+        if (msg.type !== 'selfIds') {
+          return undefined;
+        }
+        const locations = new Map<string, EntityLocation[]>();
+        for (const [id, locs] of Object.entries(msg.selfIdLocations)) {
+          locations.set(id, locs);
+        }
+        return {
+          selfIds: new Set(msg.selfIds),
+          locations,
+        };
+      }
+    );
   }
 
   public async scanWorkspace(
@@ -205,23 +220,30 @@ export class IndexClient implements vscode.Disposable {
       };
     }
 
-    const requestId = this.nextRequestId++;
-    const worker = this.ensureWorker();
-    const request: ScanWorkspaceRequest = {
-      type: 'scanWorkspace',
-      requestId,
-      workspaceFolders: [...workspaceFolders],
-      openFileOverrides: options.openFileOverrides,
-      catalogIds: this.workerHasCatalog ? undefined : index.getCatalogIds(),
-      externalCustomIds: options.externalCustomIds,
-      preferredLocale: options.preferredLocale,
-      includeTests: options.includeTests,
-    };
-
-    return new Promise<WorkspaceScanWorkerResult>((resolve, reject) => {
-      this.pending.set(requestId, { kind: 'scanWorkspace', requestId, resolve, reject });
-      worker.postMessage(request);
-    });
+    return this.sendRequest(
+      'scanWorkspace',
+      (requestId) => ({
+        type: 'scanWorkspace',
+        requestId,
+        workspaceFolders: [...workspaceFolders],
+        openFileOverrides: options.openFileOverrides,
+        catalogIds: this.workerHasCatalog ? undefined : index.getCatalogIds(),
+        externalCustomIds: options.externalCustomIds,
+        preferredLocale: options.preferredLocale,
+        includeTests: options.includeTests,
+      }),
+      (msg) => {
+        if (msg.type !== 'workspaceScan') {
+          return undefined;
+        }
+        return {
+          filesScanned: msg.filesScanned,
+          totalDiagnostics: msg.totalDiagnostics,
+          results: msg.results,
+          elapsedMs: msg.elapsedMs,
+        };
+      }
+    );
   }
 
   public async indexExternalMods(
@@ -243,21 +265,37 @@ export class IndexClient implements vscode.Disposable {
       };
     }
 
-    const requestId = this.nextRequestId++;
-    const worker = this.ensureWorker();
-    const request: IndexExternalModsRequest = {
-      type: 'indexExternalMods',
-      requestId,
-      extraIdFiles: [...extraIdFiles],
-      installedModsDir: installedModsDir ?? null,
-      workspaceFolders: [...workspaceFolders],
-      preferredLocale,
-    };
-
-    return new Promise<ExternalModsWorkerResult>((resolve, reject) => {
-      this.pending.set(requestId, { kind: 'indexExternalMods', requestId, resolve, reject });
-      worker.postMessage(request);
-    });
+    return this.sendRequest(
+      'indexExternalMods',
+      (requestId) => ({
+        type: 'indexExternalMods',
+        requestId,
+        extraIdFiles: [...extraIdFiles],
+        installedModsDir: installedModsDir ?? null,
+        workspaceFolders: [...workspaceFolders],
+        preferredLocale,
+      }),
+      (msg) => {
+        if (msg.type !== 'externalMods') {
+          return undefined;
+        }
+        const entities = new Map<string, CompactEntity>();
+        for (const entity of msg.entities) {
+          entities.set(entity.id, entity);
+        }
+        const locations = new Map<string, EntityLocation>();
+        for (const [id, loc] of Object.entries(msg.locations)) {
+          locations.set(id, loc);
+        }
+        return {
+          entities,
+          locations,
+          filesLoaded: msg.filesLoaded,
+          warnings: msg.warnings,
+          elapsedMs: msg.elapsedMs,
+        };
+      }
+    );
   }
 
   public async extractRawEntity(
@@ -273,21 +311,30 @@ export class IndexClient implements vscode.Disposable {
       throw new Error('No SPT index is currently loaded.');
     }
 
-    const requestId = this.nextRequestId++;
-    const worker = this.ensureWorker();
-    const request: ExtractRawEntityRequest = {
-      type: 'extractRawEntity',
-      requestId,
-      sourcePath: index.summary.source.rootPath,
-      id,
-      kind,
-      hint,
-    };
-
-    return new Promise<RawEntityWorkerResult>((resolve, reject) => {
-      this.pending.set(requestId, { kind: 'extractRawEntity', requestId, resolve, reject });
-      worker.postMessage(request);
-    });
+    return this.sendRequest(
+      'extractRawEntity',
+      (requestId) => ({
+        type: 'extractRawEntity',
+        requestId,
+        sourcePath: index.summary.source.rootPath,
+        id,
+        kind,
+        hint,
+      }),
+      (msg) => {
+        if (msg.type !== 'rawEntity') {
+          return undefined;
+        }
+        return {
+          found: msg.found,
+          sourceKind: msg.sourceKind,
+          sourceRelPath: msg.sourceRelPath,
+          rawJson: msg.rawJson,
+          reason: msg.reason,
+          elapsedMs: msg.elapsedMs,
+        };
+      }
+    );
   }
 
   public setUnconfigured(): void {
@@ -350,94 +397,26 @@ export class IndexClient implements vscode.Disposable {
     const req = this.pending.get(msg.requestId);
     this.pending.delete(msg.requestId);
 
-    if (msg.type === 'loaded') {
-      const index = new CompactIndex(msg.payload);
-      if (msg.requestId === this.activeLoadRequestId) {
-        this.workerHasCatalog = true;
-        this.setStatus({ state: 'ready', index });
-      }
-      if (req?.kind === 'load') {
-        req.resolve(index);
-      }
-      return;
-    }
-
-    if (msg.type === 'selfIds') {
-      if (req?.kind === 'collectSelfIds') {
-        const locations = new Map<string, EntityLocation[]>();
-        for (const [id, locs] of Object.entries(msg.selfIdLocations)) {
-          locations.set(id, locs);
-        }
-        req.resolve({
-          selfIds: new Set(msg.selfIds),
-          locations,
+    if (msg.type === 'error') {
+      const err = new Error(msg.message);
+      if (req?.kind === 'load' && msg.requestId === this.activeLoadRequestId) {
+        this.workerHasCatalog = false;
+        const sourcePath =
+          this.status.state === 'loading' || this.status.state === 'error'
+            ? this.status.sourcePath
+            : '';
+        this.setStatus({
+          state: 'error',
+          sourcePath,
+          message: msg.message,
+          code: msg.code,
         });
       }
+      req?.reject(err);
       return;
     }
 
-    if (msg.type === 'workspaceScan') {
-      if (req?.kind === 'scanWorkspace') {
-        req.resolve({
-          filesScanned: msg.filesScanned,
-          totalDiagnostics: msg.totalDiagnostics,
-          results: msg.results,
-          elapsedMs: msg.elapsedMs,
-        });
-      }
-      return;
-    }
-
-    if (msg.type === 'rawEntity') {
-      if (req?.kind === 'extractRawEntity') {
-        req.resolve({
-          found: msg.found,
-          sourceKind: msg.sourceKind,
-          sourceRelPath: msg.sourceRelPath,
-          rawJson: msg.rawJson,
-          reason: msg.reason,
-          elapsedMs: msg.elapsedMs,
-        });
-      }
-      return;
-    }
-
-    if (msg.type === 'externalMods') {
-      if (req?.kind === 'indexExternalMods') {
-        const entities = new Map<string, CompactEntity>();
-        for (const entity of msg.entities) {
-          entities.set(entity.id, entity);
-        }
-        const locations = new Map<string, EntityLocation>();
-        for (const [id, loc] of Object.entries(msg.locations)) {
-          locations.set(id, loc);
-        }
-        req.resolve({
-          entities,
-          locations,
-          filesLoaded: msg.filesLoaded,
-          warnings: msg.warnings,
-          elapsedMs: msg.elapsedMs,
-        });
-      }
-      return;
-    }
-
-    const err = new Error(msg.message);
-    if (req?.kind === 'load' && msg.requestId === this.activeLoadRequestId) {
-      this.workerHasCatalog = false;
-      const sourcePath =
-        this.status.state === 'loading' || this.status.state === 'error'
-          ? this.status.sourcePath
-          : '';
-      this.setStatus({
-        state: 'error',
-        sourcePath,
-        message: msg.message,
-        code: msg.code,
-      });
-    }
-    req?.reject(err);
+    req?.resolve(msg);
   }
 
   private rejectAllPending(err: Error): void {

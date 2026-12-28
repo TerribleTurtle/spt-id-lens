@@ -87,7 +87,7 @@ function isSelectionInsideQuotes(editor: vscode.TextEditor, sel: vscode.Selectio
 export async function insertOrCopyCommentedId(entity: CompactEntity): Promise<string> {
   const editor = vscode.window.activeTextEditor;
   const strictJson = isEditableTextEditor(editor) && isStrictJsonDocument(editor.document);
-  const snippet = strictJson ? `"${entity.id}"` : formatCommentedIdSnippet(entity);
+  const snippet = formatCommentedIdSnippet(entity, strictJson);
   return insertOrCopyText(
     snippet,
     `SPT ID Lens: Copied ${snippet} to clipboard.`,
@@ -109,17 +109,16 @@ export async function insertOrCopyBulkDescendants(
 
   const strictJson = isStrictJsonDocument(editor.document);
   const eol = editor.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
-  const formatStrictJsonDescendants = (indent: string): string =>
-    descendants
-      .map((item, idx) => `${idx === 0 ? '' : indent}"${item.id}"`)
-      .join(`,${eol}`);
 
   return insertOrCopyText(
-    strictJson ? formatStrictJsonDescendants('') : fallbackText,
+    formatBulkDescendantsSnippet(descendants, eol, '', strictJson),
     clipboardNotice,
     (ed, sel) =>
-      strictJson
-        ? formatStrictJsonDescendants(getSelectionLeadingIndent(ed, sel))
-        : formatBulkDescendantsSnippet(descendants, eol, getSelectionLeadingIndent(ed, sel))
+      formatBulkDescendantsSnippet(
+        descendants,
+        eol,
+        getSelectionLeadingIndent(ed, sel),
+        strictJson
+      )
   );
 }

@@ -1,7 +1,7 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { resolveDefinitionTargets } from '../src/core/definitionEngine.js';
 import { collectWorkspaceSelfIdData } from '../src/core/diagnosticsEngine.js';
 import {
@@ -13,22 +13,7 @@ import { loadWorkspaceSptIds } from '../src/core/sptidsLoader.js';
 import type { CompactEntity, EntityLocation } from '../src/core/types.js';
 import { handleWorkerRequest } from '../src/worker/indexer.worker.js';
 
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker();
 
 describe('Phase 1: Declaration location tracking & Go-to-Definition engine', () => {
   it('extracts exact line/column locations from JSON/JSONC self-IDs (identity keys and template markers)', () => {

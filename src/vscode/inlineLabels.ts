@@ -1,8 +1,6 @@
-import { extname } from 'node:path';
 import * as vscode from 'vscode';
 import {
   computeViewportInlineLabels,
-  PLAIN_TEXT_LANGUAGE_IDS,
   prepareInlineLabelLines,
   shouldStripCommentsForInlineLabels,
   type InlineLabelDecoration,
@@ -15,7 +13,8 @@ import {
   getActiveConfigResource,
   readSettings,
   resolveSettingUpdateTarget,
-} from './onboarding.js';
+} from './settings.js';
+import { resolveDocumentScanExt } from './vscodeUtils.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 const INLINE_DEBOUNCE_MS = 75;
@@ -26,36 +25,6 @@ interface CachedStrippedDoc {
   ext: string;
   stripComments: boolean;
   strippedLines: readonly string[];
-}
-
-const LANGUAGE_ID_TO_EXT: Readonly<Record<string, string>> = {
-  csharp: '.cs',
-  typescript: '.ts',
-  javascript: '.js',
-  json: '.json',
-  jsonc: '.jsonc',
-  yaml: '.yaml',
-  xml: '.xml',
-  ini: '.cfg',
-  properties: '.cfg',
-  toml: '.toml',
-  markdown: '.md',
-  log: '.log',
-  plaintext: '.txt',
-};
-
-export function resolveDocumentScanExt(doc: vscode.TextDocument): string {
-  if (doc.uri.scheme === RAW_ENTITY_SCHEME) {
-    return '.jsonc';
-  }
-  if (doc.uri.scheme === 'file') {
-    return extname(doc.uri.fsPath);
-  }
-  const lowerLang = doc.languageId.toLowerCase();
-  if (PLAIN_TEXT_LANGUAGE_IDS.has(lowerLang)) {
-    return LANGUAGE_ID_TO_EXT[lowerLang] ?? '.txt';
-  }
-  return LANGUAGE_ID_TO_EXT[lowerLang] ?? '.jsonc';
 }
 
 export class InlineLabelsController implements vscode.Disposable {

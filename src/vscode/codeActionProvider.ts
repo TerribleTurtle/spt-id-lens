@@ -1,5 +1,4 @@
-import { lstatSync } from 'node:fs';
-import { basename, dirname, extname, resolve } from 'node:path';
+import { basename, dirname, extname } from 'node:path';
 import * as vscode from 'vscode';
 import { buildInlineCommentAnnotation } from '../core/annotateSelection.js';
 import { extractMongoIdAtColumn } from '../core/compactIndex.js';
@@ -7,7 +6,6 @@ import {
   UNKNOWN_ID_DIAGNOSTIC_CODE,
   VANILLA_SHADOW_DIAGNOSTIC_CODE,
 } from '../core/diagnosticsEngine.js';
-import { isPathContainedInRoot } from '../core/fsSecurity.js';
 import { stripCommentsPreservingPositions } from '../core/scanner.js';
 import { resolveTargetSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
 import {
@@ -19,6 +17,12 @@ import {
 } from '../core/watchProfile.js';
 import { CMD_OPEN_RAW_JSON } from './commands.js';
 import type { IndexClient } from './indexClient.js';
+import {
+  applySafeWorkspaceJsoncEdit,
+  collectOpenConfigOverrides,
+  normalizeFsPrefix,
+  openFileSafely,
+} from './vscodeUtils.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export const INTERNAL_CMD_ADD_SPTID = 'sptIdLens._addCustomIdToSptIds';
@@ -28,11 +32,6 @@ export const INTERNAL_CMD_ADD_WATCHED_PARENT = 'sptIdLens._addWatchedParentToWat
 
 export interface AddCustomIdOptions {
   label?: string;
-}
-
-function normalizeFsPrefix(fsPath: string): string {
-  const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
-  return process.platform === 'win32' ? norm.toLowerCase() : norm;
 }
 
 /**
@@ -55,17 +54,6 @@ function hasLoadedWatchProfileForDocument(
   return loadedWatchProfiles.some((profilePath) =>
     normalizeFsPrefix(profilePath).startsWith(folderPrefix)
   );
-}
-
-async function openTargetFileSafely(targetPath: string): Promise<void> {
-  try {
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(targetPath));
-    await vscode.window.showTextDocument(doc);
-  } catch {
-    void vscode.window.showWarningMessage(
-      `SPT ID Lens: Could not open "${basename(targetPath)}" (the file may have been moved or deleted).`
-    );
-  }
 }
 
 export class SptCodeActionProvider implements vscode.CodeActionProvider {
@@ -281,79 +269,7 @@ function resolveTargetFolder(docUri: vscode.Uri): string | null {
   return null;
 }
 
-/**
- * Applies a comment-safe text transformation through VS Code's WorkspaceEdit API so open
- * dirty buffers are never clobbered and Quick Fix edits remain undoable.
- * Strictly refuses symlinks, directories, or paths resolving outside `workspaceRoot`.
- */
-async function applyWorkspaceJsoncUpdate(
-  targetPath: string,
-  workspaceRoot: string,
-  transform: (existingText: string | null) => string | null
-): Promise<boolean> {
-  let exists = false;
-  try {
-    const st = lstatSync(targetPath);
-    if (st.isSymbolicLink() || !st.isFile() || !isPathContainedInRoot(targetPath, workspaceRoot)) {
-      throw new Error(
-        `Refused to modify "${targetPath}" (must be a regular non-symlink file inside the workspace).`
-      );
-    }
-    exists = true;
-  } catch (err) {
-    const code =
-      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
-        ? err.code
-        : undefined;
-    if (code !== 'ENOENT') {
-      throw err;
-    }
-    if (!isPathContainedInRoot(dirname(resolve(targetPath)), workspaceRoot)) {
-      throw new Error(
-        `Refused to create "${targetPath}" outside the workspace folder.`
-      );
-    }
-  }
-
-  const targetUri = vscode.Uri.file(targetPath);
-
-  if (!exists) {
-    const freshText = transform(null);
-    if (freshText === null) {
-      return false;
-    }
-    const edit = new vscode.WorkspaceEdit();
-    edit.createFile(targetUri, { ignoreIfExists: true });
-    edit.insert(targetUri, new vscode.Position(0, 0), freshText);
-    const applied = await vscode.workspace.applyEdit(edit);
-    if (applied) {
-      const doc = await vscode.workspace.openTextDocument(targetUri);
-      await doc.save();
-    }
-    return applied;
-  }
-
-  const doc = await vscode.workspace.openTextDocument(targetUri);
-  const wasDirty = doc.isDirty;
-  const currentText = doc.getText();
-  const updatedText = transform(currentText);
-  if (updatedText === null || updatedText === currentText) {
-    return false;
-  }
-
-  const lastLine = Math.max(0, doc.lineCount - 1);
-  const fullRange = new vscode.Range(
-    new vscode.Position(0, 0),
-    doc.lineAt(lastLine).range.end
-  );
-  const edit = new vscode.WorkspaceEdit();
-  edit.replace(targetUri, fullRange, updatedText);
-  const applied = await vscode.workspace.applyEdit(edit);
-  if (applied && !wasDirty) {
-    await doc.save();
-  }
-  return applied;
-}
+type WatchProfileArrayKey = 'ignoredIds' | WatchProfileTargetArray;
 
 export function registerQuickFixCommands(
   workspaceContext: WorkspaceContext
@@ -387,16 +303,7 @@ export function registerQuickFixCommands(
       }
 
       const docPath = docUri.scheme === 'file' ? docUri.fsPath : undefined;
-      const openOverrides = new Map<string, string>();
-      for (const openDoc of vscode.workspace.textDocuments) {
-        if (openDoc.uri.scheme === 'file') {
-          const key =
-            process.platform === 'win32'
-              ? openDoc.uri.fsPath.toLowerCase()
-              : openDoc.uri.fsPath;
-          openOverrides.set(key, openDoc.getText());
-        }
-      }
+      const openOverrides = collectOpenConfigOverrides();
       const targetPath = resolveTargetSptIdsFile(
         folder,
         docPath,
@@ -404,10 +311,10 @@ export function registerQuickFixCommands(
         openOverrides
       );
       try {
-        const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) =>
+        const result = await applySafeWorkspaceJsoncEdit(targetPath, folder, (existing) =>
           upsertSptIdsEntry(existing, id, label.trim())
         );
-        if (applied) {
+        if (result.status === 'applied') {
           await workspaceContext.refresh();
           const fileName = basename(targetPath);
           void vscode.window
@@ -417,7 +324,7 @@ export function registerQuickFixCommands(
             )
             .then((choice) => {
               if (choice === 'Open File') {
-                void openTargetFileSafely(targetPath);
+                void openFileSafely(targetPath);
               }
             });
         }
@@ -428,54 +335,9 @@ export function registerQuickFixCommands(
     }
   );
 
-  const ignoreWatchDisposable = vscode.commands.registerCommand(
-    INTERNAL_CMD_IGNORE_WATCH,
-    async (docUri: vscode.Uri, id: string) => {
-      const folder = resolveTargetFolder(docUri);
-      if (!folder) {
-        void vscode.window.showWarningMessage(
-          'SPT ID Lens: Open a workspace folder to update mod.watch.jsonc.'
-        );
-        return;
-      }
-
-      const docPath = docUri.scheme === 'file' ? docUri.fsPath : undefined;
-      const targetPath = resolveTargetWatchProfileFile(
-        folder,
-        docPath,
-        workspaceContext.getLoadedWatchProfileFiles()
-      );
-      try {
-        const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) => {
-          const { updatedText, alreadyPresent } = addIgnoredIdToWatchProfile(existing, id);
-          return alreadyPresent ? null : updatedText;
-        });
-        if (applied) {
-          await workspaceContext.refresh();
-          const fileName = basename(targetPath);
-          void vscode.window
-            .showInformationMessage(
-              `SPT ID Lens: Added "${id}" to ignoredIds in ${fileName}.`,
-              'Open File'
-            )
-            .then((choice) => {
-              if (choice === 'Open File') {
-                void openTargetFileSafely(targetPath);
-              }
-            });
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        void vscode.window.showErrorMessage(
-          `SPT ID Lens: Failed to update mod.watch.jsonc: ${msg}`
-        );
-      }
-    }
-  );
-
-  const updateWatchTarget = async (
+  const updateWatchProfileArray = async (
     docUri: vscode.Uri,
-    target: WatchProfileTargetArray,
+    target: WatchProfileArrayKey,
     id: string
   ): Promise<void> => {
     const folder = resolveTargetFolder(docUri);
@@ -493,15 +355,14 @@ export function registerQuickFixCommands(
       workspaceContext.getLoadedWatchProfileFiles()
     );
     try {
-      const applied = await applyWorkspaceJsoncUpdate(targetPath, folder, (existing) => {
-        const { updatedText, alreadyPresent } = addWatchedTargetToWatchProfile(
-          existing,
-          target,
-          id
-        );
-        return alreadyPresent ? null : updatedText;
+      const editResult = await applySafeWorkspaceJsoncEdit(targetPath, folder, (existing) => {
+        const result =
+          target === 'ignoredIds'
+            ? addIgnoredIdToWatchProfile(existing, id)
+            : addWatchedTargetToWatchProfile(existing, target, id);
+        return result.alreadyPresent ? null : result.updatedText;
       });
-      if (applied) {
+      if (editResult.status === 'applied') {
         await workspaceContext.refresh();
         const fileName = basename(targetPath);
         void vscode.window
@@ -511,7 +372,7 @@ export function registerQuickFixCommands(
           )
           .then((choice) => {
             if (choice === 'Open File') {
-              void openTargetFileSafely(targetPath);
+              void openFileSafely(targetPath);
             }
           });
       }
@@ -523,20 +384,18 @@ export function registerQuickFixCommands(
     }
   };
 
-  const addWatchedIdDisposable = vscode.commands.registerCommand(
-    INTERNAL_CMD_ADD_WATCHED_ID,
-    (docUri: vscode.Uri, id: string) => updateWatchTarget(docUri, 'watchedIds', id)
-  );
-
-  const addWatchedParentDisposable = vscode.commands.registerCommand(
-    INTERNAL_CMD_ADD_WATCHED_PARENT,
-    (docUri: vscode.Uri, id: string) => updateWatchTarget(docUri, 'watchedParents', id)
-  );
-
   return [
     addSptIdDisposable,
-    ignoreWatchDisposable,
-    addWatchedIdDisposable,
-    addWatchedParentDisposable,
+    vscode.commands.registerCommand(INTERNAL_CMD_IGNORE_WATCH, (docUri: vscode.Uri, id: string) =>
+      updateWatchProfileArray(docUri, 'ignoredIds', id)
+    ),
+    vscode.commands.registerCommand(
+      INTERNAL_CMD_ADD_WATCHED_ID,
+      (docUri: vscode.Uri, id: string) => updateWatchProfileArray(docUri, 'watchedIds', id)
+    ),
+    vscode.commands.registerCommand(
+      INTERNAL_CMD_ADD_WATCHED_PARENT,
+      (docUri: vscode.Uri, id: string) => updateWatchProfileArray(docUri, 'watchedParents', id)
+    ),
   ];
 }

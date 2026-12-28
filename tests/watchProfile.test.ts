@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { isRecord, parseJsoncText } from '../src/core/json.js';
 import {
   parseSptIdsText,
@@ -17,22 +17,7 @@ import {
   WATCH_PROFILE_V2_SCHEMA_URI,
 } from '../src/core/watchProfile.js';
 
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker();
 
 describe('Comment-safe mod.watch.jsonc & .sptids.jsonc edits', () => {
   it('preserves comments and watch-profile.v2.schema.json structure when adding ignoredIds', () => {

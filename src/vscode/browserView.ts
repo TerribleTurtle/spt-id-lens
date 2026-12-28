@@ -1,26 +1,23 @@
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
-import { extractMongoIdAtColumn } from '../core/compactIndex.js';
 import {
   BROWSER_PAGE_SIZE,
   HierarchyBrowserModel,
   type BrowserMode,
   type BrowserNode,
 } from '../core/hierarchyBrowser.js';
-import { normalizeMongoId } from '../core/json.js';
 import {
   BULK_PARENT_KINDS,
   collectCombinedEntities,
 } from '../core/search.js';
-import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
+import { ENTITY_KIND_LABELS } from '../core/types.js';
 import { CMD_OPEN_RAW_JSON } from './commands.js';
 import {
   insertOrCopyBulkDescendants,
-  insertOrCopyCommentedId,
   insertOrCopyText,
-  isActiveEditorStrictJson,
 } from './editorInsert.js';
 import type { IndexClient } from './indexClient.js';
+import { runPeekDescendants } from './peekDescendants.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export const INTERNAL_CMD_BROWSER_SHOW_MORE = 'sptIdLens._browserShowMore';
@@ -40,18 +37,6 @@ export interface BrowserTreeSnapshot {
   readonly roots: readonly BrowserTreeNodeSnapshot[];
 }
 
-export interface PeekDescendantsArgs {
-  id?: string;
-  mode?: 'pick' | 'insertAll' | 'list';
-}
-
-export interface PeekDescendantsListResult {
-  readonly parentId: string;
-  readonly parentName: string;
-  readonly count: number;
-  readonly ids: readonly string[];
-}
-
 const MODE_LABELS: Readonly<Record<BrowserMode, string>> = {
   nodes: 'Template Nodes',
   handbook: 'Handbook Categories',
@@ -69,7 +54,6 @@ export class SptBrowserViewProvider
   private filter = '';
   private model: HierarchyBrowserModel | null = null;
   private modelDirty = true;
-  private cachedContainers: Array<{ entity: CompactEntity; leafCount: number }> | null = null;
   private treeView: vscode.TreeView<BrowserNode> | undefined;
   private visibilityListener: vscode.Disposable | undefined;
   private readonly pageLimits = new Map<string, number>();
@@ -162,7 +146,6 @@ export class SptBrowserViewProvider
 
   public invalidate(): void {
     this.modelDirty = true;
-    this.cachedContainers = null;
     this.pageLimits.clear();
     this.syncTreeViewChrome();
     this.emitter.fire(undefined);
@@ -213,7 +196,6 @@ export class SptBrowserViewProvider
     const index = this.client.getIndex();
     if (!index) {
       this.model = null;
-      this.cachedContainers = null;
       this.modelDirty = false;
       return null;
     }
@@ -223,59 +205,9 @@ export class SptBrowserViewProvider
         this.workspaceContext.getCustomEntities()
       );
       this.model = new HierarchyBrowserModel(combined);
-      this.cachedContainers = null;
       this.modelDirty = false;
     }
     return this.model;
-  }
-
-  public getContainerEntries(): readonly { entity: CompactEntity; leafCount: number }[] {
-    const model = this.getModel();
-    if (!model) {
-      return [];
-    }
-    if (this.cachedContainers) {
-      return this.cachedContainers;
-    }
-
-    const visited = new Set<string>();
-    const entries: Array<{ entity: CompactEntity; leafCount: number }> = [];
-    const walk = (nodes: readonly BrowserNode[]): void => {
-      for (const node of nodes) {
-        if (node.type !== 'entity' || !BULK_PARENT_KINDS.has(node.entity.kind)) {
-          continue;
-        }
-        if (visited.has(node.entity.id)) {
-          continue;
-        }
-        visited.add(node.entity.id);
-        if (node.leafCount > 0) {
-          entries.push({ entity: node.entity, leafCount: node.leafCount });
-        }
-        if (node.hasChildren) {
-          walk(model.getChildren(node, { offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
-        }
-      }
-    };
-
-    walk(model.getRoots({ mode: 'handbook', offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
-    walk(model.getRoots({ mode: 'nodes', offset: 0, pageSize: Number.MAX_SAFE_INTEGER }));
-
-    entries.sort((a, b) => {
-      if (a.entity.kind !== b.entity.kind) {
-        if (a.entity.kind === 'handbookCategory') {
-          return -1;
-        }
-        if (b.entity.kind === 'handbookCategory') {
-          return 1;
-        }
-      }
-      const nameCmp = a.entity.name.localeCompare(b.entity.name);
-      return nameCmp !== 0 ? nameCmp : a.entity.id.localeCompare(b.entity.id);
-    });
-
-    this.cachedContainers = entries;
-    return entries;
   }
 
   public getTreeItem(element: BrowserNode): vscode.TreeItem {
@@ -569,234 +501,4 @@ export async function runBrowserBulkInsert(
     `SPT ID Lens: Copied ${descendants.length} descendant ID(s) to clipboard.`
   );
   return descendants.length;
-}
-
-function extractExplicitParentId(arg?: unknown): string | null {
-  if (arg instanceof vscode.Uri) {
-    return null;
-  }
-  if (typeof arg === 'string') {
-    return normalizeMongoId(arg);
-  }
-  if (arg && typeof arg === 'object' && 'id' in arg && typeof arg.id === 'string') {
-    return normalizeMongoId(arg.id);
-  }
-  return null;
-}
-
-function extractCursorId(): string | null {
-  const editor = vscode.window.activeTextEditor;
-  if (!editor) {
-    return null;
-  }
-  const pos = editor.selection.active;
-  const tok = extractMongoIdAtColumn(editor.document.lineAt(pos.line).text, pos.character);
-  return tok?.id ?? null;
-}
-
-function resolveContainerParentId(
-  model: HierarchyBrowserModel,
-  candidateId: string
-): string | null {
-  const entity = model.getEntity(candidateId);
-  if (!entity) {
-    return null;
-  }
-  if (BULK_PARENT_KINDS.has(entity.kind)) {
-    return entity.id;
-  }
-  if (entity.parentId) {
-    const parent = model.getEntity(entity.parentId);
-    if (parent && BULK_PARENT_KINDS.has(parent.kind)) {
-      return parent.id;
-    }
-  }
-  if (entity.handbookCategoryId) {
-    const hbParent = model.getEntity(entity.handbookCategoryId);
-    if (hbParent && BULK_PARENT_KINDS.has(hbParent.kind)) {
-      return hbParent.id;
-    }
-  }
-  return null;
-}
-
-export async function runPeekDescendants(
-  browserView: SptBrowserViewProvider,
-  arg?: string | PeekDescendantsArgs | BrowserNode | vscode.Uri
-): Promise<PeekDescendantsListResult | undefined> {
-  const model = browserView.getModel();
-  if (!model) {
-    void vscode.window.showInformationMessage('SPT ID Lens: Load an SPT data source first.');
-    return undefined;
-  }
-
-  const mode =
-    arg &&
-    !(arg instanceof vscode.Uri) &&
-    typeof arg === 'object' &&
-    !('type' in arg) &&
-    'mode' in arg &&
-    (arg.mode === 'pick' || arg.mode === 'insertAll' || arg.mode === 'list')
-      ? arg.mode
-      : 'pick';
-
-  const explicitId = extractExplicitParentId(arg);
-  let parentId: string | null = null;
-  if (explicitId) {
-    parentId = resolveContainerParentId(model, explicitId) ?? explicitId;
-  } else {
-    const cursorId = extractCursorId();
-    if (cursorId) {
-      parentId = resolveContainerParentId(model, cursorId);
-    }
-  }
-
-  if (!parentId) {
-    if (mode !== 'pick') {
-      return undefined;
-    }
-    const containers = browserView.getContainerEntries();
-    if (containers.length === 0) {
-      void vscode.window.showInformationMessage(
-        'SPT ID Lens: No Template Nodes or Handbook Categories with items are available.'
-      );
-      return undefined;
-    }
-    const picked = await vscode.window.showQuickPick(
-      containers.map(({ entity, leafCount }) => ({
-        label: entity.name,
-        description: `${ENTITY_KIND_LABELS[entity.kind] ?? entity.kind} · ${leafCount.toLocaleString('en-US')} items · ${entity.id}`,
-        detail: entity.parentName ? `Parent: ${entity.parentName}` : undefined,
-        entity,
-      })),
-      {
-        title: 'SPT ID Lens: Peek Descendants',
-        placeHolder: 'Pick a Handbook Category or Template Node to inspect its descendants',
-        matchOnDescription: true,
-      }
-    );
-    if (!picked) {
-      return undefined;
-    }
-    parentId = picked.entity.id;
-  }
-
-  const parentEntity = model.getEntity(parentId);
-  const parentName = parentEntity?.name ?? parentId;
-  const descendants = model.getDescendants(parentId);
-
-  if (mode === 'list') {
-    return {
-      parentId,
-      parentName,
-      count: descendants.length,
-      ids: descendants.map((d) => d.id),
-    };
-  }
-
-  if (descendants.length === 0) {
-    void vscode.window.showInformationMessage(
-      `SPT ID Lens: "${parentName}" has 0 leaf descendants.`
-    );
-    return { parentId, parentName, count: 0, ids: [] };
-  }
-
-  if (mode === 'insertAll') {
-    await insertOrCopyBulkDescendants(
-      descendants,
-      `SPT ID Lens: Copied ${descendants.length} descendant ID(s) to clipboard.`
-    );
-    return { parentId, parentName, count: descendants.length, ids: descendants.map((d) => d.id) };
-  }
-
-  const strictJson = isActiveEditorStrictJson();
-  const btnRaw: vscode.QuickInputButton = {
-    iconPath: new vscode.ThemeIcon('json'),
-    tooltip: 'Inspect Raw SPT JSON',
-  };
-  const btnCommented: vscode.QuickInputButton = strictJson
-    ? {
-        iconPath: new vscode.ThemeIcon('quote'),
-        tooltip: 'Insert "<id>" (JSON)',
-      }
-    : {
-        iconPath: new vscode.ThemeIcon('comment'),
-        tooltip: 'Insert "<id>", // Name',
-      };
-
-  interface DescItem extends vscode.QuickPickItem {
-    entity?: CompactEntity;
-    isInsertAll?: boolean;
-  }
-
-  const qp = vscode.window.createQuickPick<DescItem>();
-  qp.title = `Descendants of ${parentName} (${descendants.length})`;
-  qp.placeholder = 'Filter descendants — Enter inserts ID, or pick Insert All';
-  qp.matchOnDescription = true;
-  qp.items = [
-    {
-      label: `$(list-flat) Insert all ${descendants.length} descendants`,
-      description: parentId,
-      alwaysShow: true,
-      isInsertAll: true,
-    },
-    ...descendants.map((entity) => ({
-      label: entity.name,
-      description: `${entity.shortName ? `${entity.shortName} · ` : ''}${entity.id}`,
-      entity,
-      buttons:
-        entity.source !== 'sptids' && entity.kind !== 'custom'
-          ? [btnRaw, btnCommented]
-          : [btnCommented],
-    })),
-  ];
-
-  return new Promise<PeekDescendantsListResult | undefined>((resolve) => {
-    qp.onDidTriggerItemButton((e) => {
-      const entity = e.item.entity;
-      if (!entity) {
-        return;
-      }
-      qp.hide();
-      if (e.button === btnRaw) {
-        void vscode.commands.executeCommand(CMD_OPEN_RAW_JSON, {
-          id: entity.id,
-          kind: entity.kind,
-        });
-      } else {
-        void insertOrCopyCommentedId(entity);
-      }
-    });
-
-    qp.onDidAccept(() => {
-      const selected = qp.selectedItems[0];
-      qp.hide();
-      if (!selected) {
-        return;
-      }
-      if (selected.isInsertAll) {
-        void insertOrCopyBulkDescendants(
-          descendants,
-          `SPT ID Lens: Copied ${descendants.length} descendant ID(s) to clipboard.`
-        );
-      } else if (selected.entity) {
-        void insertOrCopyText(
-          selected.entity.id,
-          `SPT ID Lens: Copied ${selected.entity.id} to clipboard.`
-        );
-      }
-    });
-
-    qp.onDidHide(() => {
-      qp.dispose();
-      resolve({
-        parentId,
-        parentName,
-        count: descendants.length,
-        ids: descendants.map((d) => d.id),
-      });
-    });
-
-    qp.show();
-  });
 }

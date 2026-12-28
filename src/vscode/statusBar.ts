@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { formatInstallLabel, formatLocaleDisplayName } from '../core/paths.js';
 import type { IndexClient } from './indexClient.js';
-import { formatSourceOriginHint, readSettings } from './onboarding.js';
+import { formatSourceOriginHint, readSettings } from './settings.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export const INTERNAL_CMD_STATUS_BAR_MENU = 'sptIdLens._statusBarMenu';

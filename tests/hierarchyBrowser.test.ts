@@ -203,4 +203,27 @@ describe('Phase 4.1: HierarchyBrowserModel & Handbook descendant search', () => 
       '300000000000000000000001',
     ]);
   });
+
+  it('exposes sorted memoized container entries and resolves leaf items to container parents', () => {
+    const model = new HierarchyBrowserModel(makeSampleCatalog());
+
+    const containers = model.getContainerEntries();
+    expect(containers.length).toBeGreaterThanOrEqual(3);
+    // Handbook categories sort ahead of template nodes
+    expect(containers[0]?.entity.kind).toBe('handbookCategory');
+    expect(containers.every((c) => c.leafCount > 0)).toBe(true);
+    // Memoized reference equality on repeat calls
+    expect(model.getContainerEntries()).toBe(containers);
+
+    // Direct container resolves to itself
+    expect(model.resolveContainerParentId('100000000000000000000003')).toBe(
+      '100000000000000000000003'
+    );
+    // Leaf item resolves to its template node parent
+    expect(model.resolveContainerParentId('300000000000000000000001')).toBe(
+      '100000000000000000000003'
+    );
+    // Unknown ID returns null
+    expect(model.resolveContainerParentId('deadbeefdeadbeefdeadbeef')).toBeNull();
+  });
 });

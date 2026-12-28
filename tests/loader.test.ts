@@ -1,16 +1,14 @@
 import {
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
-  rmSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import {
   computeLiveSptFingerprint,
   readCachedIndex,
@@ -51,22 +49,7 @@ import {
 } from '../src/worker/indexer.worker.js';
 
 const FIXTURE_SPT50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+const makeTempDir = createTempDirTracker();
 
 describe('SPT_Data path resolution & auto-discovery', () => {
   it('resolves SPT 3.11, 4.x, 5.0, SPT/SPT_Data, and direct database/ layouts', () => {

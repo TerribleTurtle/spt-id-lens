@@ -93,6 +93,26 @@ const FILTER_ALIASES: Readonly<Record<string, readonly EntityKind[]>> = {
 const CUSTOM_SOURCE_ALIASES = new Set(['custom', 'sptids']);
 const PARENT_FILTER_PREFIX = '@parent:';
 
+/** Canonical Quick Search `@kind ` prefix for each searchable entity kind. */
+export const KIND_TO_SEARCH_PREFIX: Readonly<Partial<Record<EntityKind, string>>> = {
+  item: '@item ',
+  node: '@node ',
+  quest: '@quest ',
+  storyChapter: '@quest ',
+  trader: '@trader ',
+  location: '@location ',
+  hideoutArea: '@hideout ',
+  hideoutRecipe: '@hideout ',
+  hideoutCustomisation: '@hideout ',
+  itemPreset: '@preset ',
+  achievement: '@achievement ',
+  suit: '@suit ',
+  customization: '@customization ',
+  customizationNode: '@customization ',
+  handbookCategory: '@handbook ',
+  itemSlot: '@slot ',
+};
+
 export interface ParsedQuery {
   kindFilter: Set<EntityKind> | null;
   includeCustomSource: boolean;
@@ -335,17 +355,29 @@ function sanitizeInlineCommentName(entity: CompactEntity): string {
   return truncated.replace(/\*\//g, '* /');
 }
 
-export function formatCommentedIdSnippet(entity: CompactEntity): string {
+export function formatCommentedIdSnippet(
+  entity: CompactEntity,
+  strictJson = false
+): string {
+  if (strictJson) {
+    return `"${entity.id}"`;
+  }
   return `"${entity.id}", // ${sanitizeInlineCommentName(entity)}`;
 }
 
 export function formatBulkDescendantsSnippet(
   entities: readonly CompactEntity[],
   eol = '\n',
-  continuationIndent = ''
+  continuationIndent = '',
+  strictJson = false
 ): string {
   if (entities.length === 0) {
     return '';
+  }
+  if (strictJson) {
+    return entities
+      .map((entity, idx) => `${idx === 0 ? '' : continuationIndent}"${entity.id}"`)
+      .join(`,${eol}`);
   }
   return entities
     .map((entity, idx) =>

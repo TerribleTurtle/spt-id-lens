@@ -17,6 +17,7 @@ import {
   formatBulkDescendantsSnippet,
   formatCommentedIdSnippet,
   findTransitiveDescendants,
+  KIND_TO_SEARCH_PREFIX,
   parseSearchQuery,
   searchEntities,
 } from '../src/core/search.js';
@@ -725,5 +726,18 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
     expect(getPropertyCI(sampleRecord, 'valueOf')).toBeUndefined();
     expect(getPropertyCI(sampleRecord, '__proto__')).toBeUndefined();
     expect(getPropertyCI(sampleRecord, 'name')).toBe('AK-74N');
+  });
+
+  it('formats strict JSON snippets without comments and exposes canonical kind search prefixes', () => {
+    const first = makeEntity('100000000000000000000001', 'item', 'Alpha Rifle', 'AR');
+    const second = makeEntity('100000000000000000000002', 'item', 'Beta Rifle', 'BR');
+
+    expect(formatCommentedIdSnippet(first, true)).toBe('"100000000000000000000001"');
+    expect(formatBulkDescendantsSnippet([first, second], '\r\n', '  ', true)).toBe(
+      '"100000000000000000000001",\r\n  "100000000000000000000002"'
+    );
+    expect(KIND_TO_SEARCH_PREFIX.item).toBe('@item ');
+    expect(KIND_TO_SEARCH_PREFIX.handbookCategory).toBe('@handbook ');
+    expect(KIND_TO_SEARCH_PREFIX.hideoutRecipe).toBe('@hideout ');
   });
 });

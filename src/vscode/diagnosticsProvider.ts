@@ -10,8 +10,12 @@ import { readUtf8FileCapped } from '../core/fsSecurity.js';
 import { isSptIdsFilename } from '../core/sptidsLoader.js';
 import type { WorkspaceDiagnosticItem } from '../worker/protocol.js';
 import type { IndexClient } from './indexClient.js';
-import { resolveDocumentScanExt } from './inlineLabels.js';
-import { getWorkspaceFolderPaths, readSettings } from './onboarding.js';
+import { getWorkspaceFolderPaths, readSettings } from './settings.js';
+import {
+  normalizeFsPrefix,
+  requireWorkspaceTrust,
+  resolveDocumentScanExt,
+} from './vscodeUtils.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 const DEBOUNCE_MS = 200;
@@ -32,11 +36,6 @@ function toVsDiagnostics(items: readonly WorkspaceDiagnosticItem[]): vscode.Diag
     diag.code = d.code;
     return diag;
   });
-}
-
-function normalizeFsPrefix(fsPath: string): string {
-  const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
-  return process.platform === 'win32' ? norm.toLowerCase() : norm;
 }
 
 export class SptDiagnosticsProvider implements vscode.Disposable {
@@ -196,18 +195,12 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     const sptFolders = this.workspaceContext.getSptWorkspaceFolders();
     if (!this.workspaceContext.isSptWorkspace() || sptFolders.length === 0) {
       if (!options.silent) {
-        if (!vscode.workspace.isTrusted) {
-          void vscode.window
-            .showInformationMessage(
-              'SPT ID Lens: Workspace scanning is unavailable in Restricted Mode without an SPT workspace signal. Trust this workspace to enable workspace SPT settings and scanning.',
-              'Manage Workspace Trust'
-            )
-            .then((choice) => {
-              if (choice === 'Manage Workspace Trust') {
-                void vscode.commands.executeCommand('workbench.trust.manage');
-              }
-            });
-        } else {
+        if (
+          requireWorkspaceTrust(
+            'SPT ID Lens: Workspace scanning is unavailable in Restricted Mode without an SPT workspace signal. Trust this workspace to enable workspace SPT settings and scanning.',
+            { severity: 'info' }
+          )
+        ) {
           void vscode.window
             .showInformationMessage(
               'SPT ID Lens: No SPT workspace signal detected. Pick a workspace SPT data source or add .sptids.jsonc to enable scanning here.',

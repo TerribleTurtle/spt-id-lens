@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createTempDirTracker } from './helpers.js';
 import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
   collectWorkspaceSelfIds,
@@ -27,13 +27,7 @@ import { loadWorkspaceWatchProfiles } from '../src/core/watchProfile.js';
 import { detectSptWorkspaceSignal } from '../src/core/workspaceSignal.js';
 
 const FIXTURE_SPT50 = resolve(process.cwd(), 'tests', 'fixtures', 'spt50');
-const tempDirs: string[] = [];
-
-function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
+const makeTempDir = createTempDirTracker();
 
 function loadFixtureIndex(): CompactIndex {
   const source = detectDataSource(FIXTURE_SPT50);
@@ -43,15 +37,6 @@ function loadFixtureIndex(): CompactIndex {
   }
   return new CompactIndex(loadFromSptData(source, resolved, 'en'));
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
 
 describe('Quiet-outside-SPT workspace signal', () => {
   it('stays completely quiet on non-SPT MongoDB workspace', () => {

@@ -12,6 +12,7 @@ import { type CompactIndex, formatHoverMarkdown } from '../core/compactIndex.js'
 import { collectCombinedEntities } from '../core/search.js';
 import { ENTITY_KIND_LABELS, type CompactEntity } from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
+import { formatEntityPickLabel } from './vscodeUtils.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
 export class SptCompletionProvider implements vscode.CompletionItemProvider {
@@ -118,10 +119,7 @@ function toCompletionItem(
   opts: { isSnapshot: boolean; locale: string; prioritize: boolean }
 ): vscode.CompletionItem {
   const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
-  const labelText =
-    entity.shortName && entity.shortName !== entity.name
-      ? `${entity.name} (${entity.shortName})`
-      : entity.name;
+  const labelText = formatEntityPickLabel(entity);
 
   const item = new vscode.CompletionItem(
     {
