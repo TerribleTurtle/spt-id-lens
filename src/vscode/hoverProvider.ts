@@ -1,15 +1,26 @@
+import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import { extractMongoIdAtColumn, formatHoverMarkdown } from '../core/compactIndex.js';
 import { CMD_PEEK_DESCENDANTS } from '../core/hierarchyBrowser.js';
 import { CMD_OPEN_RAW_JSON, INTERNAL_CMD_COPY_ID } from '../core/rawEntityExtractor.js';
 import { BULK_PARENT_KINDS } from '../core/search.js';
-import type { CompactEntity } from '../core/types.js';
+import type { CompactEntity, EntityLocation } from '../core/types.js';
 
 export type EntityLookup = (id: string) => {
   entity: CompactEntity;
   isSnapshot: boolean;
   locale: string;
+  customLocation?: EntityLocation;
 } | null;
+
+function formatCustomSourceLabel(filePath: string): string {
+  const norm = filePath.replace(/\\/g, '/');
+  const modsMatch = /\/user\/mods\/([^/]+)\//i.exec(norm);
+  if (modsMatch?.[1]) {
+    return `user/mods/${modsMatch[1]}`;
+  }
+  return basename(filePath) || '.sptids';
+}
 
 export class SptHoverProvider implements vscode.HoverProvider {
   private readonly lookup: EntityLookup;
@@ -44,13 +55,15 @@ export class SptHoverProvider implements vscode.HoverProvider {
         ? parentFound.entity
         : undefined;
 
-    const canInspectRaw =
-      found.entity.source !== 'sptids' && found.entity.kind !== 'custom';
+    const isCustom =
+      found.entity.source === 'sptids' || found.entity.kind === 'custom';
+    const canInspectRaw = !isCustom;
+    const canJumpToCustomDeclaration = isCustom && found.customLocation !== undefined;
     const canInspectParent = parentVanilla !== undefined;
     const canPeekDescendants = BULK_PARENT_KINDS.has(found.entity.kind);
 
     const enabledCommands: string[] = [];
-    if (canInspectRaw || canInspectParent) {
+    if (canInspectRaw || canJumpToCustomDeclaration || canInspectParent) {
       enabledCommands.push(CMD_OPEN_RAW_JSON);
     }
     enabledCommands.push(INTERNAL_CMD_COPY_ID);
@@ -63,10 +76,18 @@ export class SptHoverProvider implements vscode.HoverProvider {
         isSnapshot: found.isSnapshot,
         locale: found.locale,
         actions: {
-          openRawJsonCommand: canInspectRaw || canInspectParent ? CMD_OPEN_RAW_JSON : undefined,
+          openRawJsonCommand:
+            canInspectRaw || canJumpToCustomDeclaration || canInspectParent
+              ? CMD_OPEN_RAW_JSON
+              : undefined,
           copyIdCommand: INTERNAL_CMD_COPY_ID,
           peekDescendantsCommand: canPeekDescendants ? CMD_PEEK_DESCENDANTS : undefined,
           parentEntity: parentVanilla,
+          customSourceLabel:
+            isCustom && found.customLocation
+              ? formatCustomSourceLabel(found.customLocation.filePath)
+              : undefined,
+          canJumpToCustomDeclaration,
         },
       })
     );

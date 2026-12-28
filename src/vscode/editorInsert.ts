@@ -69,13 +69,29 @@ export async function insertOrCopyText(
   return text;
 }
 
+export function isActiveEditorStrictJson(): boolean {
+  const editor = vscode.window.activeTextEditor;
+  return isEditableTextEditor(editor) && isStrictJsonDocument(editor.document);
+}
+
+function isSelectionInsideQuotes(editor: vscode.TextEditor, sel: vscode.Selection): boolean {
+  if (sel.start.line !== sel.end.line) {
+    return false;
+  }
+  const line = editor.document.lineAt(sel.start.line).text;
+  const before = sel.start.character > 0 ? line.charAt(sel.start.character - 1) : '';
+  const after = sel.end.character < line.length ? line.charAt(sel.end.character) : '';
+  return (before === '"' && after === '"') || (before === "'" && after === "'");
+}
+
 export async function insertOrCopyCommentedId(entity: CompactEntity): Promise<string> {
   const editor = vscode.window.activeTextEditor;
   const strictJson = isEditableTextEditor(editor) && isStrictJsonDocument(editor.document);
   const snippet = strictJson ? `"${entity.id}"` : formatCommentedIdSnippet(entity);
   return insertOrCopyText(
     snippet,
-    `SPT ID Lens: Copied ${snippet} to clipboard.`
+    `SPT ID Lens: Copied ${snippet} to clipboard.`,
+    (ed, sel) => (isSelectionInsideQuotes(ed, sel) ? entity.id : snippet)
   );
 }
 

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { CMD_OPEN_RAW_JSON } from '../core/rawEntityExtractor.js';
 import {
   BULK_PARENT_KINDS,
   buildParentChildrenMap,
@@ -12,6 +13,7 @@ import {
   insertOrCopyBulkDescendants,
   insertOrCopyCommentedId,
   insertOrCopyText,
+  isActiveEditorStrictJson,
 } from './editorInsert.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
@@ -24,13 +26,24 @@ export interface QuickSearchArgs {
 }
 
 interface EntityQuickPickItem extends vscode.QuickPickItem {
-  entity: CompactEntity;
+  entity?: CompactEntity;
   descendantsButton?: vscode.QuickInputButton;
+  isHint?: boolean;
 }
 
 const BTN_INSERT_COMMENTED: vscode.QuickInputButton = {
   iconPath: new vscode.ThemeIcon('comment'),
   tooltip: 'Insert "<id>", // Name',
+};
+
+const BTN_INSERT_QUOTED_JSON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon('quote'),
+  tooltip: 'Insert "<id>" (JSON)',
+};
+
+const BTN_OPEN_RAW_JSON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon('json'),
+  tooltip: 'Inspect Raw SPT JSON / Open Declaration',
 };
 
 async function insertOrCopyEntityId(entity: CompactEntity): Promise<string> {
@@ -63,7 +76,8 @@ function toQuickPickItem(
   entity: CompactEntity,
   allEntities: readonly CompactEntity[],
   parentChildrenMap: ReadonlyMap<string, readonly CompactEntity[]>,
-  descendantCountCache: Map<string, number>
+  descendantCountCache: Map<string, number>,
+  insertCommentButton: vscode.QuickInputButton
 ): EntityQuickPickItem {
   const kindLabel = ENTITY_KIND_LABELS[entity.kind] ?? entity.kind;
   const label =
@@ -77,11 +91,11 @@ function toQuickPickItem(
   }
   if (entity.meta) {
     for (const [k, v] of Object.entries(entity.meta)) {
-      detailParts.push(`${k}: ${String(v)}`);
+      detailParts.push(`${k === 'MapKey' ? 'Map Key' : k}: ${String(v)}`);
     }
   }
 
-  const buttons: vscode.QuickInputButton[] = [BTN_INSERT_COMMENTED];
+  const buttons: vscode.QuickInputButton[] = [BTN_OPEN_RAW_JSON, insertCommentButton];
   let descendantsButton: vscode.QuickInputButton | undefined;
 
   if (BULK_PARENT_KINDS.has(entity.kind)) {
@@ -156,10 +170,13 @@ export async function runQuickSearch(
   }
 
   const descendantCountCache = new Map<string, number>();
+  const insertCommentButton = isActiveEditorStrictJson()
+    ? BTN_INSERT_QUOTED_JSON
+    : BTN_INSERT_COMMENTED;
   const qp = vscode.window.createQuickPick<EntityQuickPickItem>();
   qp.title = 'SPT ID Lens: Search & Insert ID';
   qp.placeholder =
-    'Type name, shortName, hex ID, or filter (@item, @quest, @trader, @parent:<node>, @custom)...';
+    'Type name, shortName, hex ID, or filter (@item, @quest, @trader, @parent:"Assault rifle", @custom)...';
   qp.canSelectMany = false;
   qp.matchOnDescription = false;
   qp.matchOnDetail = false;
@@ -168,12 +185,37 @@ export async function runQuickSearch(
   }
 
   const updateItems = (query: string): void => {
-    const { hits } = searchEntities(allEntities, query, {
+    const { hits, totalMatches, hasMore } = searchEntities(allEntities, query, {
       limit: DEFAULT_SEARCH_LIMIT,
       parentChildrenMap,
     });
+    qp.title =
+      totalMatches === 0
+        ? 'SPT ID Lens: Search & Insert ID (0 matches)'
+        : hasMore
+          ? `SPT ID Lens: Search & Insert ID (showing ${hits.length} of ${totalMatches.toLocaleString('en-US')})`
+          : `SPT ID Lens: Search & Insert ID (${totalMatches.toLocaleString('en-US')} match${totalMatches === 1 ? '' : 'es'})`;
+
+    if (hits.length === 0) {
+      qp.items = [
+        {
+          label: '$(info) No matching SPT entities',
+          description: 'Try @item, @quest, @trader, @parent:"Assault rifle", or @custom',
+          alwaysShow: true,
+          isHint: true,
+        },
+      ];
+      return;
+    }
+
     qp.items = hits.map((entity) =>
-      toQuickPickItem(entity, allEntities, parentChildrenMap, descendantCountCache)
+      toQuickPickItem(
+        entity,
+        allEntities,
+        parentChildrenMap,
+        descendantCountCache,
+        insertCommentButton
+      )
     );
   };
 
@@ -186,16 +228,26 @@ export async function runQuickSearch(
     }),
     qp.onDidAccept(async () => {
       const selected = qp.selectedItems[0];
-      qp.hide();
-      if (!selected) {
+      if (!selected || selected.isHint || !selected.entity) {
         return;
       }
+      qp.hide();
       await insertOrCopyEntityId(selected.entity);
     }),
     qp.onDidTriggerItemButton(async (event) => {
       const item = event.item;
+      if (item.isHint || !item.entity) {
+        return;
+      }
       qp.hide();
-      if (event.button === BTN_INSERT_COMMENTED) {
+      if (event.button === BTN_OPEN_RAW_JSON) {
+        await vscode.commands.executeCommand(CMD_OPEN_RAW_JSON, {
+          id: item.entity.id,
+          kind: item.entity.kind,
+        });
+        return;
+      }
+      if (event.button === insertCommentButton) {
         await insertOrCopyCommentedId(item.entity);
         return;
       }

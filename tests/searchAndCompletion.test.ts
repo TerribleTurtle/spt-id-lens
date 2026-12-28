@@ -16,6 +16,7 @@ import {
   formatBulkDescendantsSnippet,
   formatCommentedIdSnippet,
   findTransitiveDescendants,
+  parseSearchQuery,
   searchEntities,
 } from '../src/core/search.js';
 import type { CompactEntity } from '../src/core/types.js';
@@ -638,5 +639,47 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
     const elapsed = performance.now() - started;
     expect(ctx.isSptKeyContext).toBe(false);
     expect(elapsed).toBeLessThan(100);
+  });
+
+  it('supports quoted multi-word @parent queries, WTT completion keys, Map Key label, and custom declaration hover links', () => {
+    const parsed = parseSearchQuery('@parent:"Assault rifle" m4a1');
+    expect(parsed.parentFilters).toEqual(['assault rifle']);
+    expect(parsed.tokens).toEqual(['m4a1']);
+
+    const wttCloneCtx = analyzeCompletionContext([], '  "itemToClone": ""', 18);
+    expect(wttCloneCtx.isSptKeyContext).toBe(true);
+    expect(wttCloneCtx.preferredKind).toBe('item');
+
+    const hbCtx = analyzeCompletionContext([], '  "handbookId": ""', 17);
+    expect(hbCtx.isSptKeyContext).toBe(true);
+    expect(hbCtx.preferredKind).toBe('handbookCategory');
+
+    const locMd = formatHoverMarkdown({
+      id: '56f40101d2720b2a4d8b45d6',
+      kind: 'location',
+      name: 'Customs',
+      meta: { MapKey: 'bigmap', Raid: '40m' },
+    });
+    expect(locMd).toContain('**Map Key:** bigmap');
+    expect(locMd).not.toContain('**MapKey:**');
+
+    const customMd = formatHoverMarkdown(
+      {
+        id: 'f11100000000000000000001',
+        kind: 'item',
+        name: 'WTT Custom Rifle',
+        source: 'sptids',
+      },
+      {
+        actions: {
+          openRawJsonCommand: 'sptIdLens.openRawJson',
+          copyIdCommand: 'sptIdLens._copyId',
+          customSourceLabel: 'user/mods/WTT-Armory',
+          canJumpToCustomDeclaration: true,
+        },
+      }
+    );
+    expect(customMd).toContain('`user/mods/WTT-Armory`');
+    expect(customMd).toContain('[Go to Declaration](command:sptIdLens.openRawJson?');
   });
 });

@@ -116,6 +116,42 @@ export interface ParsedQuery {
   tokens: string[];
 }
 
+function tokenizeSearchQuery(input: string): string[] {
+  const parts: string[] = [];
+  let i = 0;
+  const len = input.length;
+  while (i < len) {
+    while (i < len && /\s/.test(input.charAt(i))) {
+      i++;
+    }
+    if (i >= len) {
+      break;
+    }
+    let token = '';
+    while (i < len && !/\s/.test(input.charAt(i))) {
+      const ch = input.charAt(i);
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        i++;
+        while (i < len && input.charAt(i) !== quote) {
+          token += input.charAt(i);
+          i++;
+        }
+        if (i < len && input.charAt(i) === quote) {
+          i++;
+        }
+      } else {
+        token += ch;
+        i++;
+      }
+    }
+    if (token.length > 0) {
+      parts.push(token);
+    }
+  }
+  return parts;
+}
+
 export function parseSearchQuery(rawQuery: string): ParsedQuery {
   const trimmed = rawQuery.trim();
   let bounded = trimmed;
@@ -126,7 +162,7 @@ export function parseSearchQuery(rawQuery: string): ParsedQuery {
       bounded = bounded.slice(0, lastSpace);
     }
   }
-  const parts = bounded.split(/\s+/).filter((p) => p.length > 0);
+  const parts = tokenizeSearchQuery(bounded);
   let kindFilter: Set<EntityKind> | null = null;
   let includeCustomSource = false;
   const parentFilterSet = new Set<string>();

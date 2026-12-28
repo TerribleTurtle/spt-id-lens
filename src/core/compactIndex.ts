@@ -65,6 +65,8 @@ export interface HoverActionOptions {
   copyIdCommand?: string;
   peekDescendantsCommand?: string;
   parentEntity?: Pick<CompactEntity, 'id' | 'kind' | 'name'>;
+  customSourceLabel?: string;
+  canJumpToCustomDeclaration?: boolean;
 }
 
 export function encodeCommandUri(commandId: string, args: readonly unknown[]): string {
@@ -92,8 +94,9 @@ export function formatHoverMarkdown(
   lines.push(`${title}  `);
 
   const badges: string[] = [`\`${kindLabel}\``, `\`${sanitizeCodeSpan(entity.id)}\``];
-  if (entity.source === 'sptids') {
-    badges.push('`.sptids`');
+  if (entity.source === 'sptids' || entity.kind === 'custom') {
+    const srcLabel = options.actions?.customSourceLabel || '.sptids';
+    badges.push(`\`${sanitizeCodeSpan(srcLabel)}\``);
   } else if (options.isSnapshot) {
     badges.push('`Snapshot (English display names)`');
   } else if (options.locale && options.locale !== 'en') {
@@ -119,7 +122,8 @@ export function formatHoverMarkdown(
       if (entity.kind === 'quest' && key === 'Trader' && entity.parentName === String(val)) {
         continue;
       }
-      detailRows.push(`**${escapeMdSingleLine(key)}:** ${escapeMdSingleLine(String(val))}`);
+      const displayKey = key === 'MapKey' ? 'Map Key' : key;
+      detailRows.push(`**${escapeMdSingleLine(displayKey)}:** ${escapeMdSingleLine(String(val))}`);
     }
   }
 
@@ -148,6 +152,16 @@ export function formatHoverMarkdown(
     ) {
       actionLinks.push(
         `[Inspect Raw JSON](${encodeCommandUri(options.actions.openRawJsonCommand, [
+          { id: entity.id, kind: entity.kind },
+        ])})`
+      );
+    } else if (
+      options.actions.openRawJsonCommand &&
+      options.actions.canJumpToCustomDeclaration &&
+      (entity.source === 'sptids' || entity.kind === 'custom')
+    ) {
+      actionLinks.push(
+        `[Go to Declaration](${encodeCommandUri(options.actions.openRawJsonCommand, [
           { id: entity.id, kind: entity.kind },
         ])})`
       );

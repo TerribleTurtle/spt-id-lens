@@ -3,7 +3,11 @@ import { basename, dirname, extname, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { buildInlineCommentAnnotation } from '../core/annotateSelection.js';
 import { extractMongoIdAtColumn } from '../core/compactIndex.js';
-import { UNKNOWN_ID_DIAGNOSTIC_CODE } from '../core/diagnosticsEngine.js';
+import {
+  UNKNOWN_ID_DIAGNOSTIC_CODE,
+  VANILLA_SHADOW_DIAGNOSTIC_CODE,
+} from '../core/diagnosticsEngine.js';
+import { CMD_OPEN_RAW_JSON } from '../core/rawEntityExtractor.js';
 import {
   isPathContainedInRoot,
   stripCommentsPreservingPositions,
@@ -52,7 +56,30 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
       !context.only || context.only.intersects(vscode.CodeActionKind.Refactor);
 
     if (wantsQuickFix) {
+      const hasWatchProfile = this.workspaceContext.getLoadedWatchProfileFiles().length > 0;
       for (const diag of context.diagnostics) {
+        if (diag.code === VANILLA_SHADOW_DIAGNOSTIC_CODE) {
+          const rawId = document.getText(diag.range).trim();
+          if (!/^[0-9a-fA-F]{24}$/.test(rawId)) {
+            continue;
+          }
+          const id = rawId.toLowerCase();
+          const vanilla = this.client.getIndex()?.get(id);
+          if (vanilla) {
+            const inspectVanilla = new vscode.CodeAction(
+              `SPT ID Lens: Inspect shadowed vanilla "${vanilla.name}"`,
+              vscode.CodeActionKind.QuickFix
+            );
+            inspectVanilla.diagnostics = [diag];
+            inspectVanilla.command = {
+              command: CMD_OPEN_RAW_JSON,
+              title: `Inspect vanilla ${vanilla.name}`,
+              arguments: [{ id: vanilla.id, kind: vanilla.kind }],
+            };
+            actions.push(inspectVanilla);
+          }
+          continue;
+        }
         if (diag.code !== UNKNOWN_ID_DIAGNOSTIC_CODE) {
           continue;
         }
@@ -75,17 +102,19 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
         };
         actions.push(addSptIdAction);
 
-        const ignoreAction = new vscode.CodeAction(
-          `SPT ID Lens: Ignore "${id}" in mod.watch.jsonc`,
-          vscode.CodeActionKind.QuickFix
-        );
-        ignoreAction.diagnostics = [diag];
-        ignoreAction.command = {
-          command: INTERNAL_CMD_IGNORE_WATCH,
-          title: `Ignore ${id} in mod.watch.jsonc`,
-          arguments: [document.uri, id],
-        };
-        actions.push(ignoreAction);
+        if (hasWatchProfile) {
+          const ignoreAction = new vscode.CodeAction(
+            `SPT ID Lens: Ignore "${id}" in mod.watch.jsonc`,
+            vscode.CodeActionKind.QuickFix
+          );
+          ignoreAction.diagnostics = [diag];
+          ignoreAction.command = {
+            command: INTERNAL_CMD_IGNORE_WATCH,
+            title: `Ignore ${id} in mod.watch.jsonc`,
+            arguments: [document.uri, id],
+          };
+          actions.push(ignoreAction);
+        }
       }
     }
 
@@ -340,6 +369,19 @@ export function registerQuickFixCommands(
         );
         if (applied) {
           await workspaceContext.refresh();
+          const fileName = basename(targetPath);
+          void vscode.window
+            .showInformationMessage(
+              `SPT ID Lens: Added "${label.trim()}" (${id}) to ${fileName}.`,
+              'Open File'
+            )
+            .then((choice) => {
+              if (choice === 'Open File') {
+                void vscode.workspace
+                  .openTextDocument(vscode.Uri.file(targetPath))
+                  .then((d) => vscode.window.showTextDocument(d));
+              }
+            });
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -372,6 +414,19 @@ export function registerQuickFixCommands(
         });
         if (applied) {
           await workspaceContext.refresh();
+          const fileName = basename(targetPath);
+          void vscode.window
+            .showInformationMessage(
+              `SPT ID Lens: Added "${id}" to ignoredIds in ${fileName}.`,
+              'Open File'
+            )
+            .then((choice) => {
+              if (choice === 'Open File') {
+                void vscode.workspace
+                  .openTextDocument(vscode.Uri.file(targetPath))
+                  .then((d) => vscode.window.showTextDocument(d));
+              }
+            });
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -412,6 +467,19 @@ export function registerQuickFixCommands(
       });
       if (applied) {
         await workspaceContext.refresh();
+        const fileName = basename(targetPath);
+        void vscode.window
+          .showInformationMessage(
+            `SPT ID Lens: Added "${id}" to ${target} in ${fileName}.`,
+            'Open File'
+          )
+          .then((choice) => {
+            if (choice === 'Open File') {
+              void vscode.workspace
+                .openTextDocument(vscode.Uri.file(targetPath))
+                .then((d) => vscode.window.showTextDocument(d));
+            }
+          });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

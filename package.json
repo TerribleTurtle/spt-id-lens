@@ -235,7 +235,42 @@
         "icon": "$(list-flat)"
       }
     ],
+    "submenus": [
+      {
+        "id": "sptIdLens.editorMenu",
+        "label": "SPT ID Lens"
+      }
+    ],
     "menus": {
+      "editor/context": [
+        {
+          "submenu": "sptIdLens.editorMenu",
+          "group": "navigation@99"
+        }
+      ],
+      "sptIdLens.editorMenu": [
+        {
+          "command": "sptIdLens.openRawJson",
+          "group": "1_inspect@1"
+        },
+        {
+          "command": "sptIdLens.peekDescendants",
+          "group": "1_inspect@2"
+        },
+        {
+          "command": "sptIdLens.quickSearch",
+          "group": "2_insert@1"
+        },
+        {
+          "command": "sptIdLens.generateMongoId",
+          "group": "2_insert@2"
+        },
+        {
+          "command": "sptIdLens.copySelectionWithNames",
+          "when": "editorHasSelection",
+          "group": "3_copy@1"
+        }
+      ],
       "commandPalette": [
         {
           "command": "sptIdLens.browserSwitchMode",

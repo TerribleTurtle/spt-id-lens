@@ -8,7 +8,18 @@ import {
   parseRawEntityUriParts,
   RAW_ENTITY_SCHEME,
 } from '../core/rawEntityExtractor.js';
-import type { EntityKind, ExtractRawEntityHint } from '../core/types.js';
+import {
+  buildParentChildrenMap,
+  collectCombinedEntities,
+  DEFAULT_SEARCH_LIMIT,
+  searchEntities,
+} from '../core/search.js';
+import {
+  ENTITY_KIND_LABELS,
+  type CompactEntity,
+  type EntityKind,
+  type ExtractRawEntityHint,
+} from '../core/types.js';
 import type { IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
@@ -131,7 +142,52 @@ export async function runOpenRawJson(
     }
   }
 
-  const normalizedId = normalizeMongoId(rawId);
+  let normalizedId = normalizeMongoId(rawId);
+  if (!normalizedId && arg === undefined) {
+    const allEntities = collectCombinedEntities(index, workspaceContext.getCustomEntities());
+    const parentChildrenMap = buildParentChildrenMap(allEntities);
+    const chosen = await new Promise<CompactEntity | null>((resolvePick) => {
+      const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { entity?: CompactEntity }>();
+      qp.title = 'SPT ID Lens: Open Raw SPT JSON';
+      qp.placeholder = 'Search by name, shortName, hex ID, or @item/@quest/@trader...';
+      qp.matchOnDescription = false;
+      qp.matchOnDetail = false;
+
+      const update = (query: string): void => {
+        const { hits } = searchEntities(allEntities, query, {
+          limit: DEFAULT_SEARCH_LIMIT,
+          parentChildrenMap,
+        });
+        qp.items = hits.map((e) => ({
+          label: e.shortName && e.shortName !== e.name ? `${e.name} (${e.shortName})` : e.name,
+          description: `${ENTITY_KIND_LABELS[e.kind] ?? e.kind} · ${e.id}`,
+          alwaysShow: true,
+          entity: e,
+        }));
+      };
+      update('');
+
+      let settled = false;
+      const finish = (ent: CompactEntity | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        qp.dispose();
+        resolvePick(ent);
+      };
+      qp.onDidChangeValue((val) => update(val));
+      qp.onDidAccept(() => finish(qp.selectedItems[0]?.entity ?? null));
+      qp.onDidHide(() => finish(null));
+      qp.show();
+    });
+    if (!chosen) {
+      return undefined;
+    }
+    normalizedId = chosen.id;
+    explicitKind = chosen.kind;
+  }
+
   if (!normalizedId) {
     void vscode.window.showInformationMessage(
       'SPT ID Lens: Place the cursor on a recognized 24-hex SPT ID to inspect its raw JSON.'

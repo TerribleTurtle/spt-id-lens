@@ -206,6 +206,7 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
         entity: custom,
         isSnapshot: false,
         locale: readSettings().locale,
+        customLocation: workspaceContext.getCustomEntityLocation(id),
       };
     }
     return null;
