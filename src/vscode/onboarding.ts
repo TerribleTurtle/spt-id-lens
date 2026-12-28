@@ -905,12 +905,18 @@ export async function runToggleIndexInstalledMods(
         );
       } else {
         output.appendLine(`[SPT ID Lens] Installed mod indexing enabled (${modsDir}).`);
+        vscode.window.setStatusBarMessage(
+          'SPT ID Lens: Indexing installed user/mods/...',
+          3000
+        );
       }
     } else {
       output.appendLine('[SPT ID Lens] Installed mod indexing enabled.');
+      vscode.window.setStatusBarMessage('SPT ID Lens: Installed mod indexing enabled', 2500);
     }
   } else {
     output.appendLine('[SPT ID Lens] Installed mod indexing disabled.');
+    vscode.window.setStatusBarMessage('SPT ID Lens: Installed mod indexing disabled', 2500);
   }
 
   return next;

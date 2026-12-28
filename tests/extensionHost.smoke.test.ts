@@ -974,6 +974,9 @@ async function runSptWorkspaceMatrix(
   );
   assert.deepEqual(hbPeek?.ids, ['100000000000000000000002']);
 
+  // Default Browser mode is Handbook Categories
+  assert.equal(api.getBrowserTreeSnapshot().mode, 'handbook');
+
   // Phase 5: Copy MCP Server Config produces valid JSON pointing to bundled dist/mcp-server.js
   const mcpCfgJson = await vscode.commands.executeCommand<string>('sptIdLens.copyMcpConfig');
   assert.ok(mcpCfgJson, 'copyMcpConfig must return config JSON');
@@ -985,6 +988,17 @@ async function runSptWorkspaceMatrix(
     parsedMcpCfg.mcpServers['spt-id-lens'].args[0]?.replace(/\\/g, '/').endsWith('/dist/mcp-server.js')
   );
   assert.equal(await vscode.env.clipboard.readText(), mcpCfgJson);
+
+  // VS Code native .vscode/mcp.json format ("servers" + type: "stdio")
+  const vsMcpCfgJson = await vscode.commands.executeCommand<string>('sptIdLens.copyMcpConfig', {
+    format: 'vscode',
+  });
+  assert.ok(vsMcpCfgJson, 'copyMcpConfig({ format: "vscode" }) must return config JSON');
+  const parsedVsMcp = JSON.parse(vsMcpCfgJson) as {
+    servers: { 'spt-id-lens': { type: string; command: string; args: string[] } };
+  };
+  assert.equal(parsedVsMcp.servers['spt-id-lens'].type, 'stdio');
+  assert.equal(parsedVsMcp.servers['spt-id-lens'].command, 'node');
 
   // 6c. Go-to-Definition & Inline Peek (vanilla -> spt-id-lens://, recursive virtual -> virtual, .sptids -> file://, self-ID -> file://)
   const extractDefUri = (
@@ -1134,6 +1148,20 @@ async function runSptWorkspaceMatrix(
       return text.includes('WTT External Carbine') ? text : null;
     });
     assert.ok(extHover.includes('WTT External Carbine'));
+    assert.ok(
+      extHover.includes('[Go to Declaration](command:sptIdLens.openRawJson?'),
+      `Expected Go to Declaration link in external WTT hover, got:\n${extHover}`
+    );
+
+    // Open Raw SPT JSON on a custom/WTT ID jumps straight to its declaration file
+    const jumpedCustomUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+      CMD_OPEN_RAW_JSON,
+      { id: 'f11100000000000000000001', kind: 'item' }
+    );
+    assert.ok(
+      jumpedCustomUri?.fsPath.toLowerCase().endsWith('rifles.jsonc'),
+      `Expected openRawJson on WTT item to jump to rifles.jsonc, got: ${jumpedCustomUri?.toString()}`
+    );
 
     const extDefs = await vscode.commands.executeCommand<
       Array<vscode.Location | vscode.LocationLink>

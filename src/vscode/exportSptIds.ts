@@ -28,26 +28,22 @@ async function pickModDirectory(arg?: ExportSptIdsFromModArgs): Promise<string |
   }
 
   const wsFolders = vscode.workspace.workspaceFolders ?? [];
-  if (wsFolders.length === 1 && wsFolders[0]) {
-    return wsFolders[0].uri.fsPath;
-  }
-
-  if (wsFolders.length > 1) {
+  if (wsFolders.length >= 1) {
     const items = [
       ...wsFolders.map((f) => ({
-        label: f.name,
+        label: `$(root-folder) ${f.name}`,
         description: f.uri.fsPath,
         fsPath: f.uri.fsPath,
       })),
       {
-        label: '$(folder-opened) Browse for Mod Folder...',
-        description: 'Select any local SPT mod folder',
+        label: '$(folder-opened) Browse for another mod folder...',
+        description: 'Select any external or installed SPT mod folder',
         fsPath: undefined as string | undefined,
       },
     ];
     const picked = await vscode.window.showQuickPick(items, {
       title: 'Export .sptids.jsonc from Mod',
-      placeHolder: 'Choose a mod folder to scan for custom IDs',
+      placeHolder: 'Choose a workspace folder or browse for an external mod folder',
     });
     if (!picked) {
       return undefined;
@@ -73,9 +69,16 @@ export async function runExportSptIdsFromMod(
   arg?: ExportSptIdsFromModArgs
 ): Promise<ExportSptIdsSummary | null> {
   if (!vscode.workspace.isTrusted) {
-    void vscode.window.showWarningMessage(
-      'SPT ID Lens: Trust this workspace before exporting .sptids.jsonc from a mod folder.'
-    );
+    void vscode.window
+      .showWarningMessage(
+        'SPT ID Lens: Trust this workspace before exporting .sptids.jsonc from a mod folder.',
+        'Manage Workspace Trust'
+      )
+      .then((choice) => {
+        if (choice === 'Manage Workspace Trust') {
+          void vscode.commands.executeCommand('workbench.trust.manage');
+        }
+      });
     return null;
   }
 
@@ -165,7 +168,14 @@ export async function runExportSptIdsFromMod(
   }
 
   const effectiveLocale = readSettings().locale;
-  const indexed = await client.indexExternalMods([modDir], null, [modDir], effectiveLocale);
+  const indexed = await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: 'SPT ID Lens: Scanning mod folder for custom IDs...',
+      cancellable: false,
+    },
+    () => client.indexExternalMods([modDir], null, [modDir], effectiveLocale)
+  );
   for (const w of indexed.warnings) {
     output.appendLine(`[SPT ID Lens] ${w}`);
   }
@@ -189,8 +199,12 @@ export async function runExportSptIdsFromMod(
   }
 
   if (exported.addedCount === 0 && exported.updatedCount === 0) {
+    const hint =
+      exported.skippedExistingCount === 0 && exported.skippedVanillaCount === 0
+        ? ' Scans WTT db/*, JSON/JSONC templates, C# NewItemFromCloneDetails, and .sptids* files (not compiled .dlls).'
+        : '';
     void vscode.window.showInformationMessage(
-      `SPT ID Lens: No new custom IDs to export (${exported.skippedExistingCount} existing, ${exported.skippedVanillaCount} vanilla skipped).`
+      `SPT ID Lens: No new custom IDs to export (${exported.skippedExistingCount} existing, ${exported.skippedVanillaCount} vanilla skipped).${hint}`
     );
     return {
       targetPath,
@@ -226,9 +240,16 @@ export async function runExportSptIdsFromMod(
   await doc.save();
   await workspaceContext.refresh();
 
-  void vscode.window.showInformationMessage(
-    `SPT ID Lens: Exported ${exported.addedCount} added, ${exported.updatedCount} updated custom ID(s) to .sptids.jsonc (${exported.skippedExistingCount} existing, ${exported.skippedVanillaCount} vanilla skipped).`
-  );
+  void vscode.window
+    .showInformationMessage(
+      `SPT ID Lens: Exported ${exported.addedCount} added, ${exported.updatedCount} updated custom ID(s) to .sptids.jsonc (${exported.skippedExistingCount} existing, ${exported.skippedVanillaCount} vanilla skipped).`,
+      'Open .sptids.jsonc'
+    )
+    .then((choice) => {
+      if (choice === 'Open .sptids.jsonc') {
+        void vscode.window.showTextDocument(doc);
+      }
+    });
 
   return {
     targetPath,

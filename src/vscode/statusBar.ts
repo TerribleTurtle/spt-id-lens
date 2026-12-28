@@ -61,7 +61,8 @@ export class SptStatusBar implements vscode.Disposable {
       lines.push(`Custom .sptids entries: ${customCount}`);
     }
     lines.push(
-      `Diagnostics: ${this.workspaceContext.isSptWorkspace() ? 'Active (SPT workspace)' : 'Quiet (non-SPT workspace)'}`
+      `Diagnostics: ${this.workspaceContext.isSptWorkspace() ? 'Active (SPT workspace)' : 'Quiet (non-SPT workspace)'}`,
+      'Click to switch SPT data source'
     );
     this.item.tooltip = lines.join('\n');
   }

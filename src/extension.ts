@@ -41,7 +41,7 @@ import {
   resolveDocumentScanExt,
   runToggleInlineLabels,
 } from './vscode/inlineLabels.js';
-import { runCopyMcpConfig } from './vscode/mcpConfig.js';
+import { runCopyMcpConfig, type CopyMcpConfigArgs } from './vscode/mcpConfig.js';
 import {
   createOnboardingNoticeTracker,
   initializeDataSource,
@@ -314,8 +314,8 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
       (arg?: string | PeekDescendantsArgs | BrowserNode) =>
         runPeekDescendants(browserView, arg)
     ),
-    vscode.commands.registerCommand('sptIdLens.copyMcpConfig', () =>
-      runCopyMcpConfig(context.extensionPath, client)
+    vscode.commands.registerCommand('sptIdLens.copyMcpConfig', (arg?: CopyMcpConfigArgs) =>
+      runCopyMcpConfig(context.extensionPath, client, arg)
     ),
     vscode.commands.registerCommand('sptIdLens.browserSwitchMode', (arg?: BrowserMode) =>
       runBrowserSwitchMode(browserView, arg)

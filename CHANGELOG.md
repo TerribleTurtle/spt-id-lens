@@ -3,7 +3,14 @@
 ## [Unreleased]
 
 ### Added
-- Added a one-click **Installed Mods** toggle row to the Status sidebar and `SPT ID Lens: Toggle Installed Mods Indexing` (`sptIdLens.toggleIndexInstalledMods`) command, plus click-to-open Settings on the **Custom IDs** row.
+- Added a one-click **Installed Mods** toggle row to the Status sidebar (`sptIdLens.toggleIndexInstalledMods`) with live indexing status and external-ID counts, plus clickable **Custom IDs**, **Diagnostics**, **Indexed IDs** kind shortcuts, and expandable **Warnings** in the Status sidebar.
+- Added an **SPT ID Lens** right-click editor menu (`Open Raw SPT JSON`, `Peek Descendants`, `Search & Insert ID`, `Generate MongoId`, and `Copy Selection with Resolved Names`).
+- Added a VS Code `.vscode/mcp.json` (`"servers"`) copy option to `Copy MCP Server Config`, a `Quick Fix` to inspect shadowed vanilla entities on `sptIdLens.vanillaShadow` diagnostics, and expanded quote-triggered autocomplete for common WTT and mod JSON keys (`itemToClone`, `baseItem`, `handbookId`, `weapon`, `ammo`, `traders`, `quests`, etc.).
+
+### Changed
+- Improved first-run onboarding and data-source setup: detected local SPT installs now appear first above manual browse options, selections save to User Settings by default (with a per-workspace button in the picker), `resolveSptDataPaths` recovers one level inside `database/*`, shallow auto-detect checks common user folders (`Desktop`, `Games`, `~`), and load errors offer `Select Data Source`, `Show Output`, and `Retry` actions.
+- Overhauled the Category Browser UX: defaults to `Handbook Categories`, leaf clicks open raw JSON (or jump straight to custom `.sptids`/WTT declarations), Browser filter supports `@item`/`@quest`/`@custom`/`@parent:` prefixes, `Clear Browser Filter` hides when unfiltered, Copy uses a quiet status-bar message, and large bulk inserts (`> 50` IDs) prompt before inserting.
+- Polished Quick Search, Hovers, Quick Fixes, and Mod Export: Quick Search shows match counts, zero-match filter hints, an `Inspect Raw JSON` button, quoted `@parent:"Assault rifle"` queries, and strict-JSON quote awareness; custom/WTT hovers show source file/mod badges and a `Go to Declaration` link (`MapKey` renders as `Map Key`); `Ignore in mod.watch.jsonc` only appears when a watch profile exists; and `Export .sptids.jsonc from Mod` lets single-folder workspaces browse external mods with a progress spinner and `Open .sptids.jsonc` button.
 
 ## [1.1.0] - 2026-12-28
 

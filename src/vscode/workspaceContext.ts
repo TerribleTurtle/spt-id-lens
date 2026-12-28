@@ -39,6 +39,9 @@ export class WorkspaceContext implements vscode.Disposable {
   private sptidsFiles: string[] = [];
   private externalModFiles: string[] = [];
   private watchProfileFiles: string[] = [];
+  private workspaceConfigWarnings: string[] = [];
+  private externalModWarnings: string[] = [];
+  private indexingExternalMods = false;
   private signalInitialized = false;
   private selfIdsLoaded = false;
   private selfIdsGeneration = 0;
@@ -235,6 +238,7 @@ export class WorkspaceContext implements vscode.Disposable {
     this.watchedParents = watch.watchedParents;
     this.ignoredIds = watch.ignoredIds;
     this.watchProfileFiles = watch.filesLoaded;
+    this.workspaceConfigWarnings = [...sptids.warnings, ...watch.warnings];
     for (const w of watch.warnings) {
       this.output.appendLine(`[SPT ID Lens] ${w}`);
     }
@@ -350,6 +354,8 @@ export class WorkspaceContext implements vscode.Disposable {
     const gen = ++this.externalModsGeneration;
 
     if (extraIdFiles.length === 0 && !installedModsDir) {
+      this.indexingExternalMods = false;
+      this.externalModWarnings = [];
       if (this.externalCustomEntities.size > 0 || this.externalModFiles.length > 0) {
         this.externalCustomEntities = new Map();
         this.externalCustomLocations = new Map();
@@ -360,6 +366,8 @@ export class WorkspaceContext implements vscode.Disposable {
       return;
     }
 
+    this.indexingExternalMods = true;
+    this.changeEmitter.fire();
     try {
       const result = await this.client.indexExternalMods(
         extraIdFiles,
@@ -370,9 +378,11 @@ export class WorkspaceContext implements vscode.Disposable {
       if (this.disposed || gen !== this.externalModsGeneration) {
         return;
       }
+      this.indexingExternalMods = false;
       this.externalCustomEntities = result.entities;
       this.externalCustomLocations = result.locations;
       this.externalModFiles = result.filesLoaded;
+      this.externalModWarnings = [...result.warnings];
       for (const w of result.warnings) {
         this.output.appendLine(`[SPT ID Lens] ${w}`);
       }
@@ -382,9 +392,12 @@ export class WorkspaceContext implements vscode.Disposable {
       if (this.disposed || gen !== this.externalModsGeneration) {
         return;
       }
+      this.indexingExternalMods = false;
       this.lastExternalModsKey = '';
       const msg = err instanceof Error ? err.message : String(err);
+      this.externalModWarnings = [`External mod index error: ${msg}`];
       this.output.appendLine(`[SPT ID Lens] External mod index error: ${msg}`);
+      this.changeEmitter.fire();
     }
   }
 
@@ -532,6 +545,14 @@ export class WorkspaceContext implements vscode.Disposable {
 
   public getLoadedWatchProfileFiles(): readonly string[] {
     return this.watchProfileFiles;
+  }
+
+  public getWarnings(): readonly string[] {
+    return [...this.workspaceConfigWarnings, ...this.externalModWarnings];
+  }
+
+  public isIndexingExternalMods(): boolean {
+    return this.indexingExternalMods;
   }
 
   public dispose(): void {

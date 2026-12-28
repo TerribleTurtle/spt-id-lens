@@ -161,9 +161,18 @@ export class SptDiagnosticsProvider implements vscode.Disposable {
     const sptFolders = this.workspaceContext.getSptWorkspaceFolders();
     if (!this.workspaceContext.isSptWorkspace() || sptFolders.length === 0) {
       if (!options.silent) {
-        void vscode.window.showInformationMessage(
-          'SPT ID Lens: No SPT workspace signal detected. Configure a workspace sptIdLens.dataSource or add .sptids.jsonc / mod.watch.jsonc to scan this workspace.'
-        );
+        void vscode.window
+          .showInformationMessage(
+            'SPT ID Lens: No SPT workspace signal detected. Pick a workspace SPT data source or add .sptids.jsonc to enable scanning here.',
+            'Select Workspace Data Source'
+          )
+          .then((choice) => {
+            if (choice === 'Select Workspace Data Source') {
+              void vscode.commands.executeCommand('sptIdLens.selectDataSource', {
+                scope: 'workspace',
+              });
+            }
+          });
       }
       return null;
     }

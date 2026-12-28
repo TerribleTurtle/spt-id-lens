@@ -1,5 +1,9 @@
 import * as vscode from 'vscode';
-import { formatInstallLabel, resolveInstalledModsDir } from '../core/paths.js';
+import {
+  formatInstallLabel,
+  formatLocaleDisplayName,
+  resolveInstalledModsDir,
+} from '../core/paths.js';
 import { ENTITY_KIND_LABELS } from '../core/types.js';
 import type { SptDiagnosticsProvider } from './diagnosticsProvider.js';
 import type { IndexClient } from './indexClient.js';
@@ -137,23 +141,67 @@ export class SptStatusViewProvider
 
     const ENTITY_KIND_LOOKUP: Readonly<Record<string, string>> = ENTITY_KIND_LABELS;
 
+    const KIND_TO_SEARCH_FILTER: Readonly<Record<string, string>> = {
+      item: '@item ',
+      node: '@node ',
+      quest: '@quest ',
+      trader: '@trader ',
+      location: '@location ',
+      hideoutArea: '@hideout ',
+      hideoutRecipe: '@hideout ',
+      hideoutCustomisation: '@hideout ',
+      itemPreset: '@preset ',
+      achievement: '@achievement ',
+      suit: '@suit ',
+      customization: '@customization ',
+      customizationNode: '@customization ',
+      handbookCategory: '@handbook ',
+      itemSlot: '@slot ',
+    };
+
     const breakdownChildren: StatusNode[] = Object.entries(s.countsByKind)
       .sort((a, b) => b[1] - a[1])
       .map(([kind, count]) => {
         const label = ENTITY_KIND_LOOKUP[kind] ?? kind;
+        const filterQuery = KIND_TO_SEARCH_FILTER[kind];
         return {
           id: `kind-${kind}`,
           label,
           description: count.toLocaleString('en-US'),
+          tooltip: filterQuery
+            ? `Click to search ${label} (${filterQuery.trim()})`
+            : `${label}: ${count.toLocaleString('en-US')}`,
           iconId: 'symbol-key',
+          command: filterQuery
+            ? {
+                command: 'sptIdLens.quickSearch',
+                title: `Search ${label}`,
+                arguments: [{ query: filterQuery }],
+              }
+            : undefined,
         };
       });
 
     const isSnapshot = s.source.kind === 'snapshot';
     const installedModsDir = !isSnapshot ? resolveInstalledModsDir(s.source.rootPath) : null;
+    const isIndexingMods = this.workspaceContext.isIndexingExternalMods();
     const installLabel = formatInstallLabel(s.source.rootPath);
     const originHint = formatSourceOriginHint(this.client.getSourceOrigin());
     const lastScan = this.diagnosticsProvider.getLastScanSummary();
+    const friendlyLocale = formatLocaleDisplayName(s.locale);
+    const allWarnings = [...s.warnings, ...this.workspaceContext.getWarnings()];
+
+    const loadedCustomFiles = [
+      ...this.workspaceContext.getLoadedSptIdsFiles(),
+      ...this.workspaceContext.getLoadedExternalModFiles(),
+    ];
+    const MAX_TOOLTIP_FILES = 12;
+    const customFilesPreview =
+      loadedCustomFiles.length === 0
+        ? 'No .sptids* or external mod files loaded'
+        : loadedCustomFiles.length <= MAX_TOOLTIP_FILES
+          ? loadedCustomFiles.join('\n')
+          : `${loadedCustomFiles.slice(0, MAX_TOOLTIP_FILES).join('\n')}\n… and ${(loadedCustomFiles.length - MAX_TOOLTIP_FILES).toLocaleString('en-US')} more files`;
 
     const nodes: StatusNode[] = [
       {
@@ -174,7 +222,9 @@ export class SptStatusViewProvider
         label: 'Locale',
         description: isSnapshot
           ? 'en (snapshot)'
-          : `${s.locale} (${s.availableLocales.length} available)`,
+          : friendlyLocale
+            ? `${friendlyLocale} (${s.locale} · ${s.availableLocales.length} available)`
+            : `${s.locale} (${s.availableLocales.length} available)`,
         tooltip: isSnapshot
           ? 'Snapshots store English display names only. Click to switch to SPT_Data.'
           : 'Click to change active locale',
@@ -198,12 +248,7 @@ export class SptStatusViewProvider
           externalCount > 0
             ? `${customCount.toLocaleString('en-US')} (${wsSptIdsCount} workspace, ${externalCount} external)`
             : `${customCount.toLocaleString('en-US')}`,
-        tooltip: `${
-          [
-            ...this.workspaceContext.getLoadedSptIdsFiles(),
-            ...this.workspaceContext.getLoadedExternalModFiles(),
-          ].join('\n') || 'No .sptids* or external mod files loaded'
-        }\nClick to open SPT ID Lens settings`,
+        tooltip: `${customFilesPreview}\nClick to open SPT ID Lens settings`,
         iconId: 'tag',
         command: {
           command: 'workbench.action.openSettings',
@@ -218,11 +263,15 @@ export class SptStatusViewProvider
           ? 'Disabled (Restricted Mode)'
           : isSnapshot
             ? 'Unavailable (snapshot)'
-            : settings.indexInstalledMods
-              ? installedModsDir
-                ? 'Enabled'
-                : 'Enabled (no user/mods found)'
-              : 'Disabled',
+            : isIndexingMods
+              ? 'Indexing...'
+              : settings.indexInstalledMods
+                ? installedModsDir
+                  ? externalCount > 0
+                    ? `Enabled (${externalCount.toLocaleString('en-US')} external IDs)`
+                    : 'Enabled'
+                  : 'Enabled (no user/mods found)'
+                : 'Disabled',
         tooltip: !isTrusted
           ? 'Requires Workspace Trust. Click to manage Workspace Trust.'
           : isSnapshot
@@ -234,7 +283,7 @@ export class SptStatusViewProvider
               : installedModsDir
                 ? `Click to index installed mods in ${installedModsDir} (WTT db/*, JSON templates, .sptids*)`
                 : 'Click to toggle indexing of installed user/mods/ folders (WTT db/*, JSON templates, .sptids*)',
-        iconId: 'package',
+        iconId: isIndexingMods ? 'sync~spin' : 'package',
         command: !isTrusted
           ? {
               command: 'workbench.trust.manage',
@@ -245,6 +294,23 @@ export class SptStatusViewProvider
               title: 'Toggle Installed Mods Indexing',
             },
       },
+      ...(allWarnings.length > 0
+        ? [
+            {
+              id: 'warnings',
+              label: 'Warnings',
+              description: `${allWarnings.length.toLocaleString('en-US')} issue${allWarnings.length === 1 ? '' : 's'}`,
+              tooltip: allWarnings.slice(0, 8).join('\n'),
+              iconId: 'warning',
+              children: allWarnings.slice(0, 20).map((msg, idx) => ({
+                id: `warning-${idx}`,
+                label: msg,
+                tooltip: msg,
+                iconId: 'warning',
+              })),
+            },
+          ]
+        : []),
       ...(!isTrusted
         ? [
             {
@@ -269,10 +335,17 @@ export class SptStatusViewProvider
           : signal.isSptWorkspace
             ? `Active (${ignoredCount} ignored, ${watchedCount} watched)`
             : 'Quiet (non-SPT workspace)',
-        tooltip: signal.isSptWorkspace
-          ? `SPT workspace signals: ${signal.reasons.join(', ')}`
-          : 'No SPT workspace signal detected; diagnostics stay quiet.',
+        tooltip: `${
+          signal.isSptWorkspace
+            ? `SPT workspace signals: ${signal.reasons.join(', ')}`
+            : 'No SPT workspace signal detected; diagnostics stay quiet.'
+        }\nClick to open diagnostics settings`,
         iconId: signal.isSptWorkspace && settings.diagnosticsEnabled ? 'shield' : 'eye-closed',
+        command: {
+          command: 'workbench.action.openSettings',
+          title: 'Configure Diagnostics',
+          arguments: ['sptIdLens.diagnostics.enabled'],
+        },
       },
       {
         id: 'inline-labels',
