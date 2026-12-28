@@ -1444,6 +1444,35 @@ describe('Kind-routed raw SPT JSON extraction, virtual URIs & scoped hover actio
     expect(fallbackRes.sourceRelPath).toBe('database/traders/zzz_alt_trader/base.json');
     expect(fallbackRes.rawJson).toContain('Fallback Trader');
   });
+
+  it('guards snapshot location mapKey hint lookup against Object.prototype property names', async () => {
+    const snapDir = makeTempDir('spt-raw-loc-proto-');
+    const snapPath = join(snapDir, 'loc.v2.json.gz');
+    const locId = '600000000000000000000001';
+    writeFileSync(
+      snapPath,
+      gzipSync(
+        Buffer.from(
+          JSON.stringify({
+            schemaVersion: 2,
+            locales: {},
+            items: {},
+            economy: { handbookCategories: {}, handbookItems: {}, fleaPrices: {} },
+            locations: {
+              zone_alpha: { base: { baseId: locId, name: 'Alpha' } },
+            },
+          })
+        )
+      )
+    );
+
+    for (const protoMapKey of ['__proto__', 'constructor', 'toString']) {
+      const res = await extractRawEntity(snapPath, locId, 'location', { mapKey: protoMapKey });
+      expect(res.found).toBe(true);
+      expect(res.sourceRelPath).toBe('snapshot:locations.zone_alpha');
+      expect(res.rawJson).toContain(locId);
+    }
+  });
 });
 
 describe('Friendly SPT locale display names', () => {

@@ -1573,4 +1573,56 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     );
     expect(selfIdBacktickBadgeMd).not.toContain('``');
   });
+
+  it('guards DAMAGE_EFFECT_LABELS, ARMOR_COLLIDER_ZONES, and GRENADE_TYPE_LABELS against Object.prototype keys', () => {
+    const medsNode = '543be5664bdc2dd4348b4569';
+    const grenadeNode = '543be6564bdc2df4348b4568';
+    const armorNode = '5448e54d4bdc2dcc718b4568';
+    const medId = '600000000000000000000101';
+    const grenadeId = '600000000000000000000102';
+    const armorId = '600000000000000000000103';
+
+    const parentById = new Map<string, string>([
+      [medId, medsNode],
+      [grenadeId, grenadeNode],
+      [armorId, armorNode],
+    ]);
+
+    const medMeta = buildItemHoverMeta({
+      id: medId,
+      props: {
+        MaxHpResource: 100,
+        effects_damage: { constructor: {}, toString: {}, HeavyBleeding: {} },
+      },
+      parentById,
+      propsById: new Map(),
+      nameById: new Map(),
+    });
+    expect(medMeta['Treats']).toBe('constructor, Heavy Bleed, toString');
+
+    const grenadeMeta = buildItemHoverMeta({
+      id: grenadeId,
+      props: {
+        ThrowType: 'constructor',
+        ExplDelay: 3.5,
+      },
+      parentById,
+      propsById: new Map(),
+      nameById: new Map(),
+    });
+    expect(grenadeMeta['Grenade']).toBe('constructor · 3.5s fuse');
+
+    const armorMeta = buildItemHoverMeta({
+      id: armorId,
+      props: {
+        armorClass: 4,
+        MaxDurability: 50,
+        armorColliders: ['constructor', '__proto__', 'toString', 'ParietalHead'],
+      },
+      parentById,
+      propsById: new Map(),
+      nameById: new Map(),
+    });
+    expect(armorMeta['Armor']).toBe('Class 4 · Dur 50 · Top');
+  });
 });

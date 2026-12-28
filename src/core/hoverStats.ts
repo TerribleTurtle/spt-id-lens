@@ -27,41 +27,41 @@ const NIGHT_VISION_NODE_ID = '5a2c3a9486f774688b05e574';
 
 const MAX_TREE_DEPTH = 32;
 
-const DAMAGE_EFFECT_LABELS: Readonly<Record<string, string>> = {
-  HeavyBleeding: 'Heavy Bleed',
-  LightBleeding: 'Light Bleed',
-  DestroyedPart: 'Destroyed Part',
-  RadExposure: 'Radiation',
-  FreshWound: 'Fresh Wound',
-};
+const DAMAGE_EFFECT_LABELS: ReadonlyMap<string, string> = new Map([
+  ['HeavyBleeding', 'Heavy Bleed'],
+  ['LightBleeding', 'Light Bleed'],
+  ['DestroyedPart', 'Destroyed Part'],
+  ['RadExposure', 'Radiation'],
+  ['FreshWound', 'Fresh Wound'],
+]);
 
-const ARMOR_COLLIDER_ZONES: Readonly<Record<string, string>> = {
-  ParietalHead: 'Top',
-  BackHead: 'Nape',
-  Ears: 'Ears',
-  Eyes: 'Eyes',
-  Jaw: 'Jaw',
-  HeadCommon: 'Head',
-  NeckFront: 'Neck',
-  NeckBack: 'Neck',
-  RibcageUp: 'Thorax',
-  RibcageLow: 'Thorax',
-  LeftSideChestDown: 'Thorax',
-  RightSideChestDown: 'Thorax',
-  SpineTop: 'Back',
-  SpineDown: 'Back',
-  Pelvis: 'Groin',
-  PelvisBack: 'Groin',
-  LeftUpperArm: 'Arms',
-  RightUpperArm: 'Arms',
-};
+const ARMOR_COLLIDER_ZONES: ReadonlyMap<string, string> = new Map([
+  ['ParietalHead', 'Top'],
+  ['BackHead', 'Nape'],
+  ['Ears', 'Ears'],
+  ['Eyes', 'Eyes'],
+  ['Jaw', 'Jaw'],
+  ['HeadCommon', 'Head'],
+  ['NeckFront', 'Neck'],
+  ['NeckBack', 'Neck'],
+  ['RibcageUp', 'Thorax'],
+  ['RibcageLow', 'Thorax'],
+  ['LeftSideChestDown', 'Thorax'],
+  ['RightSideChestDown', 'Thorax'],
+  ['SpineTop', 'Back'],
+  ['SpineDown', 'Back'],
+  ['Pelvis', 'Groin'],
+  ['PelvisBack', 'Groin'],
+  ['LeftUpperArm', 'Arms'],
+  ['RightUpperArm', 'Arms'],
+]);
 
-const GRENADE_TYPE_LABELS: Readonly<Record<string, string>> = {
-  frag_grenade: 'Frag',
-  flash_grenade: 'Flash',
-  smoke_grenade: 'Smoke',
-  gas_grenade: 'Gas',
-};
+const GRENADE_TYPE_LABELS: ReadonlyMap<string, string> = new Map([
+  ['frag_grenade', 'Frag'],
+  ['flash_grenade', 'Flash'],
+  ['smoke_grenade', 'Smoke'],
+  ['gas_grenade', 'Gas'],
+]);
 
 const BOSS_ROLE_ALLOWLIST: ReadonlySet<string> = new Set([
   'sectantPriest',
@@ -77,7 +77,7 @@ function normalizeArmorCollider(raw: string): string | null {
   if (trimmed.length === 0) {
     return null;
   }
-  const direct = ARMOR_COLLIDER_ZONES[trimmed];
+  const direct = ARMOR_COLLIDER_ZONES.get(trimmed);
   if (direct) {
     return direct;
   }
@@ -237,7 +237,7 @@ export function extractStimulatorBuffsFromGlobals(globalsRaw: unknown): Map<stri
 }
 
 function formatDamageEffectName(raw: string): string {
-  return DAMAGE_EFFECT_LABELS[raw] ?? raw;
+  return DAMAGE_EFFECT_LABELS.get(raw) ?? raw;
 }
 
 export type HoverMeta = Record<string, string | number | boolean>;
@@ -472,7 +472,7 @@ function setCapped(
   value: string | number | boolean,
   cap = MAX_HOVER_STAT_KEYS
 ): void {
-  if (key in out || Object.keys(out).length < cap) {
+  if (Object.hasOwn(out, key) || Object.keys(out).length < cap) {
     out[key] = value;
   }
 }
@@ -670,7 +670,7 @@ export function buildItemHoverMeta(input: BuildItemHoverMetaInput): HoverMeta {
     }
   } else if (ancestors.has(GRENADE_NODE_ID)) {
     const rawType = getNonEmptyString(props, 'ThrowType');
-    const typeLabel = rawType ? (GRENADE_TYPE_LABELS[rawType] ?? rawType) : 'Grenade';
+    const typeLabel = rawType ? (GRENADE_TYPE_LABELS.get(rawType) ?? rawType) : 'Grenade';
     const fuse = getNumber(props, 'ExplDelay');
     const contact = getNumber(props, 'MinTimeToContactExplode');
     const emit = getNumber(props, 'EmitTime');
@@ -1397,7 +1397,7 @@ export function buildScavCaseHoverMeta(input: BuildScavCaseHoverMetaInput): Hove
   const endProducts = getRecord(rawRecipe, 'endProducts');
   if (endProducts) {
     const orderedKeys = [
-      ...SCAV_YIELD_TIER_ORDER.filter((k) => k in endProducts),
+      ...SCAV_YIELD_TIER_ORDER.filter((k) => Object.hasOwn(endProducts, k)),
       ...Object.keys(endProducts)
         .filter((k) => !SCAV_YIELD_TIER_ORDER.includes(k))
         .sort((a, b) => a.localeCompare(b)),

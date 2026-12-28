@@ -258,7 +258,7 @@ export async function extractRawEntityFromSnapshot(
       const locations = getRecord(parsed, 'locations');
       if (locations) {
         const safeMapKey = safeSingleSegment(hint?.mapKey);
-        if (safeMapKey) {
+        if (safeMapKey && Object.hasOwn(locations, safeMapKey)) {
           const loc = getRecord(locations, safeMapKey);
           const base = loc ? getRecord(loc, 'base') : undefined;
           if (base && normalizeMongoId(base['baseId']) === id) {
@@ -353,7 +353,7 @@ export async function extractRawEntityFromSnapshot(
       const configs = getRecord(parsed, 'configs');
       if (configs) {
         const safeCfg = safeSingleSegment(hint?.configFile);
-        if (safeCfg && Object.prototype.hasOwnProperty.call(configs, safeCfg)) {
+        if (safeCfg && Object.hasOwn(configs, safeCfg)) {
           const hit = findConfigIdContext(configs[safeCfg], id);
           if (hit !== undefined) {
             return foundResult('snapshot', `snapshot:configs.${safeCfg}`, hit);

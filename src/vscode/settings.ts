@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
+import { hasUncOrDeviceTarget } from '../core/fsSecurity.js';
 import { isSafeLocaleCode } from '../core/paths.js';
+import { detectSptWorkspaceSignal } from '../core/workspaceSignal.js';
 import type { DataSourceOrigin } from './indexClient.js';
 
 const LEGACY_HIGHLIGHTER_SECTIONS = [
@@ -52,7 +54,29 @@ export function getActiveConfigResource(): vscode.Uri | undefined {
       return folder.uri;
     }
   }
-  return vscode.workspace.workspaceFolders?.[0]?.uri;
+  const folders = vscode.workspace.workspaceFolders;
+  if (!folders || folders.length === 0) {
+    return undefined;
+  }
+  if (folders.length === 1) {
+    return folders[0]?.uri;
+  }
+  const isTrusted = vscode.workspace.isTrusted;
+  for (const folder of folders) {
+    const folderDataSource = isTrusted
+      ? vscode.workspace
+          .getConfiguration('sptIdLens', folder.uri)
+          .inspect<string>('dataSource')
+          ?.workspaceFolderValue?.trim()
+      : undefined;
+    if (folderDataSource && !hasUncOrDeviceTarget(folderDataSource)) {
+      return folder.uri;
+    }
+    if (detectSptWorkspaceSignal({ workspaceFolders: [folder.uri.fsPath] }).isSptWorkspace) {
+      return folder.uri;
+    }
+  }
+  return folders[0]?.uri;
 }
 
 export function resolveSettingUpdateTarget(

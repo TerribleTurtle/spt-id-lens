@@ -29,6 +29,10 @@ interface MockWorkspaceFolder {
 interface MockVscodeState {
   workspaceFolders: MockWorkspaceFolder[];
   textDocuments: MockTextDocument[];
+  activeTextEditor: { document: MockTextDocument } | undefined;
+  isTrusted: boolean;
+  folderDataSources: Map<string, string>;
+  workspaceDataSource: string | undefined;
   applyEditResult: boolean;
   saveResult: boolean;
   registeredCommands: Map<string, (...args: unknown[]) => unknown>;
@@ -41,6 +45,10 @@ interface MockVscodeState {
 const vscodeState: MockVscodeState = {
   workspaceFolders: [],
   textDocuments: [],
+  activeTextEditor: undefined,
+  isTrusted: true,
+  folderDataSources: new Map(),
+  workspaceDataSource: undefined,
   applyEditResult: true,
   saveResult: true,
   registeredCommands: new Map(),
@@ -152,12 +160,28 @@ vi.mock('vscode', () => {
       file: (fsPath: string) => makeUri('file', fsPath),
     },
     workspace: {
+      get isTrusted() {
+        return vscodeState.isTrusted;
+      },
       get workspaceFolders() {
         return vscodeState.workspaceFolders;
       },
       get textDocuments() {
         return vscodeState.textDocuments;
       },
+      getConfiguration: (_section?: string, resource?: MockUri) => ({
+        inspect: (key: string) => {
+          if (key !== 'dataSource') {
+            return undefined;
+          }
+          const folderKey = resource ? resolve(resource.fsPath).toLowerCase() : undefined;
+          return {
+            workspaceFolderValue: folderKey ? vscodeState.folderDataSources.get(folderKey) : undefined,
+            workspaceValue: vscodeState.workspaceDataSource,
+          };
+        },
+        get: <T>(_key: string, defaultValue?: T) => defaultValue,
+      }),
       getWorkspaceFolder: (uri: MockUri) => {
         if (uri.scheme !== 'file') {
           return undefined;
@@ -189,6 +213,9 @@ vi.mock('vscode', () => {
       },
     },
     window: {
+      get activeTextEditor() {
+        return vscodeState.activeTextEditor;
+      },
       showInformationMessage: async (msg: string) => {
         vscodeState.infoMessages.push(msg);
         return undefined;
@@ -221,6 +248,7 @@ import {
   SptCodeActionProvider,
 } from '../src/vscode/codeActionProvider.js';
 import type { IndexClient } from '../src/vscode/indexClient.js';
+import { getActiveConfigResource } from '../src/vscode/settings.js';
 import {
   applySafeWorkspaceJsoncEdit,
   resolveDocumentScanExt,
@@ -233,6 +261,10 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
   beforeEach(() => {
     vscodeState.workspaceFolders = [];
     vscodeState.textDocuments = [];
+    vscodeState.activeTextEditor = undefined;
+    vscodeState.isTrusted = true;
+    vscodeState.folderDataSources.clear();
+    vscodeState.workspaceDataSource = undefined;
     vscodeState.applyEditResult = true;
     vscodeState.saveResult = true;
     vscodeState.registeredCommands.clear();
@@ -405,5 +437,45 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
     expect(refreshSpy).toHaveBeenCalledTimes(2);
     expect(vscodeState.infoMessages).toEqual([]);
     expect(vscodeState.errorMessages.some((m) => /Failed to save/i.test(m))).toBe(true);
+  });
+
+  it('prefers an SPT workspace folder in getActiveConfigResource when no active editor folder matches', () => {
+    const root = makeTempDir('spt-config-res-');
+    const nonSptFolder = join(root, '01_non_spt');
+    const sptFolder = join(root, '02_spt_mod');
+    mkdirSync(nonSptFolder, { recursive: true });
+    mkdirSync(sptFolder, { recursive: true });
+
+    const nonSptUri = makeUri('file', nonSptFolder);
+    const sptUri = makeUri('file', sptFolder);
+    vscodeState.workspaceFolders = [
+      { uri: nonSptUri, name: 'non_spt', index: 0 },
+      { uri: sptUri, name: 'spt_mod', index: 1 },
+    ];
+
+    // 1. Neither folder is SPT -> falls back to folder 0
+    expect(getActiveConfigResource()?.fsPath).toBe(nonSptFolder);
+
+    // 2. Folder 1 has folder-scoped dataSource (trusted) -> prefers folder 1
+    vscodeState.folderDataSources.set(resolve(sptFolder).toLowerCase(), 'C:\\SPT\\SPT_Data');
+    expect(getActiveConfigResource()?.fsPath).toBe(sptFolder);
+
+    // 3. Untrusted workspace ignores folder-scoped dataSource, still prefers disk SPT signal (.sptids.jsonc)
+    vscodeState.isTrusted = false;
+    expect(getActiveConfigResource()?.fsPath).toBe(nonSptFolder);
+    writeFileSync(join(sptFolder, '.sptids.jsonc'), '{"schemaVersion": 1}\n', 'utf8');
+    expect(getActiveConfigResource()?.fsPath).toBe(sptFolder);
+
+    // 4. Shared workspace-level dataSource does not make folder 0 override SPT folder 1
+    vscodeState.isTrusted = true;
+    vscodeState.folderDataSources.clear();
+    vscodeState.workspaceDataSource = 'C:\\SPT\\SPT_Data';
+    expect(getActiveConfigResource()?.fsPath).toBe(sptFolder);
+
+    // 5. Active editor inside folder 0 still wins over SPT fallback
+    vscodeState.activeTextEditor = {
+      document: makeMockDocument(makeUri('file', join(nonSptFolder, 'readme.md')), '# hi'),
+    };
+    expect(getActiveConfigResource()?.fsPath).toBe(nonSptFolder);
   });
 });
