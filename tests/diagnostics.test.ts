@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTempDirTracker } from './helpers.js';
@@ -13,8 +13,10 @@ import {
   UNKNOWN_ID_DIAGNOSTIC_CODE,
   VANILLA_SHADOW_DIAGNOSTIC_CODE,
 } from '../src/core/diagnosticsEngine.js';
+import { isSkippedRelativeDir, walkWorkspaceFiles } from '../src/core/fsSecurity.js';
 import { detectDataSource, readDotEnvValue, resolveSptDataPaths } from '../src/core/paths.js';
 import {
+  hasSkippedDirectorySegment,
   isGeneratedSptDataDiffArtifact,
   scanMongoIdOccurrences,
   shouldSkipPathForDiagnostics,
@@ -882,5 +884,76 @@ describe('False-positive guards, self-IDs, and precedence', () => {
     expect(diags).toHaveLength(1);
     expect(diags[0]?.code).toBe(UNKNOWN_ID_DIAGNOSTIC_CODE);
     expect(diags[0]?.id).toBe(unknownId);
+  });
+
+  it('guards nested runtime dir lookup against Object.prototype property names', () => {
+    for (const protoKey of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+      expect(() => isSkippedRelativeDir('core', protoKey)).not.toThrow();
+      expect(isSkippedRelativeDir('core', protoKey)).toBe(false);
+      expect(isSkippedRelativeDir('logs', protoKey)).toBe(false);
+      expect(hasSkippedDirectorySegment(`C:/ws/${protoKey}/core/mod.ts`, 'C:/ws')).toBe(false);
+    }
+    expect(isSkippedRelativeDir('core', 'BepInEx')).toBe(true);
+    expect(isSkippedRelativeDir('logs', 'user')).toBe(true);
+  });
+
+  it('gates UNC/device paths unconditionally in detectSptWorkspaceSignal and walkWorkspaceFiles and defaults enforceContainment to true', () => {
+    const uncFolders = [
+      '\\\\evil-server.invalid\\share\\user\\mods\\foo',
+      '//evil-server.invalid/share/BepInEx/plugins/spt',
+      '\\\\?\\UNC\\evil-server.invalid\\share\\user\\mods\\foo',
+      '\\??\\UNC\\evil-server.invalid\\share\\user\\mods\\foo',
+      '\\\\.\\pipe\\spt',
+    ];
+
+    expect(detectSptWorkspaceSignal({ workspaceFolders: uncFolders })).toEqual({
+      isSptWorkspace: false,
+      reasons: [],
+    });
+    expect(
+      detectSptWorkspaceSignal({
+        workspaceFolders: [],
+        configuredDataSource: '\\\\evil-server.invalid\\share\\SPT_Data',
+      })
+    ).toEqual({
+      isSptWorkspace: false,
+      reasons: [],
+    });
+
+    for (const badRoot of uncFolders) {
+      expect(
+        walkWorkspaceFiles(badRoot, {
+          enforceContainment: false,
+          matchFile: () => true,
+        })
+      ).toEqual([]);
+      expect(loadWorkspaceSptIds([badRoot]).filesLoaded).toEqual([]);
+      expect(loadWorkspaceWatchProfiles([badRoot]).filesLoaded).toEqual([]);
+      expect(discoverScannableWorkspaceFiles(badRoot)).toEqual([]);
+    }
+
+    // Default enforceContainment: true blocks directory junction/symlink escape outside rootDir
+    const outer = makeTempDir('spt-walk-contain-');
+    const ws = join(outer, 'workspace');
+    const outsideDir = join(outer, 'outside');
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    const insideFile = join(ws, 'mod.jsonc');
+    const outsideFile = join(outsideDir, 'secret.jsonc');
+    writeFileSync(insideFile, '{"ok": true}\n', 'utf8');
+    writeFileSync(outsideFile, '{"secret": true}\n', 'utf8');
+
+    const linkDir = join(ws, 'escaped');
+    let linked = false;
+    try {
+      symlinkSync(outsideDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+      linked = true;
+    } catch {
+      // Skip symlink creation if OS denies it
+    }
+    if (linked) {
+      const walked = walkWorkspaceFiles(ws, { matchFile: () => true }).map((e) => e.filePath);
+      expect(walked).toEqual([insideFile]);
+    }
   });
 });

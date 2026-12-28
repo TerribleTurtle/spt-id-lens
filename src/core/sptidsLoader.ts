@@ -24,7 +24,6 @@ import {
   type JsonRecord,
 } from './json.js';
 import {
-  ENTITY_KIND_LABELS,
   isValidEntityKind,
   type CompactEntity,
   type EntityKind,
@@ -730,7 +729,7 @@ function toSptIdsSchemaValue(
       ? entity.description.trim()
       : undefined;
   const validKind =
-    entity.kind !== 'custom' && entity.kind in ENTITY_KIND_LABELS ? entity.kind : undefined;
+    entity.kind !== 'custom' && isValidEntityKind(entity.kind) ? entity.kind : undefined;
 
   if (!cleanShort && !cleanDesc && !validKind) {
     return cleanName;

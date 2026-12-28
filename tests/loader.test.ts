@@ -1473,8 +1473,13 @@ describe('Friendly SPT locale display names', () => {
     expect(formatLocaleDisplayName('de')).toBe('German');
     expect(formatLocaleDisplayName('ja')).toBe('Japanese');
     expect(formatLocaleDisplayName('zh')).toBe('Chinese');
-    // Unknown / custom locale codes degrade gracefully to undefined
+    // Unknown / custom / Object.prototype property names degrade gracefully to undefined
     expect(formatLocaleDisplayName('custom_mod_lang')).toBeUndefined();
     expect(formatLocaleDisplayName('')).toBeUndefined();
+    expect(formatLocaleDisplayName('constructor')).toBeUndefined();
+    expect(formatLocaleDisplayName('__proto__')).toBeUndefined();
+    expect(formatLocaleDisplayName('toString')).toBeUndefined();
+    expect(formatLocaleDisplayName('hasOwnProperty')).toBeUndefined();
+    expect(formatLocaleDisplayName('valueOf')).toBeUndefined();
   });
 });

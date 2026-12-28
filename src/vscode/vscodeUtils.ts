@@ -18,21 +18,21 @@ import type { WorkspaceContext } from './workspaceContext.js';
 
 const MAX_JSONC_EDIT_BYTES = 2 * 1024 * 1024;
 
-const LANGUAGE_ID_TO_EXT: Readonly<Record<string, string>> = {
-  csharp: '.cs',
-  typescript: '.ts',
-  javascript: '.js',
-  json: '.json',
-  jsonc: '.jsonc',
-  yaml: '.yaml',
-  xml: '.xml',
-  ini: '.cfg',
-  properties: '.cfg',
-  toml: '.toml',
-  markdown: '.md',
-  log: '.log',
-  plaintext: '.txt',
-};
+const LANGUAGE_ID_TO_EXT: ReadonlyMap<string, string> = new Map([
+  ['csharp', '.cs'],
+  ['typescript', '.ts'],
+  ['javascript', '.js'],
+  ['json', '.json'],
+  ['jsonc', '.jsonc'],
+  ['yaml', '.yaml'],
+  ['xml', '.xml'],
+  ['ini', '.cfg'],
+  ['properties', '.cfg'],
+  ['toml', '.toml'],
+  ['markdown', '.md'],
+  ['log', '.log'],
+  ['plaintext', '.txt'],
+]);
 
 export function normalizeFsPrefix(fsPath: string): string {
   const norm = fsPath.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -48,9 +48,9 @@ export function resolveDocumentScanExt(doc: vscode.TextDocument): string {
   }
   const lowerLang = doc.languageId.toLowerCase();
   if (PLAIN_TEXT_LANGUAGE_IDS.has(lowerLang)) {
-    return LANGUAGE_ID_TO_EXT[lowerLang] ?? '.txt';
+    return LANGUAGE_ID_TO_EXT.get(lowerLang) ?? '.txt';
   }
-  return LANGUAGE_ID_TO_EXT[lowerLang] ?? '.jsonc';
+  return LANGUAGE_ID_TO_EXT.get(lowerLang) ?? '.jsonc';
 }
 
 export function getCursorMongoId(editor?: vscode.TextEditor): string | null {
@@ -332,7 +332,10 @@ export async function applySafeWorkspaceJsoncEdit(
       return { status: 'failed' };
     }
     const doc = await vscode.workspace.openTextDocument(targetUri);
-    await doc.save();
+    const saved = await doc.save();
+    if (!saved) {
+      return { status: 'failed' };
+    }
     return { status: 'applied', doc };
   }
 
@@ -353,7 +356,10 @@ export async function applySafeWorkspaceJsoncEdit(
     return { status: 'failed' };
   }
   if (!wasDirty) {
-    await doc.save();
+    const saved = await doc.save();
+    if (!saved) {
+      return { status: 'failed' };
+    }
   }
   return { status: 'applied', doc };
 }

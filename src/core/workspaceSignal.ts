@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
+  hasUncOrDeviceTarget,
   isRegularNonSymlinkFileInsideRoot,
   readUtf8FileCapped,
   walkWorkspaceFiles,
@@ -146,36 +147,45 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
     }
   };
 
-  if (options.configuredDataSource && options.configuredDataSource.trim().length > 0) {
+  const configuredDataSource = options.configuredDataSource?.trim();
+  if (
+    configuredDataSource &&
+    configuredDataSource.length > 0 &&
+    !hasUncOrDeviceTarget(configuredDataSource)
+  ) {
     addReason('sptIdLens.dataSource');
   }
 
   for (const folder of options.workspaceFolders) {
-    if (!isDir(folder)) {
+    if (hasUncOrDeviceTarget(folder)) {
+      continue;
+    }
+    const resolvedFolder = resolve(folder);
+    if (!isDir(resolvedFolder)) {
       continue;
     }
 
-    if (USER_MODS_PATH_RE.test(folder)) {
+    if (USER_MODS_PATH_RE.test(resolvedFolder)) {
       addReason('user/mods path');
     }
 
     // SPT-verified BepInEx plugins/config signals (never bare BepInEx or user/profiles)
-    if (BEPINEX_SPT_PLUGINS_PATH_RE.test(folder)) {
+    if (BEPINEX_SPT_PLUGINS_PATH_RE.test(resolvedFolder)) {
       addReason('BepInEx/plugins/spt path');
-    } else if (BEPINEX_CONFIG_PATH_RE.test(folder)) {
-      const bepInExDir = findAncestorNamed(folder, 'bepinex');
+    } else if (BEPINEX_CONFIG_PATH_RE.test(resolvedFolder)) {
+      const bepInExDir = findAncestorNamed(resolvedFolder, 'bepinex');
       if (bepInExDir && hasSptMarkersForBepInExDir(bepInExDir)) {
         addReason('BepInEx/config (SPT)');
       }
-    } else if (BEPINEX_PLUGINS_END_RE.test(folder)) {
-      if (hasSptPluginEntry(folder)) {
+    } else if (BEPINEX_PLUGINS_END_RE.test(resolvedFolder)) {
+      if (hasSptPluginEntry(resolvedFolder)) {
         addReason('BepInEx/plugins/spt');
       }
     } else {
       const bepInExDir =
-        basename(folder).toLowerCase() === 'bepinex'
-          ? folder
-          : findChildDirCaseInsensitive(folder, 'bepinex');
+        basename(resolvedFolder).toLowerCase() === 'bepinex'
+          ? resolvedFolder
+          : findChildDirCaseInsensitive(resolvedFolder, 'bepinex');
       if (bepInExDir) {
         const pluginsDir = findChildDirCaseInsensitive(bepInExDir, 'plugins');
         if (pluginsDir && hasSptPluginEntry(pluginsDir)) {
@@ -191,16 +201,16 @@ export function detectSptWorkspaceSignal(options: WorkspaceSignalOptions): Works
 
     // Check root markers first (regular non-symlink files inside folder only)
     for (const name of SPTIDS_FILENAMES) {
-      if (isRegularNonSymlinkFileInsideRoot(join(folder, name), folder)) {
+      if (isRegularNonSymlinkFileInsideRoot(join(resolvedFolder, name), resolvedFolder)) {
         addReason(name);
       }
     }
-    if (isRegularNonSymlinkFileInsideRoot(join(folder, 'mod.watch.jsonc'), folder)) {
+    if (isRegularNonSymlinkFileInsideRoot(join(resolvedFolder, 'mod.watch.jsonc'), resolvedFolder)) {
       addReason('mod.watch.jsonc');
     }
 
     // Shallow scan for .sptids*, mod.watch.jsonc, .csproj, and package.json
-    const nestedMarkers = walkWorkspaceFiles(folder, {
+    const nestedMarkers = walkWorkspaceFiles(resolvedFolder, {
       maxDepth: 2,
       matchFile: (name) => {
         const lower = name.toLowerCase();

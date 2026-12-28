@@ -10,6 +10,7 @@ import {
   SnapshotObjectCache,
 } from '../core/indexFacade.js';
 import {
+  hasUncOrDeviceTarget,
   isPathContainedInRoot,
   isUncOrDevicePath,
   normalizePathKey,
@@ -93,7 +94,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
   const requestedLocale = config.locale?.trim() || 'en';
   const locale = isSafeLocaleCode(requestedLocale) ? requestedLocale : 'en';
   const cacheDir = config.cacheDir?.trim() || undefined;
-  if (cacheDir && isUncOrDevicePath(cacheDir)) {
+  if (cacheDir && hasUncOrDeviceTarget(cacheDir)) {
     throw new Error(`UNC and Windows device paths are blocked for --cache-dir: ${cacheDir}`);
   }
 
@@ -102,12 +103,12 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
   const seenWorkspaces = new Set<string>();
   for (const rawWs of config.allowedWorkspaces ?? []) {
     const trimmed = rawWs.trim();
-    if (trimmed.length === 0 || isUncOrDevicePath(trimmed)) {
+    if (trimmed.length === 0 || hasUncOrDeviceTarget(trimmed)) {
       continue;
     }
     try {
       const realWs = realpathSync(resolve(trimmed));
-      if (!statSync(realWs).isDirectory()) {
+      if (isUncOrDevicePath(realWs) || !statSync(realWs).isDirectory()) {
         continue;
       }
       const dedupeKey = normalizePathKey(realWs);
@@ -122,7 +123,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
 
   // Freeze startup data source (auto-discover once if omitted; never overridable by tool arguments)
   let startupDataSource = config.dataSource?.trim() || '';
-  if (startupDataSource.length > 0 && isUncOrDevicePath(startupDataSource)) {
+  if (startupDataSource.length > 0 && hasUncOrDeviceTarget(startupDataSource)) {
     throw new Error(`UNC and Windows device paths are blocked for --data-source: ${startupDataSource}`);
   }
 
@@ -141,7 +142,7 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
         if (candidateSource.length === 0) {
           const discovered = discoverSptInstalls({
             workspaceFolders: allowedWorkspaces,
-            allowWorkspaceDotEnv: true,
+            allowWorkspaceDotEnv: false,
           });
           if (discovered.length === 0 || !discovered[0]) {
             throw new Error(
@@ -197,6 +198,9 @@ export function createSptMcpTools(config: McpRuntimeConfig): SptMcpRuntime {
     const candidate = isAbsolute(trimmed)
       ? resolve(trimmed)
       : resolve(primaryRoot ?? '.', trimmed);
+    if (hasUncOrDeviceTarget(candidate)) {
+      return `Blocked UNC/device path in spt_scan_workspace: ${trimmed}`;
+    }
     const contained = allowedWorkspaces.some((root) => isPathContainedInRoot(candidate, root));
     if (!contained) {
       return `Path "${trimmed}" is outside allowed --workspace root(s).`;

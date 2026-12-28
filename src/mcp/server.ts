@@ -5,7 +5,7 @@ import { createSptMcpTools, type McpRuntimeConfig } from './tools.js';
 const SERVER_NAME = 'spt-id-lens';
 const SERVER_VERSION = '1.2.0';
 
-export interface ParsedCliArgs extends McpRuntimeConfig {
+interface ParsedCliArgs extends McpRuntimeConfig {
   showHelp?: boolean;
   showVersion?: boolean;
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -418,5 +418,46 @@ describe('Phase 5.1: Shared indexFacade & zero-dep NDJSON stdio MCP server', () 
       })
     );
     expect((longQuery?.result as { isError?: boolean }).isError).toBe(true);
+  });
+
+  it('skips workspace .env SPT_DATA_DIR by default in createSptMcpTools when dataSource is omitted', async () => {
+    const isolatedFixture = makeTempDir('spt-mcp-dotenv-fixture-');
+    cpSync(fixtureSpt50, isolatedFixture, { recursive: true });
+    const wsDir = makeTempDir('spt-mcp-dotenv-ws-');
+    writeFileSync(join(wsDir, '.env'), `SPT_DATA_DIR="${isolatedFixture}"\n`, 'utf8');
+
+    const prevEnvDataDir = process.env['SPT_DATA_DIR'];
+    delete process.env['SPT_DATA_DIR'];
+    const runtime = createSptMcpTools({ allowedWorkspaces: [wsDir] });
+    const server = new McpServerCore({ name: 'test-mcp', version: '1.2.0', tools: runtime.tools });
+
+    try {
+      const resp = await server.handleLine(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'spt_get_index_summary', arguments: {} },
+        })
+      );
+      const result = resp?.result as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      if (!result.isError) {
+        const parsed = JSON.parse(result.content[0]?.text ?? '{}') as { sourcePath?: string };
+        const normSource = (parsed.sourcePath ?? '').toLowerCase();
+        expect(normSource.startsWith(isolatedFixture.toLowerCase())).toBe(false);
+      } else {
+        expect(result.content[0]?.text).toMatch(/No SPT data source configured/i);
+      }
+    } finally {
+      runtime.dispose();
+      if (prevEnvDataDir !== undefined) {
+        process.env['SPT_DATA_DIR'] = prevEnvDataDir;
+      } else {
+        delete process.env['SPT_DATA_DIR'];
+      }
+    }
   });
 });

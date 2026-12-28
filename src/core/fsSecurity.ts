@@ -1,5 +1,5 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 
 const SHARED_SKIP_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   'node_modules',
@@ -18,10 +18,10 @@ const SHARED_SKIP_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   'escapefromtarkov_data',
 ]);
 
-const SKIPPED_NESTED_RUNTIME_DIRS: Readonly<Record<string, ReadonlySet<string>>> = {
-  bepinex: new Set(['core', 'cache', 'patchers']),
-  user: new Set(['logs', 'profiles', 'cache']),
-};
+const SKIPPED_NESTED_RUNTIME_DIRS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['bepinex', new Set(['core', 'cache', 'patchers'])],
+  ['user', new Set(['logs', 'profiles', 'cache'])],
+]);
 
 export function normalizePathKey(filePath: string): string {
   return process.platform === 'win32' ? filePath.toLowerCase() : filePath;
@@ -41,7 +41,7 @@ export function isSkippedRelativeDir(
     return true;
   }
   if (parentDirName) {
-    const nested = SKIPPED_NESTED_RUNTIME_DIRS[parentDirName.toLowerCase()];
+    const nested = SKIPPED_NESTED_RUNTIME_DIRS.get(parentDirName.toLowerCase());
     if (nested?.has(lower)) {
       return true;
     }
@@ -49,21 +49,97 @@ export function isSkippedRelativeDir(
   return false;
 }
 
-const UNC_OR_DEVICE_PATH_RE = /^[\\/]{2}/;
+const UNC_OR_DEVICE_PATH_RE = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
+const MAX_SYMLINK_HOPS = 16;
 
 /**
  * Returns true for Windows UNC network paths (`\\server\share`, `//server/share`, `\/server\share`,
- * `\\?\UNC\...`) and Windows device paths (`\\.\...`, `\\?\...`). Call strictly BEFORE any `fs.*`
- * call to prevent outbound SMB/NTLM handshakes.
+ * `\\?\UNC\...`, `\??\UNC\...`) and Windows device paths (`\\.\...`, `\\?\...`). Call strictly
+ * BEFORE any `fs.*` call to prevent outbound SMB/NTLM handshakes.
  */
 export function isUncOrDevicePath(filePath: string): boolean {
   const trimmed = filePath.trim();
   return UNC_OR_DEVICE_PATH_RE.test(trimmed);
 }
 
+/**
+ * Returns true if `filePath` is a UNC/device path OR traverses/resolves through any symlink or
+ * reparse point targeting a UNC/device path. Inspects path prefixes top-down via `lstatSync` +
+ * `readlinkSync` before calling `realpathSync`, failing closed on unreadable links or >16 hops.
+ */
+export function hasUncOrDeviceTarget(filePath: string): boolean {
+  if (isUncOrDevicePath(filePath)) {
+    return true;
+  }
+  let current = resolve(filePath);
+  if (isUncOrDevicePath(current)) {
+    return true;
+  }
+
+  let resolvedWithoutLink = false;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    const parsed = parse(current);
+    const root = parsed.root;
+    const rest = current.slice(root.length);
+    const segments = rest.split(/[\\/]+/).filter((s) => s.length > 0);
+
+    let prefix = root;
+    let followedLink = false;
+    for (let i = 0; i < segments.length; i++) {
+      prefix = join(prefix, segments[i]!);
+      let st: import('node:fs').Stats;
+      try {
+        st = lstatSync(prefix);
+      } catch {
+        return false;
+      }
+      if (st.isSymbolicLink()) {
+        let linkTarget: string;
+        try {
+          linkTarget = readlinkSync(prefix);
+        } catch {
+          // Confirmed symlink/reparse point whose target cannot be read: fail closed
+          return true;
+        }
+        if (isUncOrDevicePath(linkTarget)) {
+          return true;
+        }
+        const resolvedTarget = resolve(dirname(prefix), linkTarget);
+        if (isUncOrDevicePath(resolvedTarget)) {
+          return true;
+        }
+        const remaining = segments.slice(i + 1);
+        current = remaining.length > 0 ? join(resolvedTarget, ...remaining) : resolvedTarget;
+        followedLink = true;
+        break;
+      }
+    }
+
+    if (!followedLink) {
+      resolvedWithoutLink = true;
+      break;
+    }
+  }
+
+  if (!resolvedWithoutLink) {
+    // Exceeded MAX_SYMLINK_HOPS without resolving all symlinks: fail closed before realpathSync
+    return true;
+  }
+
+  try {
+    const real = realpathSync(current);
+    return isUncOrDevicePath(real);
+  } catch {
+    return false;
+  }
+}
+
 function isRealPathInside(targetPath: string, realRoot: string): boolean {
   try {
     const realTarget = realpathSync(targetPath);
+    if (isUncOrDevicePath(realTarget)) {
+      return false;
+    }
     const rel = relative(realRoot, realTarget);
     if (rel === '') {
       return true;
@@ -78,16 +154,16 @@ function isRealPathInside(targetPath: string, realRoot: string): boolean {
  * Verifies that `targetPath` resolves inside `rootDir` (after resolving symlinks on existing paths).
  */
 export function isPathContainedInRoot(targetPath: string, rootDir: string): boolean {
-  if (isUncOrDevicePath(targetPath) || isUncOrDevicePath(rootDir)) {
+  if (hasUncOrDeviceTarget(targetPath) || hasUncOrDeviceTarget(rootDir)) {
     return false;
   }
   const resolvedRoot = resolve(rootDir);
   const resolvedTarget = resolve(targetPath);
-  if (isUncOrDevicePath(resolvedRoot) || isUncOrDevicePath(resolvedTarget)) {
-    return false;
-  }
   try {
     const realRoot = realpathSync(resolvedRoot);
+    if (isUncOrDevicePath(realRoot)) {
+      return false;
+    }
     return isRealPathInside(resolvedTarget, realRoot);
   } catch {
     return false;
@@ -314,7 +390,7 @@ export interface WalkWorkspaceFilesOptions {
   extraSkipDirs?: ReadonlySet<string>;
   skipDir?: (dirName: string, fullPath: string, depth: number) => boolean;
   matchFile: (fileName: string, fullPath: string, depth: number) => boolean;
-  /** Verify every descended dir and yielded file resolves inside realpath(rootDir). */
+  /** Verify every descended dir and yielded file resolves inside realpath(rootDir) (default: true). */
   enforceContainment?: boolean;
   /** Sort directory entries deterministically (A-to-Z pre-order). */
   deterministicOrder?: boolean;
@@ -328,28 +404,29 @@ export function walkWorkspaceFiles(
   rootDir: string,
   options: WalkWorkspaceFilesOptions
 ): WalkedFileEntry[] {
+  if (hasUncOrDeviceTarget(rootDir)) {
+    return [];
+  }
+  const resolvedRoot = resolve(rootDir);
+
   const maxDepth = options.maxDepth ?? 32;
   const maxFiles =
     options.maxFiles !== undefined && options.maxFiles > 0
       ? Math.trunc(options.maxFiles)
       : Number.POSITIVE_INFINITY;
+  const enforceContainment = options.enforceContainment ?? true;
 
-  let startDir = rootDir;
+  const startDir = resolvedRoot;
   let realRoot: string | undefined;
-  if (options.enforceContainment) {
-    if (isUncOrDevicePath(rootDir)) {
-      return [];
-    }
-    const resolvedRoot = resolve(rootDir);
-    if (isUncOrDevicePath(resolvedRoot)) {
-      return [];
-    }
+  if (enforceContainment) {
     try {
       realRoot = realpathSync(resolvedRoot);
     } catch {
       return [];
     }
-    startDir = resolvedRoot;
+    if (isUncOrDevicePath(realRoot)) {
+      return [];
+    }
   }
 
   const results: WalkedFileEntry[] = [];

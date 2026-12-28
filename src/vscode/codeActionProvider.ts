@@ -39,18 +39,22 @@ export interface AddCustomIdOptions {
  */
 function hasLoadedWatchProfileForDocument(
   docUri: vscode.Uri,
-  loadedWatchProfiles: readonly string[]
+  workspaceContext: WorkspaceContext
 ): boolean {
+  const loadedWatchProfiles = workspaceContext.getLoadedWatchProfileFiles();
   if (loadedWatchProfiles.length === 0) {
     return false;
   }
   const wsFolder =
     docUri.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(docUri) : undefined;
-  const targetFolder = wsFolder ?? vscode.workspace.workspaceFolders?.[0];
-  if (!targetFolder) {
+  const targetFolderPath =
+    wsFolder?.uri.fsPath ??
+    workspaceContext.getSptWorkspaceFolders()[0] ??
+    vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!targetFolderPath) {
     return false;
   }
-  const folderPrefix = `${normalizeFsPrefix(targetFolder.uri.fsPath)}/`;
+  const folderPrefix = `${normalizeFsPrefix(targetFolderPath)}/`;
   return loadedWatchProfiles.some((profilePath) =>
     normalizeFsPrefix(profilePath).startsWith(folderPrefix)
   );
@@ -81,7 +85,7 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
 
     const hasWatchProfile = hasLoadedWatchProfileForDocument(
       document.uri,
-      this.workspaceContext.getLoadedWatchProfileFiles()
+      this.workspaceContext
     );
 
     if (wantsQuickFix) {
@@ -254,10 +258,18 @@ export class SptCodeActionProvider implements vscode.CodeActionProvider {
   }
 }
 
-function resolveTargetFolder(docUri: vscode.Uri): string | null {
-  const wsFolder = vscode.workspace.getWorkspaceFolder(docUri);
+function resolveTargetFolder(
+  docUri: vscode.Uri,
+  workspaceContext: WorkspaceContext
+): string | null {
+  const wsFolder =
+    docUri.scheme === 'file' ? vscode.workspace.getWorkspaceFolder(docUri) : undefined;
   if (wsFolder) {
     return wsFolder.uri.fsPath;
+  }
+  const firstSptFolder = workspaceContext.getSptWorkspaceFolders()[0];
+  if (firstSptFolder) {
+    return firstSptFolder;
   }
   const first = vscode.workspace.workspaceFolders?.[0];
   if (first) {
@@ -277,7 +289,7 @@ export function registerQuickFixCommands(
   const addSptIdDisposable = vscode.commands.registerCommand(
     INTERNAL_CMD_ADD_SPTID,
     async (docUri: vscode.Uri, id: string, options?: AddCustomIdOptions) => {
-      const folder = resolveTargetFolder(docUri);
+      const folder = resolveTargetFolder(docUri, workspaceContext);
       if (!folder) {
         void vscode.window.showWarningMessage(
           'SPT ID Lens: Open a workspace folder to save custom IDs in .sptids.jsonc.'
@@ -327,6 +339,10 @@ export function registerQuickFixCommands(
                 void openFileSafely(targetPath);
               }
             });
+        } else if (result.status === 'failed') {
+          void vscode.window.showErrorMessage(
+            `SPT ID Lens: Failed to save ${basename(targetPath)}.`
+          );
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -340,7 +356,7 @@ export function registerQuickFixCommands(
     target: WatchProfileArrayKey,
     id: string
   ): Promise<void> => {
-    const folder = resolveTargetFolder(docUri);
+    const folder = resolveTargetFolder(docUri, workspaceContext);
     if (!folder) {
       void vscode.window.showWarningMessage(
         'SPT ID Lens: Open a workspace folder to update mod.watch.jsonc.'
@@ -375,6 +391,10 @@ export function registerQuickFixCommands(
               void openFileSafely(targetPath);
             }
           });
+      } else if (editResult.status === 'failed') {
+        void vscode.window.showErrorMessage(
+          `SPT ID Lens: Failed to save ${basename(targetPath)}.`
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
+  hasUncOrDeviceTarget,
   isSafeExternalDirectory,
   isUncOrDevicePath,
   normalizePathKey,
@@ -49,25 +50,30 @@ function isFile(p: string): boolean {
 
 export function resolveSptDataPaths(inputPath: string): ResolvedSptDataPaths | null {
   const trimmed = inputPath.trim();
-  if (trimmed.length === 0 || isUncOrDevicePath(trimmed)) {
+  if (trimmed.length === 0 || hasUncOrDeviceTarget(trimmed)) {
     return null;
   }
   const fullRoot = resolve(trimmed);
-  if (isUncOrDevicePath(fullRoot) || !isDirectory(fullRoot)) {
+  if (!isDirectory(fullRoot)) {
     return null;
   }
 
   for (const sub of CANDIDATE_SUBPATHS) {
     const candidateRoot = sub.length === 0 ? fullRoot : join(fullRoot, sub);
     const databaseDir = join(candidateRoot, 'database');
-    if (isDirectory(databaseDir)) {
+    if (!hasUncOrDeviceTarget(databaseDir) && isDirectory(databaseDir)) {
       return { dataRoot: candidateRoot, databaseDir };
     }
   }
 
   // Direct `database/` directory fallback
   if (basename(fullRoot).toLowerCase() === 'database') {
-    if (isDirectory(join(fullRoot, 'templates')) || isFile(join(fullRoot, 'globals.json'))) {
+    const templatesDir = join(fullRoot, 'templates');
+    const globalsFile = join(fullRoot, 'globals.json');
+    if (
+      (!hasUncOrDeviceTarget(templatesDir) && isDirectory(templatesDir)) ||
+      (!hasUncOrDeviceTarget(globalsFile) && isFile(globalsFile))
+    ) {
       const parent = dirname(fullRoot);
       return {
         dataRoot: parent !== fullRoot ? parent : fullRoot,
@@ -80,15 +86,20 @@ export function resolveSptDataPaths(inputPath: string): ResolvedSptDataPaths | n
   const immediateParent = dirname(fullRoot);
   if (
     immediateParent !== fullRoot &&
-    basename(immediateParent).toLowerCase() === 'database' &&
-    (isDirectory(join(immediateParent, 'templates')) ||
-      isFile(join(immediateParent, 'globals.json')))
+    basename(immediateParent).toLowerCase() === 'database'
   ) {
-    const dataRoot = dirname(immediateParent);
-    return {
-      dataRoot: dataRoot !== immediateParent ? dataRoot : immediateParent,
-      databaseDir: immediateParent,
-    };
+    const templatesDir = join(immediateParent, 'templates');
+    const globalsFile = join(immediateParent, 'globals.json');
+    if (
+      (!hasUncOrDeviceTarget(templatesDir) && isDirectory(templatesDir)) ||
+      (!hasUncOrDeviceTarget(globalsFile) && isFile(globalsFile))
+    ) {
+      const dataRoot = dirname(immediateParent);
+      return {
+        dataRoot: dataRoot !== immediateParent ? dataRoot : immediateParent,
+        databaseDir: immediateParent,
+      };
+    }
   }
 
   return null;
@@ -122,13 +133,10 @@ export function detectDataSource(inputPath: string): DataSourceDescriptor {
   if (trimmed.length === 0) {
     throw new Error('No SPT data source path provided.');
   }
-  if (isUncOrDevicePath(trimmed)) {
+  if (hasUncOrDeviceTarget(trimmed)) {
     throw new Error(`UNC and Windows device paths are blocked for SPT data sources: ${trimmed}`);
   }
   const fullPath = resolve(trimmed);
-  if (isUncOrDevicePath(fullPath)) {
-    throw new Error(`UNC and Windows device paths are blocked for SPT data sources: ${trimmed}`);
-  }
   if (!existsSync(fullPath)) {
     throw new Error(`SPT data source does not exist: ${fullPath}`);
   }
@@ -184,42 +192,42 @@ export function listAvailableLocales(databaseDir: string): string[] {
   }
 }
 
-const SPT_LOCALE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+const SPT_LOCALE_DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   // Official SPT / EFT database/locales/global/*.json codes (includes non-ISO codes)
-  ch: 'Chinese',
-  cz: 'Czech',
-  en: 'English',
-  es: 'Spanish',
-  'es-mx': 'Spanish (Mexico)',
-  fr: 'French',
-  ge: 'German',
-  hu: 'Hungarian',
-  in: 'Indonesian',
-  it: 'Italian',
-  jp: 'Japanese',
-  kr: 'Korean',
-  pl: 'Polish',
-  po: 'Portuguese',
-  ro: 'Romanian',
-  ru: 'Russian',
-  sk: 'Slovak',
-  th: 'Thai',
-  tu: 'Turkish',
-  vi: 'Vietnamese',
+  ['ch', 'Chinese'],
+  ['cz', 'Czech'],
+  ['en', 'English'],
+  ['es', 'Spanish'],
+  ['es-mx', 'Spanish (Mexico)'],
+  ['fr', 'French'],
+  ['ge', 'German'],
+  ['hu', 'Hungarian'],
+  ['in', 'Indonesian'],
+  ['it', 'Italian'],
+  ['jp', 'Japanese'],
+  ['kr', 'Korean'],
+  ['pl', 'Polish'],
+  ['po', 'Portuguese'],
+  ['ro', 'Romanian'],
+  ['ru', 'Russian'],
+  ['sk', 'Slovak'],
+  ['th', 'Thai'],
+  ['tu', 'Turkish'],
+  ['vi', 'Vietnamese'],
   // Common ISO-639 aliases used in fixtures or community translation packs
-  cs: 'Czech',
-  de: 'German',
-  id: 'Indonesian',
-  ja: 'Japanese',
-  ko: 'Korean',
-  pt: 'Portuguese',
-  'pt-br': 'Portuguese (Brazil)',
-  tr: 'Turkish',
-  uk: 'Ukrainian',
-  zh: 'Chinese',
-  'zh-cn': 'Chinese (Simplified)',
-  'zh-tw': 'Chinese (Traditional)',
-};
+  ['cs', 'Czech'],
+  ['de', 'German'],
+  ['id', 'Indonesian'],
+  ['ja', 'Japanese'],
+  ['ko', 'Korean'],
+  ['pt', 'Portuguese'],
+  ['pt-br', 'Portuguese (Brazil)'],
+  ['tr', 'Turkish'],
+  ['uk', 'Ukrainian'],
+  ['zh', 'Chinese'],
+  ['zh-cn', 'Chinese (Simplified)'],
+  ['zh-tw', 'Chinese (Traditional)'],
+]);
 
 const BCP47_FALLBACK_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/;
 
@@ -233,7 +241,7 @@ export function formatLocaleDisplayName(code: string): string | undefined {
   if (normalized.length === 0) {
     return undefined;
   }
-  const known = SPT_LOCALE_DISPLAY_NAMES[normalized];
+  const known = SPT_LOCALE_DISPLAY_NAMES.get(normalized);
   if (known) {
     return known;
   }
@@ -531,11 +539,11 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
  */
 export function resolveInstalledModsDir(sourcePath: string): string | null {
   const trimmed = sourcePath.trim();
-  if (trimmed.length === 0 || isUncOrDevicePath(trimmed)) {
+  if (trimmed.length === 0 || hasUncOrDeviceTarget(trimmed)) {
     return null;
   }
   const fullPath = resolve(trimmed);
-  if (isUncOrDevicePath(fullPath) || isFile(fullPath)) {
+  if (isFile(fullPath)) {
     // Snapshots and UNC/device paths have no local user/mods directory
     return null;
   }
