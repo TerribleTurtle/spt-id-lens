@@ -845,7 +845,7 @@ async function runSptWorkspaceMatrix(
   await vscode.commands.executeCommand(CMD_COPY_ID, '100000000000000000000002');
   assert.equal(await vscode.env.clipboard.readText(), '100000000000000000000002');
 
-  // Custom .sptids hover offers Copy ID only (never Inspect Raw JSON) with scoped enabledCommands
+  // Custom .sptids hover offers Go to Declaration + Copy ID (never Inspect Raw JSON) with scoped enabledCommands
   const customHoverDoc = await vscode.workspace.openTextDocument({
     language: 'jsonc',
     content: '{ "custom": "cccccccccccc000000000001" }\n',
@@ -856,22 +856,36 @@ async function runSptWorkspaceMatrix(
     return mds.some((m) => m.value.includes('Host Smoke Custom Item')) ? mds : null;
   });
   const customMd = customHoverMds.find((m) => m.value.includes('Host Smoke Custom Item'))!;
+  assert.ok(customMd.value.includes('[Go to Declaration](command:sptIdLens.openRawJson?'));
   assert.ok(customMd.value.includes('[Copy ID](command:sptIdLens._copyId?'));
   assert.equal(customMd.value.includes('Inspect Raw JSON'), false);
   assert.notEqual(customMd.isTrusted, true);
   assert.ok(
     typeof customMd.isTrusted === 'object' && customMd.isTrusted !== null,
-    'Custom hover with Copy ID link must use scoped isTrusted object'
+    'Custom hover with links must use scoped isTrusted object'
   );
-  assert.deepEqual(customMd.isTrusted.enabledCommands, [CMD_COPY_ID]);
+  assert.deepEqual(customMd.isTrusted.enabledCommands, [CMD_OPEN_RAW_JSON, CMD_COPY_ID]);
 
-  // Open Raw SPT JSON from active cursor on sample.jsonc (no args)
+  // Open Raw SPT JSON from active cursor on sample.jsonc (no args AND editor/context vscode.Uri arg)
   const sampleEditorForRaw = await vscode.window.showTextDocument(sampleDoc);
   sampleEditorForRaw.selection = new vscode.Selection(1, 16, 1, 16);
   const rawItemUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
     CMD_OPEN_RAW_JSON
   );
   assert.ok(rawItemUri, 'openRawJson must open a virtual URI for the ID at cursor');
+
+  // Re-focus sampleDoc to simulate right-click editor/context passing sampleDoc.uri
+  const sampleEditorForCtx = await vscode.window.showTextDocument(sampleDoc);
+  sampleEditorForCtx.selection = new vscode.Selection(1, 16, 1, 16);
+  const rawFromContextUri = await vscode.commands.executeCommand<vscode.Uri | undefined>(
+    CMD_OPEN_RAW_JSON,
+    sampleDoc.uri
+  );
+  assert.equal(
+    rawFromContextUri?.toString(),
+    rawItemUri?.toString(),
+    'openRawJson invoked from editor/context with vscode.Uri arg must still read ID at cursor'
+  );
   assert.equal(rawItemUri.scheme, 'spt-id-lens');
   assert.equal(rawItemUri.authority, 'entity');
   assert.equal(rawItemUri.path, '/item/100000000000000000000002.jsonc');

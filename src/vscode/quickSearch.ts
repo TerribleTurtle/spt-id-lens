@@ -127,8 +127,9 @@ function toQuickPickItem(
 export async function runQuickSearch(
   client: IndexClient,
   workspaceContext: WorkspaceContext,
-  arg?: QuickSearchArgs
+  rawArg?: QuickSearchArgs | vscode.Uri
 ): Promise<string | undefined> {
+  const arg = rawArg instanceof vscode.Uri ? undefined : rawArg;
   const index = client.getIndex();
   const customEntities = workspaceContext.getCustomEntities();
   const allEntities = collectCombinedEntities(index, customEntities);

@@ -646,6 +646,17 @@ describe('Context-gated quote autocomplete & 50-item cap', () => {
     expect(parsed.parentFilters).toEqual(['assault rifle']);
     expect(parsed.tokens).toEqual(['m4a1']);
 
+    // Mid-word apostrophes and inch marks in real Tarkov names must NOT be stripped or merged
+    const apostrophe = parseSearchQuery("Shturman's stash key");
+    expect(apostrophe.tokens).toEqual(["shturman's", 'stash', 'key']);
+    const inchMark = parseSearchQuery('MK16 13.5" M-LOK');
+    expect(inchMark.tokens).toEqual(['mk16', '13.5"', 'm-lok']);
+
+    // @node filter alias resolves strictly to template nodes
+    const nodeFilter = parseSearchQuery('@node weapon');
+    expect(nodeFilter.kindFilter ? [...nodeFilter.kindFilter] : []).toEqual(['node']);
+    expect(nodeFilter.tokens).toEqual(['weapon']);
+
     const wttCloneCtx = analyzeCompletionContext([], '  "itemToClone": ""', 18);
     expect(wttCloneCtx.isSptKeyContext).toBe(true);
     expect(wttCloneCtx.preferredKind).toBe('item');

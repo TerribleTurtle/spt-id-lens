@@ -271,8 +271,10 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     vscode.commands.registerCommand('sptIdLens.toggleIndexInstalledMods', () =>
       runToggleIndexInstalledMods(client, output)
     ),
-    vscode.commands.registerCommand('sptIdLens.quickSearch', (arg?: QuickSearchArgs) =>
-      runQuickSearch(client, workspaceContext, arg)
+    vscode.commands.registerCommand(
+      'sptIdLens.quickSearch',
+      (arg?: QuickSearchArgs | vscode.Uri) =>
+        runQuickSearch(client, workspaceContext, arg)
     ),
     vscode.commands.registerCommand('sptIdLens.generateMongoId', () =>
       runGenerateMongoId()
@@ -285,7 +287,10 @@ export function activate(context: vscode.ExtensionContext): SptIdLensApi {
     ),
     vscode.commands.registerCommand(
       CMD_OPEN_RAW_JSON,
-      (arg?: string | OpenRawJsonArgs | BrowserNode, kindArg?: EntityKind) => {
+      (arg?: string | OpenRawJsonArgs | BrowserNode | vscode.Uri, kindArg?: EntityKind) => {
+        if (arg instanceof vscode.Uri) {
+          return runOpenRawJson(client, workspaceContext, undefined, kindArg);
+        }
         if (arg && typeof arg === 'object' && 'type' in arg) {
           if (arg.type === 'entity') {
             return runOpenRawJson(client, workspaceContext, {

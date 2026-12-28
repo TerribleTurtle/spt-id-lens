@@ -124,15 +124,16 @@ export async function runOpenRawJson(
     return undefined;
   }
 
+  const rawArg = arg instanceof vscode.Uri ? undefined : arg;
   let rawId: string | undefined;
   let explicitKind: EntityKind | undefined;
 
-  if (typeof arg === 'string') {
-    rawId = arg;
+  if (typeof rawArg === 'string') {
+    rawId = rawArg;
     explicitKind = kindArg;
-  } else if (arg && typeof arg === 'object') {
-    rawId = arg.id;
-    explicitKind = arg.kind;
+  } else if (rawArg && typeof rawArg === 'object') {
+    rawId = rawArg.id;
+    explicitKind = rawArg.kind;
   } else {
     const editor = vscode.window.activeTextEditor;
     if (editor) {
@@ -143,11 +144,13 @@ export async function runOpenRawJson(
   }
 
   let normalizedId = normalizeMongoId(rawId);
-  if (!normalizedId && arg === undefined) {
+  if (!normalizedId && rawArg === undefined) {
     const allEntities = collectCombinedEntities(index, workspaceContext.getCustomEntities());
     const parentChildrenMap = buildParentChildrenMap(allEntities);
     const chosen = await new Promise<CompactEntity | null>((resolvePick) => {
-      const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { entity?: CompactEntity }>();
+      const qp = vscode.window.createQuickPick<
+        vscode.QuickPickItem & { entity?: CompactEntity; isHint?: boolean }
+      >();
       qp.title = 'SPT ID Lens: Open Raw SPT JSON';
       qp.placeholder = 'Search by name, shortName, hex ID, or @item/@quest/@trader...';
       qp.matchOnDescription = false;
@@ -158,6 +161,17 @@ export async function runOpenRawJson(
           limit: DEFAULT_SEARCH_LIMIT,
           parentChildrenMap,
         });
+        if (hits.length === 0) {
+          qp.items = [
+            {
+              label: '$(info) No matching SPT entities',
+              description: 'Try @item, @quest, @trader, @node, or @custom',
+              alwaysShow: true,
+              isHint: true,
+            },
+          ];
+          return;
+        }
         qp.items = hits.map((e) => ({
           label: e.shortName && e.shortName !== e.name ? `${e.name} (${e.shortName})` : e.name,
           description: `${ENTITY_KIND_LABELS[e.kind] ?? e.kind} · ${e.id}`,
@@ -177,7 +191,13 @@ export async function runOpenRawJson(
         resolvePick(ent);
       };
       qp.onDidChangeValue((val) => update(val));
-      qp.onDidAccept(() => finish(qp.selectedItems[0]?.entity ?? null));
+      qp.onDidAccept(() => {
+        const sel = qp.selectedItems[0];
+        if (!sel || sel.isHint || !sel.entity) {
+          return;
+        }
+        finish(sel.entity);
+      });
       qp.onDidHide(() => finish(null));
       qp.show();
     });

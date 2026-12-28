@@ -145,6 +145,7 @@ export class SptStatusViewProvider
       item: '@item ',
       node: '@node ',
       quest: '@quest ',
+      storyChapter: '@quest ',
       trader: '@trader ',
       location: '@location ',
       hideoutArea: '@hideout ',
@@ -283,16 +284,21 @@ export class SptStatusViewProvider
               : installedModsDir
                 ? `Click to index installed mods in ${installedModsDir} (WTT db/*, JSON templates, .sptids*)`
                 : 'Click to toggle indexing of installed user/mods/ folders (WTT db/*, JSON templates, .sptids*)',
-        iconId: isIndexingMods ? 'sync~spin' : 'package',
+        iconId: isTrusted && !isSnapshot && isIndexingMods ? 'sync~spin' : 'package',
         command: !isTrusted
           ? {
               command: 'workbench.trust.manage',
               title: 'Manage Workspace Trust',
             }
-          : {
-              command: 'sptIdLens.toggleIndexInstalledMods',
-              title: 'Toggle Installed Mods Indexing',
-            },
+          : isSnapshot
+            ? {
+                command: 'sptIdLens.selectDataSource',
+                title: 'Select Data Source',
+              }
+            : {
+                command: 'sptIdLens.toggleIndexInstalledMods',
+                title: 'Toggle Installed Mods Indexing',
+              },
       },
       ...(allWarnings.length > 0
         ? [

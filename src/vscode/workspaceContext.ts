@@ -294,7 +294,14 @@ export class WorkspaceContext implements vscode.Disposable {
     if (!vscode.workspace.isTrusted) {
       this.externalModsGeneration++;
       this.lastExternalModsKey = 'untrusted';
-      if (this.externalCustomEntities.size > 0 || this.externalModFiles.length > 0) {
+      const hadState =
+        this.indexingExternalMods ||
+        this.externalModWarnings.length > 0 ||
+        this.externalCustomEntities.size > 0 ||
+        this.externalModFiles.length > 0;
+      this.indexingExternalMods = false;
+      this.externalModWarnings = [];
+      if (hadState) {
         this.externalCustomEntities = new Map();
         this.externalCustomLocations = new Map();
         this.externalModFiles = [];
@@ -354,9 +361,14 @@ export class WorkspaceContext implements vscode.Disposable {
     const gen = ++this.externalModsGeneration;
 
     if (extraIdFiles.length === 0 && !installedModsDir) {
+      const hadState =
+        this.indexingExternalMods ||
+        this.externalModWarnings.length > 0 ||
+        this.externalCustomEntities.size > 0 ||
+        this.externalModFiles.length > 0;
       this.indexingExternalMods = false;
       this.externalModWarnings = [];
-      if (this.externalCustomEntities.size > 0 || this.externalModFiles.length > 0) {
+      if (hadState) {
         this.externalCustomEntities = new Map();
         this.externalCustomLocations = new Map();
         this.externalModFiles = [];

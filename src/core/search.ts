@@ -83,6 +83,8 @@ const KIND_PRIORITY: Readonly<Partial<Record<EntityKind, number>>> = {
 const FILTER_ALIASES: Readonly<Record<string, readonly EntityKind[]>> = {
   item: ['item', 'node'],
   items: ['item', 'node'],
+  node: ['node'],
+  nodes: ['node'],
   quest: ['quest', 'storyChapter'],
   quests: ['quest', 'storyChapter'],
   trader: ['trader'],
@@ -127,26 +129,30 @@ function tokenizeSearchQuery(input: string): string[] {
     if (i >= len) {
       break;
     }
-    let token = '';
-    while (i < len && !/\s/.test(input.charAt(i))) {
-      const ch = input.charAt(i);
-      if (ch === '"' || ch === "'") {
-        const quote = ch;
-        i++;
-        while (i < len && input.charAt(i) !== quote) {
-          token += input.charAt(i);
-          i++;
+
+    // Only group quoted text for `@parent:"..."` / `@parent:'...'` when a closing quote exists.
+    // Never strip mid-word apostrophes ("Shturman's") or inch marks ('13.5"').
+    if (
+      input.slice(i, i + PARENT_FILTER_PREFIX.length).toLowerCase() === PARENT_FILTER_PREFIX
+    ) {
+      const valStart = i + PARENT_FILTER_PREFIX.length;
+      const openCh = valStart < len ? input.charAt(valStart) : '';
+      if (openCh === '"' || openCh === "'") {
+        const closeIdx = input.indexOf(openCh, valStart + 1);
+        if (closeIdx > valStart) {
+          parts.push(`${PARENT_FILTER_PREFIX}${input.slice(valStart + 1, closeIdx)}`);
+          i = closeIdx + 1;
+          continue;
         }
-        if (i < len && input.charAt(i) === quote) {
-          i++;
-        }
-      } else {
-        token += ch;
-        i++;
       }
     }
-    if (token.length > 0) {
-      parts.push(token);
+
+    const start = i;
+    while (i < len && !/\s/.test(input.charAt(i))) {
+      i++;
+    }
+    if (i > start) {
+      parts.push(input.slice(start, i));
     }
   }
   return parts;
