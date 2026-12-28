@@ -47,9 +47,9 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 ## Quickstart
 
 1. Install SPT ID Lens (`terribleturtle.spt-id-lens`) from VS Code Marketplace, or for VSCodium, Cursor, and Antigravity download the `.vsix` file from [GitHub Releases](https://github.com/TerribleTurtle/spt-id-lens/releases/latest) and run Extensions -> Install from VSIX.
-2. Open an SPT mod folder. With `sptIdLens.autoDetect` on (default), the extension checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`). You can also run `SPT ID Lens: Select Data Source` to pick an SPT folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` v2 snapshot.
-3. Hover any 24-hex ID for stats, or use `Ctrl+Click`, `F12`, or `Alt+F12` to open or inline-peek its read-only `spt-id-lens://` raw JSON tab (or jump to its `.sptids*`, C#, TypeScript, or JSON declaration).
-4. Open the SPT ID Lens Activity Bar icon to browse Template Nodes, Handbook Categories, and Entity Kinds, scan the workspace for unknown IDs, export `.sptids.jsonc` from a mod, or copy your local MCP server config.
+2. Open an SPT mod folder. With `sptIdLens.autoDetect` on (default), the extension checks `SPT_DATA_DIR`, trusted workspace `.env` and parent folders, and common local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, `Desktop`, `Games`, and `~/SPT*`). You can also run `SPT ID Lens: Select Data Source` to pick a detected SPT install (saved as your User default, with a per-workspace option on each row), browse for an SPT folder, or load a portable `spt-data-diff` `.json.gz` v2 snapshot.
+3. Hover any 24-hex ID for stats, right-click in an editor to open the **SPT ID Lens** menu, or use `Ctrl+Click`, `F12`, or `Alt+F12` to open or inline-peek a read-only `spt-id-lens://` raw JSON tab (or jump straight to a `.sptids*`, C#, TypeScript, or JSON declaration).
+4. Open the SPT ID Lens Activity Bar icon to toggle **Installed Mods** (`user/mods/`), browse Handbook Categories, Template Nodes, and Entity Kinds, scan the workspace for unknown IDs, export `.sptids.jsonc` from any mod folder, or copy your local MCP server config.
 
 To stay quiet in non-SPT repositories, the extension does not auto-activate on generic `*.json` files. If your workspace contains only loose `.json` files (no `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data`, `user/mods/`, or `BepInEx/plugins/spt*/`), click the SPT ID Lens sidebar icon or run any SPT ID Lens command once to activate it.
 
@@ -57,15 +57,15 @@ To stay quiet in non-SPT repositories, the extension does not auto-activate on g
 
 - Indexes local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, lazy single-locale loading with friendly language names in `Select Locale`) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
 - Opens read-only `spt-id-lens://entity/<kind>/<id>.jsonc` tabs on `Ctrl+Click` / `F12` / `Alt+F12` for vanilla IDs (including recursive navigation inside raw JSON tabs), and jumps straight to file and line declarations for `.sptids*` keys, trusted external mod IDs, and workspace self-IDs.
-- Adds a Browser sidebar view for Template Nodes, Handbook Categories (with an `Uncategorized Items` bucket), and Entity Kinds with live filtering, item counts, 200-item pagination, inline Inspect/Insert/Copy/Bulk-Insert buttons, and Peek Descendants.
-- Supports opt-in per-workspace indexing of external `.sptids*` files (`sptIdLens.extraIdFiles`) and installed `user/mods/` folders (`sptIdLens.indexInstalledMods`, covering all 5 WTT-CommonLib `db/*` layouts) behind VS Code Workspace Trust (`limited` Restricted Mode) with UNC, device, and symlink guards, plus comment-safe `Export .sptids.jsonc from Mod`.
-- Highlights unrecognized 24-hex IDs only in workspaces with a positive workspace-scoped SPT signal (never bare `BepInEx`, `user/profiles`, or unrelated repos), ignores GUIDs, SHA hashes, comments, lockfiles, build outputs, and workspace self-IDs, flags `.sptids*` keys that shadow vanilla IDs (`sptIdLens.vanillaShadow`), and runs full off-thread workspace scans that persist in the Problems panel across closed tabs.
-- Provides comment-safe Quick Fixes and Refactor actions to add unknown IDs to `.sptids.jsonc` or `mod.watch.jsonc` (`ignoredIds`), annotate recognized IDs with trailing `// Name` comments in comment-capable languages, and add IDs or nodes to `watchedIds` / `watchedParents`.
-- Includes Quick Search with `@item`, `@quest`, `@trader`, `@location`, `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, `@parent:<node>`, and `@custom` filters, quote autocomplete on SPT 4/5 JSON keys and C# `MongoId` expressions, Copy Selection with Resolved Names, and monotonic 24-hex BSON MongoId generation.
+- Adds a Browser sidebar view opening on **Handbook Categories** by default (with an `Uncategorized Items` bucket), plus Template Nodes and Entity Kinds, with live `@item`/`@quest`/`@trader`/`@node`/`@custom`/`@parent:` filtering, clickable leaf inspection (raw JSON or custom declaration jump), item counts, 200-item pagination, inline Inspect/Insert/Copy/Bulk-Insert buttons (with confirmation above 50 IDs), and Peek Descendants.
+- Supports opt-in indexing of external `.sptids*` files (`sptIdLens.extraIdFiles`) and installed `user/mods/` folders (`sptIdLens.indexInstalledMods`, covering all 5 WTT-CommonLib `db/*` layouts, toggleable directly from the Status sidebar) behind VS Code Workspace Trust (`limited` Restricted Mode) with UNC, device, and symlink guards, custom hover source badges and `Go to Declaration` links, plus comment-safe `Export .sptids.jsonc from Mod` for workspace or external mod folders.
+- Highlights unrecognized 24-hex IDs only in workspaces with a positive workspace-scoped SPT signal (never bare `BepInEx`, `user/profiles`, or unrelated repos), ignores GUIDs, SHA hashes, comments, lockfiles, build outputs, and workspace self-IDs, flags `.sptids*` keys that shadow vanilla IDs (`sptIdLens.vanillaShadow`) with an inspect Quick Fix, surfaces config/load warnings in the Status sidebar, and runs full off-thread workspace scans that persist in the Problems panel across closed tabs.
+- Provides comment-safe Quick Fixes and Refactor actions to add unknown IDs to `.sptids.jsonc` (or `mod.watch.jsonc` `ignoredIds` when a watch profile is present) with one-click `Open File` confirmation, annotate recognized IDs with trailing `// Name` comments in comment-capable languages, and add IDs or nodes to `watchedIds` / `watchedParents`.
+- Includes an **SPT ID Lens** right-click editor menu, Quick Search with match counts, filter hints, an `Inspect Raw JSON` button, and `@item`, `@node`, `@quest`, `@trader`, `@location`, `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, `@parent:"<node>"`, and `@custom` filters, quote autocomplete on SPT 4/5 and WTT mod JSON keys and C# `MongoId` expressions, Copy Selection with Resolved Names, and monotonic 24-hex BSON MongoId generation.
 
 ## Offline MCP server
 
-Run `SPT ID Lens: Copy MCP Server Config` from the Command Palette or Status sidebar to copy a ready-to-paste `mcpServers` JSON block for Claude Desktop, Cursor, Antigravity, or VS Code MCP clients:
+Run `SPT ID Lens: Copy MCP Server Config` from the Command Palette or Status sidebar to copy a ready-to-paste `mcpServers` JSON block for Claude Desktop, Cursor, or Antigravity (the confirmation toast also includes a one-click **Copy for VS Code (`.vscode/mcp.json`)** button that outputs VS Code's native `"servers"` + `"type": "stdio"` format):
 
 ```json
 {
@@ -82,7 +82,7 @@ Run `SPT ID Lens: Copy MCP Server Config` from the Command Palette or Status sid
 }
 ```
 
-Copy MCP Server Config fills in the installed VSIX path automatically. VSIX installs do not add `spt-id-lens-mcp` to `PATH`, though `spt-id-lens-mcp` is available as an npm bin when installed or linked from source.
+Copy MCP Server Config fills in the installed VSIX path automatically (re-copy after extension updates so the versioned path stays current). VSIX installs do not add `spt-id-lens-mcp` to `PATH`, though `spt-id-lens-mcp` is available as an npm bin when installed or linked from source.
 
 | Tool | Purpose |
 | :--- | :--- |
@@ -157,9 +157,9 @@ When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT 
 
 1. `SPT_DATA_DIR` environment variable or trusted workspace `.env` (an explicit valid path takes precedence even when other local SPT installs exist; stale paths log and warn once in SPT workspaces)
 2. Parent directories of open workspace folders (when Workspace Trust is granted)
-3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`)
+3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`, plus `Desktop`, `Games`, and `~/SPT*`)
 
-Live `SPT_Data` folders (SPT 3.11-5.0) load any installed locale on demand across all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`. Portable `spt-data-diff` `.json.gz` v2 snapshots work offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
+Live `SPT_Data` folders (SPT 3.11-5.0, including direct `database/` or one-level-deep `database/*` folder picks) load any installed locale on demand across all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`. Portable `spt-data-diff` `.json.gz` v2 snapshots work offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
 
 Working on a machine without a full SPT install? Generate a portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and select the `.json.gz` file in `SPT ID Lens: Select Data Source`:
 
