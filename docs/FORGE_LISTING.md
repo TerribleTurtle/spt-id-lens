@@ -48,20 +48,30 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 
 An offline VS Code extension and local MCP server for SPT 3.11-5.0 modders. Point it at your local `SPT_Data` folder (or a portable `spt-data-diff` `.json.gz` v2 snapshot) to turn 24-hex MongoIds in JSON, JSONC, C#, TypeScript, configs, and server logs into readable names, stats, and raw JSON tabs without hardcoded game databases.
 
-![SPT ID Lens workbench showing Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, and armor hover card](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-workbench.png)
+![SPT ID Lens workbench showing the Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, unknown-ID warning, and armor hover card](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-workbench.png)
 
-![SPT ID Lens Peek Descendants picker listing 196 weapons with one-click bulk insert](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-descendants.png)
+*Inline ID labels, custom `.sptids` entries, unknown-ID warnings, offline hover stats, and the Handbook Category Browser.*
 
 ## Overview {.tabset}
 
 ### What It Does
 
-- Inline labels and log readability: shows `/* ShortName */` labels next to recognized 24-hex IDs across JSON, JSONC, C#, TypeScript, and config files, plus `[Name]` labels in `.log`, `.txt`, `.md`, and untitled log pastes without raising warnings on log files.
-- Rich hover cards and raw JSON viewer: hover any ID for item ballistics, flea blacklist and stack sizes, weapon and armor zones, stim buffs, grenades, scopes, filtered containers, quest unlocks, hideout crafts and Scav Case yields, maps, traders, suits, customizations, or presets. Use `Ctrl+Click`, `F12`, `Alt+F12`, or the right-click **SPT ID Lens** menu to open read-only `spt-id-lens://` raw JSON tabs for vanilla IDs or jump straight to `.sptids*`, external mod, and workspace self-ID declarations.
-- Category browser and bulk insert: opens on Handbook Categories by default (including uncategorized items), alongside Template Nodes and Entity Kinds, with clickable leaf inspection, `@item`/`@quest`/`@custom`/`@parent:` filtering, item counts, 200-item paging, bulk-insert confirmation above 50 IDs, and Peek Descendants (automatically using a hovered item's parent or opening a category picker).
-- Custom IDs and mod indexing: reads `.sptids`, `.sptids.json`, and `.sptids.jsonc` files (including nested-locale layouts) and existing language settings without modifying existing `.sptids` files, supports opt-in indexing of external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts) toggleable from the Status sidebar, and exports comment-safe `.sptids.jsonc` files from any mod folder.
-- Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT mod workspaces (and keeps the Status Bar and right-click editor menu hidden in unrelated repos), runs off-thread workspace scans, offers comment-safe Quick Fixes, Quick Search with match counts and quoted parent filters, quote autocomplete, Copy Selection with Resolved Names, a ready-state Status Bar action menu, and monotonic MongoId generation.
-- Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, workspace scan, and annotation tools plus one-click config copy (including VS Code `.vscode/mcp.json` format) so coding assistants read your real SPT database offline.
+- Inline labels and log readability: shows `/* ShortName */` labels next to recognized 24-hex IDs in JSON, JSONC, C#, TypeScript, and config files, plus `[Name]` labels in `.log`, `.txt`, `.md`, and untitled log pastes without raising warnings on logs.
+- Rich hover stats and raw JSON viewer: hover any ID for ballistics, flea blacklist and stack sizes, weapon and armor zones, stim buffs, grenades, scopes, filtered containers, quest unlocks, hideout crafts, Scav Case yields, maps, traders, suits, customizations, or presets. Use `Ctrl+Click`, `F12`, `Alt+F12`, or the right-click SPT ID Lens menu to open read-only `spt-id-lens://` raw JSON tabs or jump to custom declarations.
+
+![Split editor with loadout.jsonc beside a read-only virtual raw SPT JSON tab showing recursive inline ammo labels](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-raw-json.png)
+
+*Read-only `spt-id-lens://` raw JSON tabs open side by side with recursive inline labels inside nested item and ammo filters.*
+
+- Category browser, search, and bulk insert: opens on Handbook Categories by default (including uncategorized items) alongside Template Nodes and Entity Kinds, with clickable leaf inspection, `@item`/`@quest`/`@custom`/`@parent:` filters, match counts, 200-item paging, bulk-insert confirmation above 50 IDs, and Peek Descendants.
+
+![SPT ID Lens Search and Insert ID picker showing matching items, quests, and presets with offline stats and quick-inspect buttons](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-search.png)
+
+*Quick Search filters items, quests, and presets offline with stat previews and one-click raw JSON inspection.*
+
+- Custom IDs and installed mod indexing: reads `.sptids`, `.sptids.json`, and `.sptids.jsonc` files (including nested-locale layouts) without modifying existing `.sptids` files, supports opt-in indexing of external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts) toggleable from the Status sidebar, and exports comment-safe `.sptids.jsonc` files.
+- Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT mod workspaces (keeping the Status Bar and right-click editor menu hidden in unrelated repos), runs off-thread workspace scans, and adds comment-safe Quick Fixes, quote autocomplete, Copy Selection with Resolved Names, a Status Bar action menu, and monotonic MongoId generation.
+- Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, workspace scan, and annotation tools plus one-click config copy (including VS Code `.vscode/mcp.json` format) so coding assistants read your local SPT database offline.
 
 Pairs well with `spt-data-diff`: use SPT ID Lens inside VS Code while writing mod files, and use `spt-data-diff` in the terminal or CI to audit full cross-version server diffs.
 

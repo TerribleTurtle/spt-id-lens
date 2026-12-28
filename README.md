@@ -6,13 +6,15 @@
 [![Release](https://img.shields.io/github/v/release/TerribleTurtle/spt-id-lens)](https://github.com/TerribleTurtle/spt-id-lens/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/TerribleTurtle/spt-id-lens/blob/main/LICENSE)
 
-Offline VS Code extension and local MCP server for Single Player Tarkov (SPT 3.11-5.0) modders. Point it at your local `SPT_Data` folder or a portable `spt-data-diff` `.json.gz` v2 snapshot to turn 24-hex MongoIds across JSON, JSONC, C#, TypeScript, configs, and server logs into readable names, item and quest stats, raw JSON tabs, and verified offline lookups for AI coding assistants.
+Offline VS Code extension and local MCP server for Single Player Tarkov (SPT 3.11-5.0) modders. Point it at your local `SPT_Data` folder or a portable `spt-data-diff` `.json.gz` v2 snapshot to turn 24-hex MongoIds across JSON, JSONC, C#, TypeScript, configs, and server logs into readable names, hover stats, raw JSON tabs, and verified offline lookups for AI coding assistants.
 
-## Preview
+![SPT ID Lens workbench showing the Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, unknown-ID warning, and full CPC MOD.1 armor hover card](assets/preview-workbench.png)
 
-![SPT ID Lens workbench showing Status sidebar, Handbook Category Browser, inline labels, custom .sptids entry, and rich CPC MOD.1 armor hover card](assets/preview-workbench.png)
+*Inline ID labels, custom `.sptids` entries, unknown-ID warnings, offline hover stats, and the Handbook Category Browser — loaded directly from your local SPT install.*
 
-![SPT ID Lens Peek Descendants picker listing all 196 weapons from the Handbook Category Browser with one-click bulk insert](assets/preview-descendants.png)
+## See it in action
+
+### Inline labels and rich hover cards
 
 Recognized 24-hex IDs show inline labels in the active viewport without editing your files:
 
@@ -26,23 +28,27 @@ Recognized 24-hex IDs show inline labels in the active viewport without editing 
 
 Works in `.json`, `.jsonc`, `.cs`, `.ts`, `.js`, `.cfg`, `.ini`, `.toml`, `.yaml`, and `.xml`, plus `.log`, `.txt`, `.md`, and untitled log pastes (`[Name]`).
 
-Hovering an ID shows offline stats with identical values on live `SPT_Data` and v2 snapshots:
+Hovering any ID shows identical offline stats on live `SPT_Data` and v2 snapshots: ammo ballistics (using `ProjectileCount` for pellet vs slug rounds), flea-blacklisted status and stack sizes, weapon caliber/RPM/ergo/recoil/default ammo, hard-plate and soft-armor classes with coverage zones, stimulator buffs, grenades, magnified/thermal/NVG optics, filtered containers, medical HP and treated conditions, consumables, keys, mags, weapon mods, quest prerequisites/objectives/flags/split reward unlocks, hideout stages, locked/continuous crafts, Scav Case costs and yields, plus compact summaries for locations, traders, suits, customizations, and item presets.
 
-> **Ars Arma CPC MOD.1 plate carrier (A-TACS FG)** (CPC MOD.1)  
-> `Item` · `5e4ac41886f77406a511c9a8`
->
-> **Parent:** Chest rig (`5448e5284bdc2dcb718b4567`)  
-> **Handbook:** 3,950 ₽  
-> **Flea:** 210,360 ₽  
-> **Size:** 4×3  
-> **Armor:** Plates Class 5 · Soft Class 3 · Dur 240  
-> **Penalties:** Ergo -1  
-> **Capacity:** 23 slots (11 grids)  
-> **Weight:** 2.75 kg
->
-> `Inspect Raw JSON` | `Copy ID` | `Inspect Parent`
+### Side-by-side raw SPT JSON inspection
 
-Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug rounds), flea-blacklisted status and stack sizes, weapon caliber/RPM/ergo/recoil/default ammo, hard-plate and soft-armor classes with coverage zones, stimulator buffs, grenades, magnified/thermal/NVG optics, filtered containers, medical HP and treated conditions, consumables, keys, mags, weapon mods, quest prerequisites/objectives/flags/split reward unlocks, hideout stages, locked/continuous crafts, Scav Case costs and yields, plus compact summaries for locations, traders, suits, customizations, and item presets.
+![Split editor with loadout.jsonc on the left and a read-only virtual Colt M4A1 raw SPT JSON tab on the right showing recursive inline labels for compatible ammo](assets/preview-raw-json.png)
+
+*Press `F12`, `Ctrl+Click`, or `Alt+F12` on any vanilla ID to open a read-only `spt-id-lens://` raw JSON tab — complete with recursive inline labels inside nested filter arrays and jump-to-definition for custom IDs.*
+
+### Offline search across items, quests, and presets
+
+![SPT ID Lens Search and Insert ID picker filtering on M4A1 with inline item stats, Gunsmith quest details, weapon presets, and quick-inspect action buttons](assets/preview-search.png)
+
+*Search across all indexed domains with live match counts, stat previews, `@item`/`@quest`/`@parent:"<node>"`/`@custom` filters, and one-click raw JSON inspection.*
+
+## Key features
+
+- **Fast offline indexing:** Reads local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, with lazy per-locale loading and friendly language names) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
+- **Category browser and bulk insert:** Opens on Handbook Categories by default (including `Uncategorized Items`), alongside Template Nodes and Entity Kinds, with clickable leaf inspection, `@item`/`@quest`/`@trader`/`@node`/`@custom`/`@parent:` filtering, item counts, 200-item paging, inline Inspect/Insert/Copy/Bulk-Insert buttons (confirming above 50 IDs), and `Peek Descendants` (auto-resolving a hovered item's parent or offering a category picker).
+- **Custom IDs and installed mod indexing:** Resolves `.sptids`, `.sptids.json`, and `.sptids.jsonc` files, workspace self-IDs with `Go to Declaration`, and opt-in `sptIdLens.extraIdFiles` or installed `user/mods/` folders (covering all 5 WTT-CommonLib `db/*` layouts, toggleable from the Status sidebar) behind VS Code Workspace Trust (`limited` Restricted Mode) with UNC, device, and symlink guards, plus comment-safe `Export .sptids.jsonc from Mod`.
+- **Quiet unknown-ID diagnostics:** Flags unrecognized 24-hex IDs only in workspaces with a positive SPT signal (never bare `BepInEx`, `user/profiles`, or unrelated repos), ignores GUIDs, SHA hashes, comments, lockfiles, build outputs, and workspace self-IDs, flags `.sptids*` keys shadowing vanilla IDs (`sptIdLens.vanillaShadow`), surfaces config/load warnings in the Status sidebar, and persists full off-thread workspace scans in Problems.
+- **Comment-safe authoring tools:** Provides Quick Fixes and Refactors to add unknown IDs to `.sptids.jsonc` or `mod.watch.jsonc` (`ignoredIds`, `watchedIds`, `watchedParents`) and annotate recognized IDs with trailing `// Name` comments, plus a right-click SPT ID Lens editor menu, quote autocomplete on SPT 4/5 and WTT mod JSON keys and C# `MongoId` expressions, full Quick Search (`@item`, `@node`, `@quest`, `@trader`, `@location`, `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, `@parent:"<node>"`, `@custom`), Copy Selection with Resolved Names, and monotonic 24-hex BSON MongoId generation.
 
 ## Quickstart
 
@@ -52,16 +58,6 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 4. Open the SPT ID Lens Activity Bar icon to search or reload from the Status title bar, open loaded `.sptids*` files, toggle Installed Mods (`user/mods/`), browse Handbook Categories, Template Nodes, and Entity Kinds, scan the workspace for unknown IDs, or expand Tools to generate MongoIds, export `.sptids.jsonc` from a mod folder, or copy your local MCP server config.
 
 To stay quiet in non-SPT repositories, the extension does not auto-activate on generic `*.json` files, and hides both the Status Bar indicator and right-click editor menu unless you are in an SPT workspace, viewing an `spt-id-lens://` tab, editing a file with recognized SPT IDs, or have the SPT sidebar open. If your workspace contains only loose `.json` files (no `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data`, `user/mods/`, or `BepInEx/plugins/spt*/`), click the SPT ID Lens sidebar icon or run any SPT ID Lens command once to activate it.
-
-## What it does
-
-- Indexes local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, lazy single-locale loading with friendly language names in `Select Locale`) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
-- Opens read-only `spt-id-lens://entity/<kind>/<id>.jsonc` tabs on `Ctrl+Click` / `F12` / `Alt+F12` for vanilla IDs (including recursive navigation inside raw JSON tabs), and provides hover cards plus direct `Go to Declaration` jumps for `.sptids*` keys, trusted external mod IDs, and workspace self-IDs.
-- Adds a Browser sidebar view opening on Handbook Categories by default (with an `Uncategorized Items` bucket), plus Template Nodes and Entity Kinds, with live `@item`/`@quest`/`@trader`/`@node`/`@custom`/`@parent:` filtering, clickable leaf inspection (raw JSON or custom declaration jump), item counts, 200-item pagination, inline Inspect/Insert/Copy/Bulk-Insert buttons (with confirmation above 50 IDs), and Peek Descendants (automatically resolving a hovered item's parent or offering a Node/Handbook picker when invoked without a container ID).
-- Supports opt-in indexing of external `.sptids*` files (`sptIdLens.extraIdFiles`) and installed `user/mods/` folders (`sptIdLens.indexInstalledMods`, covering all 5 WTT-CommonLib `db/*` layouts, toggleable directly from the Status sidebar) behind VS Code Workspace Trust (`limited` Restricted Mode) with UNC, device, and symlink guards, custom hover source badges and `Go to Declaration` links, plus comment-safe `Export .sptids.jsonc from Mod` for workspace or external mod folders.
-- Highlights unrecognized 24-hex IDs only in workspaces with a positive workspace-scoped SPT signal (never bare `BepInEx`, `user/profiles`, or unrelated repos), ignores GUIDs, SHA hashes, comments, lockfiles, build outputs, and workspace self-IDs, flags `.sptids*` keys that shadow vanilla IDs (`sptIdLens.vanillaShadow`) with an inspect Quick Fix, surfaces config/load warnings in the Status sidebar, and runs full off-thread workspace scans that persist in the Problems panel across closed tabs.
-- Provides comment-safe Quick Fixes and Refactor actions to add unknown IDs to `.sptids.jsonc` (or `mod.watch.jsonc` `ignoredIds` when a watch profile is present) with one-click `Open File` confirmation, annotate recognized IDs with trailing `// Name` comments in comment-capable languages, and add IDs or nodes to `watchedIds` / `watchedParents`.
-- Includes an SPT ID Lens right-click editor menu, Quick Search with match counts, filter hints, an `Inspect Raw JSON` button, and `@item`, `@node`, `@quest`, `@trader`, `@location`, `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, `@parent:"<node>"`, and `@custom` filters, quote autocomplete on SPT 4/5 and WTT mod JSON keys and C# `MongoId` expressions, Copy Selection with Resolved Names, and monotonic 24-hex BSON MongoId generation.
 
 ## Offline MCP server
 
