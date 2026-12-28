@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Compact offline hover metadata (identical across live `SPT_Data` and v2 snapshots, zero extra disk I/O) for Locations (raid timer, bot cap, non-default level cap, extract/secret counts, access key, and boss roles), Traders (loyalty tiers, in-raid flag, suit count, and active insurance/repair services), Scav Case recipes (input cost, duration, and non-zero yields), Trader Suits (unlock requirements and cost, also merged onto matching `suiteId` customizations), Customizations (`BodyPart` and sorted `Side`), and Item Presets (part count and default-build badge).
+- Expanded item, quest, and hideout hover cards within strict line-density limits: inline flea-blacklisted status on `Flea`, stack size (`> 1`) on `Size`, normalized armor coverage zones on `Armor`, restrictive-only container whitelists on `Capacity`, stimulator buff summaries from `globals.json`, grenade fuse/blast/cloud stats, magnified/thermal/NVG optics alongside `Mod Stats`, sparse non-default item flags (`Special slot only`, `Unremovable`), split quest reward unlocks and non-default quest/recipe flags (`Story`, `Can fail`, `Restartable`, `Locked`, `Continuous`).
+- Friendly English language names in `SPT ID Lens: Select Locale` covering all 20 Tarkov/SPT locale codes (including non-ISO codes like `ge`, `ch`, `jp`, `kr`, `po`, `cz`, `tu`, `in`) and common ISO aliases while continuing to save raw locale codes to `sptIdLens.locale`.
+
+### Changed
+- Bumped local disk index cache format (`CACHE_FORMAT_VERSION`) from `2` to `3` so existing v1.0.0 caches refresh automatically with the expanded hover metadata.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

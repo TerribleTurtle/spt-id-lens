@@ -42,7 +42,7 @@ Hovering an ID shows offline stats with identical values on live `SPT_Data` and 
 >
 > `Inspect Raw JSON` | `Copy ID` | `Inspect Parent`
 
-Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug rounds), weapon caliber/RPM/ergo/recoil/default ammo, hard-plate and soft-armor classes, medical HP and treated conditions, consumables, keys, mags, weapon mods, quest prerequisites/objectives/rewards, and hideout stages and crafts.
+Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug rounds), flea-blacklisted status and stack sizes, weapon caliber/RPM/ergo/recoil/default ammo, hard-plate and soft-armor classes with coverage zones, stimulator buffs, grenades, magnified/thermal/NVG optics, filtered containers, medical HP and treated conditions, consumables, keys, mags, weapon mods, quest prerequisites/objectives/flags/split reward unlocks, hideout stages, locked/continuous crafts, Scav Case costs and yields, plus compact summaries for locations, traders, suits, customizations, and item presets.
 
 ## Quickstart
 
@@ -55,7 +55,7 @@ To stay quiet in non-SPT repositories, the extension does not auto-activate on g
 
 ## What it does
 
-- Indexes local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, lazy single-locale loading) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
+- Indexes local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, lazy single-locale loading with friendly language names in `Select Locale`) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
 - Opens read-only `spt-id-lens://entity/<kind>/<id>.jsonc` tabs on `Ctrl+Click` / `F12` / `Alt+F12` for vanilla IDs (including recursive navigation inside raw JSON tabs), and jumps straight to file and line declarations for `.sptids*` keys, trusted external mod IDs, and workspace self-IDs.
 - Adds a Browser sidebar view for Template Nodes, Handbook Categories (with an `Uncategorized Items` bucket), and Entity Kinds with live filtering, item counts, 200-item pagination, inline Inspect/Insert/Copy/Bulk-Insert buttons, and Peek Descendants.
 - Supports opt-in per-workspace indexing of external `.sptids*` files (`sptIdLens.extraIdFiles`) and installed `user/mods/` folders (`sptIdLens.indexInstalledMods`, covering all 5 WTT-CommonLib `db/*` layouts) behind VS Code Workspace Trust (`limited` Restricted Mode) with UNC, device, and symlink guards, plus comment-safe `Export .sptids.jsonc from Mod`.
