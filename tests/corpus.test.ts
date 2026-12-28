@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
-import { CompactIndex } from '../src/core/compactIndex.js';
+import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
   collectWorkspaceSelfIds,
   discoverScannableWorkspaceFiles,
@@ -368,6 +368,29 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
         label: 'Container (Weapon case)',
         check: (m) => {
           expect(String(m['Capacity'])).toContain('slots');
+          expect(String(m['Capacity'])).toContain('filtered:');
+        },
+      },
+      {
+        id: '5c0e530286f7747fa1419862', // Propital stimulator
+        label: 'Stimulator (Propital)',
+        check: (m) => {
+          expect(String(m['Buffs'])).toContain('BuffsPropital');
+        },
+      },
+      {
+        id: '5710c24ad2720bc3458b45a3', // F-1 frag grenade
+        label: 'Grenade (F-1)',
+        check: (m) => {
+          expect(String(m['Grenade'])).toContain('Frag');
+          expect(String(m['Blast'])).toContain('frags');
+        },
+      },
+      {
+        id: '57ac965c24597706be5f975c', // ELCAN SpecterDR 1x/4x
+        label: 'Optic (SpecterDR)',
+        check: (m) => {
+          expect(String(m['Optic'])).toContain('1–4x');
         },
       },
     ];
@@ -384,10 +407,29 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
       spec.check(liveEntity!.meta!);
     }
 
-    // Full 100% quest, hideoutArea (stage "0" excluded), and hideoutRecipe structured meta parity
+    // Full 100% live/snapshot meta parity + visual-density guardrails across all v1.1 enriched kinds
+    const countDetailLines = (md: string): number =>
+      md
+        .split('\n')
+        .filter((line) => /^\*\*[^*]+:\*\*/.test(line.trim()))
+        .length;
+
+    const sparseKinds = new Set([
+      'location',
+      'trader',
+      'suit',
+      'customization',
+      'itemPreset',
+    ]);
     let checkedQuests = 0;
     let checkedAreas = 0;
     let checkedRecipes = 0;
+    let checkedLocations = 0;
+    let checkedTraders = 0;
+    let checkedSuits = 0;
+    let checkedCustomizations = 0;
+    let checkedPresets = 0;
+    let checkedItems = 0;
     for (const snapEntity of snapIndex.getAllEntities()) {
       const liveEntity = liveIndex.get(snapEntity.id);
       if (!liveEntity || liveEntity.kind !== snapEntity.kind) {
@@ -411,11 +453,76 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
           snapEntity.meta
         );
         checkedRecipes++;
+      } else if (snapEntity.kind === 'location') {
+        expect(liveEntity.meta, `location ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedLocations++;
+      } else if (snapEntity.kind === 'trader') {
+        expect(liveEntity.meta, `trader ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedTraders++;
+      } else if (snapEntity.kind === 'suit') {
+        expect(liveEntity.meta, `suit ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedSuits++;
+      } else if (snapEntity.kind === 'customization') {
+        expect(liveEntity.meta, `customization ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedCustomizations++;
+      } else if (snapEntity.kind === 'itemPreset') {
+        expect(liveEntity.meta, `itemPreset ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedPresets++;
+      } else if (snapEntity.kind === 'item') {
+        expect(liveEntity.meta, `item ${snapEntity.id} live/snapshot meta drift`).toEqual(
+          snapEntity.meta
+        );
+        checkedItems++;
       }
+
+      if (
+        sparseKinds.has(liveEntity.kind) ||
+        (liveEntity.kind === 'hideoutRecipe' && liveEntity.name === 'Scav Case Recipe')
+      ) {
+        const lines = countDetailLines(formatHoverMarkdown(liveEntity));
+        expect(lines, `sparse ${liveEntity.kind}:${liveEntity.id} exceeded 4 lines`).toBeLessThanOrEqual(4);
+      } else if (liveEntity.kind === 'item') {
+        const lines = countDetailLines(formatHoverMarkdown(liveEntity));
+        expect(lines, `item ${liveEntity.id} exceeded 9 detail lines`).toBeLessThanOrEqual(9);
+      }
+    }
+
+    // Real ThermalVision & NightVision items must resolve Optic badge identically in live & snapshot
+    const thermalItems = liveIndex
+      .getAllEntities()
+      .filter((e) => e.kind === 'item' && e.parentId === '5d21f59b6dbe99052b54ef83');
+    const nvgItems = liveIndex
+      .getAllEntities()
+      .filter((e) => e.kind === 'item' && e.parentId === '5a2c3a9486f774688b05e574');
+    expect(thermalItems.length).toBeGreaterThan(0);
+    expect(nvgItems.length).toBeGreaterThan(0);
+    for (const t of thermalItems) {
+      expect(t.meta?.['Optic']).toBe('Thermal');
+      expect(snapIndex.get(t.id)?.meta).toEqual(t.meta);
+    }
+    for (const n of nvgItems) {
+      expect(n.meta?.['Optic']).toBe('NVG');
+      expect(snapIndex.get(n.id)?.meta).toEqual(n.meta);
     }
     expect(checkedQuests).toBeGreaterThan(800);
     expect(checkedAreas).toBeGreaterThan(10);
     expect(checkedRecipes).toBeGreaterThan(100);
+    expect(checkedLocations).toBeGreaterThan(10);
+    expect(checkedTraders).toBeGreaterThan(8);
+    expect(checkedSuits).toBeGreaterThan(50);
+    expect(checkedCustomizations).toBeGreaterThan(500);
+    expect(checkedPresets).toBeGreaterThan(200);
+    expect(checkedItems).toBeGreaterThan(4000);
 
     // Structural kinds must never carry hover-stat bloat
     const structuralKinds = new Set(['itemSlot', 'itemPrototype', 'questCondition', 'questVariable']);

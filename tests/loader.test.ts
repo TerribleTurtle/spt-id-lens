@@ -23,6 +23,7 @@ import {
   discoverSptInstalls,
   discoverSptInstallsDetailed,
   formatInstallLabel,
+  formatLocaleDisplayName,
   resolveSptDataPaths,
 } from '../src/core/paths.js';
 import {
@@ -1349,5 +1350,38 @@ describe('Kind-routed raw SPT JSON extraction, virtual URIs & scoped hover actio
       expect(r2.found).toBe(true);
       expect(r2.rawJson).toContain('"Small_Item"');
     }
+  });
+});
+
+describe('Friendly SPT locale display names', () => {
+  it('maps all 20 Tarkov/SPT non-ISO codes and common ISO aliases without mislabeling', () => {
+    expect(formatLocaleDisplayName('en')).toBe('English');
+    expect(formatLocaleDisplayName('ge')).toBe('German');
+    expect(formatLocaleDisplayName('ch')).toBe('Chinese');
+    expect(formatLocaleDisplayName('cz')).toBe('Czech');
+    expect(formatLocaleDisplayName('jp')).toBe('Japanese');
+    expect(formatLocaleDisplayName('kr')).toBe('Korean');
+    expect(formatLocaleDisplayName('po')).toBe('Portuguese');
+    expect(formatLocaleDisplayName('tu')).toBe('Turkish');
+    expect(formatLocaleDisplayName('in')).toBe('Indonesian');
+    expect(formatLocaleDisplayName('es')).toBe('Spanish');
+    expect(formatLocaleDisplayName('es-mx')).toBe('Spanish (Mexico)');
+    expect(formatLocaleDisplayName('ES-MX')).toBe('Spanish (Mexico)');
+    expect(formatLocaleDisplayName('ru')).toBe('Russian');
+    expect(formatLocaleDisplayName('fr')).toBe('French');
+    expect(formatLocaleDisplayName('hu')).toBe('Hungarian');
+    expect(formatLocaleDisplayName('it')).toBe('Italian');
+    expect(formatLocaleDisplayName('pl')).toBe('Polish');
+    expect(formatLocaleDisplayName('ro')).toBe('Romanian');
+    expect(formatLocaleDisplayName('sk')).toBe('Slovak');
+    expect(formatLocaleDisplayName('th')).toBe('Thai');
+    expect(formatLocaleDisplayName('vi')).toBe('Vietnamese');
+    // Standard ISO aliases used in fixtures or community locale packs
+    expect(formatLocaleDisplayName('de')).toBe('German');
+    expect(formatLocaleDisplayName('ja')).toBe('Japanese');
+    expect(formatLocaleDisplayName('zh')).toBe('Chinese');
+    // Unknown / custom locale codes degrade gracefully to undefined
+    expect(formatLocaleDisplayName('custom_mod_lang')).toBeUndefined();
+    expect(formatLocaleDisplayName('')).toBeUndefined();
   });
 });

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import {
   discoverSptInstallsDetailed,
   formatInstallLabel,
+  formatLocaleDisplayName,
   type DiscoveredSptInstall,
 } from '../core/paths.js';
 import { isUncOrDevicePath } from '../core/scanner.js';
@@ -683,17 +684,33 @@ export async function runSelectLocale(
       return;
     }
   } else {
-    const picked = await vscode.window.showQuickPick(
-      locales.map((loc) => ({
-        label: loc,
-        description: loc === currentLocale ? '(active)' : undefined,
-      })),
+    const currentFriendly = formatLocaleDisplayName(currentLocale);
+    const currentDisplay = currentFriendly
+      ? `${currentFriendly} (${currentLocale})`
+      : currentLocale;
+    type LocalePickItem = vscode.QuickPickItem & { code: string };
+    const picked = await vscode.window.showQuickPick<LocalePickItem>(
+      locales.map((loc) => {
+        const friendly = formatLocaleDisplayName(loc);
+        const isActive = loc === currentLocale;
+        return {
+          label: friendly ?? loc,
+          description: friendly
+            ? isActive
+              ? `${loc} · active`
+              : loc
+            : isActive
+              ? '(active)'
+              : undefined,
+          code: loc,
+        };
+      }),
       {
         title: 'SPT ID Lens: Select Locale',
-        placeHolder: `Current locale: ${currentLocale}`,
+        placeHolder: `Current locale: ${currentDisplay}`,
       }
     );
-    chosenLocale = picked?.label;
+    chosenLocale = picked?.code;
   }
 
   if (!chosenLocale) {

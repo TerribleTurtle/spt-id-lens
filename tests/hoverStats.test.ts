@@ -6,10 +6,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CACHE_FORMAT_VERSION } from '../src/core/cache.js';
 import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
 import {
+  buildCustomizationHoverMeta,
   buildHideoutAreaHoverMeta,
   buildHideoutRecipeHoverMeta,
   buildItemHoverMeta,
+  buildItemPresetHoverMeta,
+  buildLocationHoverMeta,
   buildQuestHoverMeta,
+  buildScavCaseHoverMeta,
+  buildSuitHoverMeta,
+  buildTraderHoverMeta,
+  extractStimulatorBuffsFromGlobals,
   formatDurationSeconds,
 } from '../src/core/hoverStats.js';
 import { detectDataSource, resolveSptDataPaths } from '../src/core/paths.js';
@@ -34,8 +41,8 @@ afterEach(() => {
 });
 
 describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
-  it('bumps CACHE_FORMAT_VERSION to 2 for rich hover stats and handbookCategoryId', () => {
-    expect(CACHE_FORMAT_VERSION).toBe(2);
+  it('bumps CACHE_FORMAT_VERSION to 3 for v1.1 hover metadata', () => {
+    expect(CACHE_FORMAT_VERSION).toBe(3);
   });
 
   it('formats durations cleanly across seconds, minutes, and hours', () => {
@@ -353,7 +360,7 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
       Map: 'Customs',
       Requirements: 'Lv 15 · Prereq: Debut',
       Objectives: 2,
-      Rewards: '3,000 XP · +0.02 rep · 1 reward',
+      Rewards: '3,000 XP · +0.02 rep · 1 item',
     });
 
     // IEEE-754 rep cancellation (+0.1 + 0.2 - 0.3) must omit "+0 rep" and coerce string Level
@@ -437,16 +444,28 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
 
     const ammoNode = '5485a8684bdc2da71d8b4567';
     const ammoId = '600000000000000000000001';
+    const stimNode = '5448f3a64bdc2d60728b456a';
+    const medsNode = '543be5664bdc2dd4348b4569';
+    const stimId = '600000000000000000000002';
     const hbCatId = '200000000000000000000001';
     const locId = '300000000000000000000001';
+    const keyId = '600000000000000000000003';
     const questId = '400000000000000000000001';
+    const traderId = '500000000000000000000001';
+    const suitOfferId = '510000000000000000000001';
+    const suiteId = '520000000000000000000001';
+    const custBodyId = '520000000000000000000002';
     const areaId = '700000000000000000000001';
     const recId = '710000000000000000000001';
+    const scavId = '720000000000000000000001';
+    const presetId = '800000000000000000000001';
 
     const ammoProps = {
       Width: 1,
       Height: 1,
       Weight: 0.01,
+      StackMaxSize: 60,
+      CanSellOnRagfair: false,
       Caliber: 'Caliber556x45NATO',
       Damage: 42,
       PenetrationPower: 53,
@@ -455,17 +474,91 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
       buckshotBullets: 8,
       InitialSpeed: 961,
     };
+    const stimProps = {
+      Width: 1,
+      Height: 1,
+      Weight: 0.05,
+      CanSellOnRagfair: false,
+      MaxHpResource: 0,
+      medUseTime: 2,
+      StimulatorBuffs: 'BuffsPropital',
+    };
+    const keyProps = {
+      Width: 1,
+      Height: 1,
+      CanSellOnRagfair: true,
+    };
+    const stimGlobalsConfig = {
+      Health: {
+        Effects: {
+          Stimulator: {
+            Buffs: {
+              BuffsPropital: [
+                { BuffType: 'HealthRate', Value: 1, Duration: 300, SkillName: '' },
+              ],
+            },
+          },
+        },
+      },
+    };
 
     writeFileSync(
       join(db, 'templates', 'items.json'),
       JSON.stringify({
-        [ammoNode]: { _id: ammoNode, _name: 'Ammo', _type: 'Node', _props: {} },
+        [ammoNode]: { _id: ammoNode, _name: 'Ammo', _type: 'Node', _props: { CanSellOnRagfair: false } },
+        [medsNode]: { _id: medsNode, _name: 'Meds', _type: 'Node', _props: {} },
+        [stimNode]: { _id: stimNode, _name: 'Stimulator', _parent: medsNode, _type: 'Node', _props: {} },
         [ammoId]: {
           _id: ammoId,
           _name: 'ammo_m995',
           _parent: ammoNode,
           _type: 'Item',
           _props: ammoProps,
+        },
+        [stimId]: {
+          _id: stimId,
+          _name: 'stim_propital',
+          _parent: stimNode,
+          _type: 'Item',
+          _props: stimProps,
+        },
+        [keyId]: {
+          _id: keyId,
+          _name: 'key_labs',
+          _parent: ammoNode,
+          _type: 'Item',
+          _props: keyProps,
+        },
+      })
+    );
+    writeFileSync(
+      join(db, 'templates', 'customization.json'),
+      JSON.stringify({
+        [suiteId]: {
+          _id: suiteId,
+          _name: 'bear_suite_1',
+          _type: 'Item',
+          _props: { Side: ['Bear'] },
+        },
+        [custBodyId]: {
+          _id: custBodyId,
+          _name: 'top_bear_1',
+          _type: 'Item',
+          _props: { BodyPart: 'Body', Side: ['Usec', 'Bear'] },
+        },
+      })
+    );
+    writeFileSync(
+      join(db, 'globals.json'),
+      JSON.stringify({
+        config: stimGlobalsConfig,
+        ItemPresets: {
+          [presetId]: {
+            _id: presetId,
+            _name: 'M995 Test Preset',
+            _encyclopedia: ammoId,
+            _items: [{ _id: '1', _tpl: ammoId }, { _id: '2', _tpl: keyId }],
+          },
         },
       })
     );
@@ -483,19 +576,59 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
         [`${ammoNode} Name`]: 'Ammo',
         [`${ammoId} Name`]: '5.56x45mm M995',
         [`${ammoId} ShortName`]: 'M995',
+        [`${stimId} Name`]: 'Propital',
+        [`${keyId} Name`]: 'Labs Keycard',
         [hbCatId]: 'Rounds',
         [`${locId} Name`]: 'Customs',
         [`${questId} name`]: 'First Shot',
+        [`${suiteId} Name`]: 'BEAR Voin',
+        [`${custBodyId} Name`]: 'Field Jacket',
         hideout_area_10_name: 'Workbench',
       })
     );
     writeFileSync(
-      join(db, 'traders', '500000000000000000000001', 'base.json'),
-      JSON.stringify({ _id: '500000000000000000000001', nickname: 'Prapor', currency: 'RUB' })
+      join(db, 'traders', traderId, 'base.json'),
+      JSON.stringify({
+        _id: traderId,
+        nickname: 'Prapor',
+        currency: 'RUB',
+        availableInRaid: false,
+        loyaltyLevels: [{ minLevel: 1 }, { minLevel: 15 }, { minLevel: 26 }, { minLevel: 36 }],
+        insurance: { availability: true, min_return_hour: 12, max_return_hour: 20, max_storage_time: 168 },
+        repair: { availability: true, quality: 1.2 },
+      })
+    );
+    writeFileSync(
+      join(db, 'traders', traderId, 'suits.json'),
+      JSON.stringify([
+        {
+          _id: suitOfferId,
+          suiteId,
+          requirements: {
+            profileLevel: 25,
+            loyaltyLevel: 2,
+            standing: 0,
+            questRequirements: [],
+            achievementRequirements: [],
+            itemRequirements: [{ _tpl: keyId, count: 2 }],
+          },
+        },
+      ])
     );
     writeFileSync(
       join(db, 'locations', 'bigmap', 'base.json'),
-      JSON.stringify({ _Id: locId, Name: 'Customs' })
+      JSON.stringify({
+        _Id: locId,
+        Name: 'Customs',
+        EscapeTimeLimit: 35,
+        BotMax: 30,
+        RequiredPlayerLevelMin: 0,
+        RequiredPlayerLevelMax: 20,
+        AccessKeys: [keyId],
+        BossLocationSpawn: [{ BossName: 'pmcBEAR' }, { BossName: 'bossBully' }],
+        exits: [{ Name: 'ZB-1011' }, { Name: 'Crossroads' }],
+        secretExits: [{ Name: 'Smuggler' }],
+      })
     );
     writeFileSync(
       join(db, 'templates', 'quests.json'),
@@ -503,15 +636,20 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
         [questId]: {
           _id: questId,
           name: `${questId} name`,
-          traderId: '500000000000000000000001',
+          traderId,
           type: 'Elimination',
           location: locId,
+          isStoryQuest: true,
           conditions: {
             AvailableForStart: [{ conditionType: 'Level', value: 5 }],
             AvailableForFinish: [{ id: '400000000000000000000002', conditionType: 'Kills' }],
+            Fail: [{ id: '400000000000000000000003', conditionType: 'Fail' }],
           },
           rewards: {
-            Success: [{ type: 'Experience', value: 1500 }],
+            Success: [
+              { type: 'Experience', value: 1500 },
+              { type: 'AssortmentUnlock', value: 1 },
+            ],
           },
         },
       })
@@ -532,7 +670,21 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
             endProduct: ammoId,
             count: 60,
             productionTime: 3600,
+            locked: true,
+            continuous: false,
             requirements: [{ type: 'Area', areaType: 10, requiredLevel: 1 }],
+          },
+        ],
+        scavRecipes: [
+          {
+            _id: scavId,
+            productionTime: 7200,
+            requirements: [{ type: 'Item', templateId: keyId, count: 1 }],
+            endProducts: {
+              Common: { min: 0, max: 0 },
+              Rare: { min: 1, max: 2 },
+              Superrare: { min: 1, max: 1 },
+            },
           },
         ],
       })
@@ -550,13 +702,19 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
               [`${ammoNode} Name`]: 'Ammo',
               [`${ammoId} Name`]: '5.56x45mm M995',
               [`${ammoId} ShortName`]: 'M995',
+              [`${stimId} Name`]: 'Propital',
+              [`${keyId} Name`]: 'Labs Keycard',
               [hbCatId]: 'Rounds',
               [`${locId} Name`]: 'Customs',
               [`${questId} name`]: 'First Shot',
+              [`${suiteId} Name`]: 'BEAR Voin',
+              [`${custBodyId} Name`]: 'Field Jacket',
               hideout_area_10_name: 'Workbench',
             },
             items: {
-              [ammoNode]: { id: ammoNode, name: 'Ammo', type: 'Node', props: {} },
+              [ammoNode]: { id: ammoNode, name: 'Ammo', type: 'Node', canSellOnRagfair: false, props: { CanSellOnRagfair: false } },
+              [medsNode]: { id: medsNode, name: 'Meds', type: 'Node', props: {} },
+              [stimNode]: { id: stimNode, name: 'Stimulator', parentId: medsNode, type: 'Node', props: {} },
               [ammoId]: {
                 id: ammoId,
                 name: 'ammo_m995',
@@ -564,8 +722,33 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
                 type: 'Item',
                 width: 1,
                 height: 1,
+                canSellOnRagfair: false,
                 props: ammoProps,
               },
+              [stimId]: {
+                id: stimId,
+                name: 'stim_propital',
+                parentId: stimNode,
+                type: 'Item',
+                width: 1,
+                height: 1,
+                canSellOnRagfair: false,
+                props: stimProps,
+              },
+              [keyId]: {
+                id: keyId,
+                name: 'key_labs',
+                parentId: ammoNode,
+                type: 'Item',
+                width: 1,
+                height: 1,
+                canSellOnRagfair: true,
+                props: keyProps,
+              },
+            },
+            customization: {
+              [suiteId]: { id: suiteId, name: 'bear_suite_1', type: 'Item', props: { Side: ['Bear'] } },
+              [custBodyId]: { id: custBodyId, name: 'top_bear_1', type: 'Item', props: { BodyPart: 'Body', Side: ['Usec', 'Bear'] } },
             },
             economy: {
               handbookCategories: { [hbCatId]: { id: hbCatId, parentId: null } },
@@ -573,27 +756,68 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
               fleaPrices: { [ammoId]: 2400 },
             },
             traders: {
-              '500000000000000000000001': {
-                id: '500000000000000000000001',
-                base: { nickname: 'Prapor', currency: 'RUB' },
+              [traderId]: {
+                id: traderId,
+                base: {
+                  nickname: 'Prapor',
+                  currency: 'RUB',
+                  availableInRaid: false,
+                  loyaltyLevels: [{ minLevel: 1 }, { minLevel: 15 }, { minLevel: 26 }, { minLevel: 36 }],
+                  insurance: { availability: true, minReturnHour: 12, maxReturnHour: 20, maxStorageTime: 168 },
+                  repair: { availability: true, quality: 1.2 },
+                },
+                suits: [
+                  {
+                    id: suitOfferId,
+                    suiteId,
+                    requirements: {
+                      profileLevel: 25,
+                      loyaltyLevel: 2,
+                      standing: 0,
+                      questRequirements: [],
+                      achievementRequirements: [],
+                      itemRequirements: [{ tpl: keyId, count: 2 }],
+                    },
+                  },
+                ],
               },
             },
             locations: {
-              bigmap: { base: { baseId: locId, rawName: 'Customs' } },
+              bigmap: {
+                base: {
+                  baseId: locId,
+                  rawName: 'Customs',
+                  escapeTimeLimit: 35,
+                  botMax: 30,
+                  requiredPlayerLevelMin: 0,
+                  requiredPlayerLevelMax: 20,
+                  accessKeys: [keyId],
+                },
+                bossSpawns: [{ bossName: 'pmcBEAR' }, { bossName: 'bossBully' }],
+                extracts: {
+                  exits: [{ name: 'ZB-1011' }, { name: 'Crossroads' }],
+                  secretExits: [{ name: 'Smuggler' }],
+                },
+              },
             },
             quests: {
               [questId]: {
                 id: questId,
                 nameLocaleKey: `${questId} name`,
-                traderId: '500000000000000000000001',
+                traderId,
                 type: 'Elimination',
                 location: locId,
+                isStoryQuest: true,
                 conditions: {
                   availableForStart: [{ conditionType: 'Level', value: 5 }],
                   availableForFinish: [{ id: '400000000000000000000002', conditionType: 'Kills' }],
+                  fail: [{ id: '400000000000000000000003', conditionType: 'Fail' }],
                 },
                 rewards: {
-                  success: [{ type: 'Experience', value: 1500 }],
+                  success: [
+                    { type: 'Experience', value: 1500 },
+                    { type: 'AssortmentUnlock', value: 1 },
+                  ],
                 },
               },
             },
@@ -608,7 +832,35 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
                   endProduct: ammoId,
                   count: 60,
                   productionTime: 3600,
+                  locked: true,
+                  continuous: false,
                   requirements: [{ type: 'Area', areaType: 10, requiredLevel: 1 }],
+                },
+              },
+              scavRecipes: {
+                [scavId]: {
+                  id: scavId,
+                  productionTime: 7200,
+                  requirements: [{ type: 'Item', templateId: keyId, count: 1 }],
+                  endProducts: {
+                    Common: { min: 0, max: 0 },
+                    Rare: { min: 1, max: 2 },
+                    Superrare: { min: 1, max: 1 },
+                  },
+                },
+              },
+            },
+            globals: {
+              config: stimGlobalsConfig,
+              itemPresets: {
+                [presetId]: {
+                  id: presetId,
+                  name: 'M995 Test Preset',
+                  encyclopedia: ammoId,
+                  rootTpl: ammoId,
+                  canonicalItems: [
+                    { _tpl: ammoId, children: [{ _tpl: keyId }] },
+                  ],
                 },
               },
             },
@@ -622,15 +874,52 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     const liveIdx = new CompactIndex(loadFromSptData(detectDataSource(dir), liveResolved, 'en'));
     const snapIdx = new CompactIndex(await loadFromSnapshot(detectDataSource(snapPath), 'en'));
 
-    // Exact structured parity across item, quest, hideoutArea, hideoutRecipe + handbookCategoryId
-    for (const id of [ammoId, questId, areaId, recId]) {
+    // Exact structured parity across all v1.1 enriched kinds + handbookCategoryId
+    for (const id of [
+      ammoNode,
+      ammoId,
+      stimId,
+      locId,
+      traderId,
+      suitOfferId,
+      suiteId,
+      custBodyId,
+      questId,
+      areaId,
+      recId,
+      scavId,
+      presetId,
+    ]) {
       const liveE = liveIdx.get(id)!;
       const snapE = snapIdx.get(id)!;
-      expect(liveE).toBeDefined();
-      expect(snapE).toBeDefined();
-      expect(liveE.meta).toEqual(snapE.meta);
-      expect(liveE.handbookCategoryId).toBe(snapE.handbookCategoryId);
+      expect(liveE, `live missing ${id}`).toBeDefined();
+      expect(snapE, `snap missing ${id}`).toBeDefined();
+      expect(liveE.meta, `meta drift for ${id}`).toEqual(snapE.meta);
+      expect(liveE.handbookCategoryId, `handbookCategoryId drift for ${id}`).toBe(
+        snapE.handbookCategoryId
+      );
     }
+
+    // Abstract Node must never receive Flea: Blacklisted
+    expect(liveIdx.get(ammoNode)?.meta?.['Flea']).toBeUndefined();
+    // Flea-blacklisted with & without price + folded Stack size
+    expect(liveIdx.get(ammoId)?.meta?.['Flea']).toBe('2,400 ₽ (blacklisted)');
+    expect(liveIdx.get(ammoId)?.meta?.['Size']).toBe('1×1 · Stack 60');
+    expect(liveIdx.get(stimId)?.meta?.['Flea']).toBe('Blacklisted');
+    expect(String(liveIdx.get(stimId)?.meta?.['Buffs'])).toContain('BuffsPropital');
+    // Sparse kinds enriched cleanly
+    expect(liveIdx.get(locId)?.meta?.['Raid']).toBe('35m · max 30 bots · Lv 0–20');
+    expect(liveIdx.get(locId)?.meta?.['Bosses']).toBe('bossBully');
+    expect(liveIdx.get(traderId)?.meta?.['Loyalty']).toBe('4 tiers (Lv 1–36) · 1 suit');
+    expect(liveIdx.get(traderId)?.meta?.['Services']).toBe('Insurance 12–20h (168h hold) · Repair Q 1.2');
+    expect(liveIdx.get(suitOfferId)?.meta?.['Unlock']).toBe('Lv 25 · LL 2');
+    expect(liveIdx.get(suiteId)?.meta?.['Details']).toBe('Bear');
+    expect(liveIdx.get(suiteId)?.meta?.['Unlock']).toBe('Lv 25 · LL 2');
+    expect(liveIdx.get(custBodyId)?.meta?.['Details']).toBe('Body · Bear, Usec');
+    expect(liveIdx.get(scavId)?.meta?.['Cost']).toBe('1 × Labs Keycard');
+    expect(liveIdx.get(presetId)?.meta?.['Build']).toBe('2 parts · Default');
+    expect(liveIdx.get(questId)?.meta?.['Flags']).toBe('Story · Can fail');
+    expect(liveIdx.get(recId)?.meta?.['Flags']).toBe('Locked');
 
     expect(liveIdx.get(ammoId)?.handbookCategoryId).toBe(hbCatId);
     expect(liveIdx.get(recId)?.meta?.['Count']).toBe(60);
@@ -680,5 +969,558 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
     // String-encoded productionTime parses cleanly for live/snapshot parity
     const strRecipeMeta = buildHideoutRecipeHoverMeta({ productionTime: '3600' });
     expect(strRecipeMeta['Craft Time']).toBe('1h');
+  });
+
+  it('extracts v1.1 item stats (stims, grenades, optics, armor zones, filtered containers, sparse flags) within <= 9 lines', () => {
+    const medsNode = '543be5664bdc2dd4348b4569';
+    const stimNode = '5448f3a64bdc2d60728b456a';
+    const foodNode = '543be6674bdc2df1348b4569';
+    const grenadeNode = '543be6564bdc2df4348b4568';
+    const modNode = '5448fe124bdc2da5018b4567';
+    const sightNode = '5448fe7a4bdc2d6f028b456b';
+    const opticNode = '55818ae44bdc2dde698b456c';
+    const ironNode = '55818ac54bdc2d5b648b456e';
+    const thermalNode = '5d21f59b6dbe99052b54ef83';
+    const nvgNode = '5a2c3a9486f774688b05e574';
+    const ammoNode = '5485a8684bdc2da71d8b4567';
+    const rootItemNode = '54009119af1c881c07000029';
+
+    const parentById = new Map<string, string>([
+      [stimNode, medsNode],
+      [sightNode, modNode],
+      [opticNode, sightNode],
+      [ironNode, sightNode],
+      [thermalNode, sightNode],
+      [nvgNode, sightNode],
+      ['ee0000000000000000000001', stimNode],
+      ['ee0000000000000000000002', foodNode],
+      ['ee0000000000000000000003', grenadeNode],
+      ['ee0000000000000000000004', grenadeNode],
+      ['ee0000000000000000000005', grenadeNode],
+      ['ee0000000000000000000006', opticNode],
+      ['ee0000000000000000000007', ironNode],
+      ['ee0000000000000000000008', thermalNode],
+      ['ee0000000000000000000012', nvgNode],
+      ['ee0000000000000000000009', rootItemNode],
+      ['ee0000000000000000000010', rootItemNode],
+      ['ee0000000000000000000011', rootItemNode],
+    ]);
+
+    const nameById = new Map<string, string>([
+      [ammoNode, 'Ammo'],
+      [medsNode, 'Meds'],
+      [rootItemNode, 'Item'],
+    ]);
+
+    const stimBuffs = extractStimulatorBuffsFromGlobals({
+      config: {
+        Health: {
+          Effects: {
+            Stimulator: {
+              Buffs: {
+                BuffsPropital: [
+                  { BuffType: 'HealthRate', Value: 1, Duration: 300, SkillName: '' },
+                  { BuffType: 'SkillRate', Value: 20, Duration: 300, SkillName: 'Metabolism' },
+                  { BuffType: 'SkillRate', Value: 20, Duration: 300, SkillName: 'Health' },
+                  { BuffType: 'SkillRate', Value: 20, Duration: 300, SkillName: 'Vitality' },
+                ],
+                Buffs_knife: [
+                  { BuffType: 'Pain', Value: 0, Duration: 60, SkillName: '' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+
+    // Stimulator injector + food/drink with StimulatorBuffs
+    const propitalMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000001',
+      props: { MaxHpResource: 0, medUseTime: 2, StimulatorBuffs: 'BuffsPropital', Weight: 0.05 },
+      parentById,
+      propsById: new Map(),
+      nameById,
+      stimulatorBuffsByKey: stimBuffs,
+    });
+    expect(propitalMeta['Med']).toBe('2s use');
+    expect(String(propitalMeta['Buffs'])).toContain('BuffsPropital');
+    expect(String(propitalMeta['Buffs'])).toContain('Health +1/s');
+    expect(String(propitalMeta['Buffs'])).toContain('Metabolism +20');
+    expect(String(propitalMeta['Buffs'])).toContain('+1');
+    expect(stimBuffs.get('Buffs_knife')).toBe('Buffs_knife (Pain)');
+
+    const moonshineMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000002',
+      props: { MaxResource: 1, foodUseTime: 6, StimulatorBuffs: 'BuffsCustomUnlisted' },
+      parentById,
+      propsById: new Map(),
+      nameById,
+      stimulatorBuffsByKey: stimBuffs,
+    });
+    expect(moonshineMeta['Buffs']).toBe('BuffsCustomUnlisted');
+
+    // Grenades: impact frag, flash, smoke
+    const rgnMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000003',
+      props: {
+        ThrowType: 'frag_grenade',
+        ExplDelay: 3,
+        MinTimeToContactExplode: 0.3,
+        FragmentsCount: 75,
+        MinExplosionDistance: 2,
+        MaxExplosionDistance: 5,
+        ContusionDistance: 13,
+      },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(rgnMeta['Grenade']).toBe('Frag · Impact 0.3s (3s fuse)');
+    expect(rgnMeta['Blast']).toBe('75 frags · 2–5m');
+
+    const zaryaMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000004',
+      props: {
+        ThrowType: 'flash_grenade',
+        ExplDelay: 2,
+        MinTimeToContactExplode: -1,
+        FragmentsCount: 0,
+        ContusionDistance: 10,
+      },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(zaryaMeta['Grenade']).toBe('Flash · 2s fuse');
+    expect(zaryaMeta['Blast']).toBe('10m stun');
+
+    const smokeMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000005',
+      props: {
+        ThrowType: 'smoke_grenade',
+        ExplDelay: 1,
+        MinTimeToContactExplode: -1,
+        EmitTime: 90,
+      },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(smokeMeta['Grenade']).toBe('Smoke · 1s fuse · 90s cloud');
+    expect(smokeMeta['Blast']).toBeUndefined();
+
+    // Optics: magnified scope keeps Mod Stats AND adds Optic; 1x iron sight suppresses Optic; thermal emits Optic
+    const scopeMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000006',
+      props: { Ergonomics: -4, Zooms: [[4, 1], [1]], SightingRange: 800 },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(scopeMeta['Mod Stats']).toBe('Ergo -4');
+    expect(scopeMeta['Optic']).toBe('1–4x · 800m');
+
+    const ironMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000007',
+      props: { Ergonomics: 1, Zooms: [[1]], SightingRange: 300 },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(ironMeta['Mod Stats']).toBe('Ergo +1');
+    expect(ironMeta['Optic']).toBeUndefined();
+
+    const thermalMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000008',
+      props: { Zooms: [[1]], SightingRange: 0 },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(thermalMeta['Optic']).toBe('Thermal');
+
+    const nvgMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000012',
+      props: { Zooms: [[1]], SightingRange: 0 },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(nvgMeta['Optic']).toBe('NVG');
+
+    // Armor zones folded into Armor line (direct plate + slot-based helmet)
+    const plateWithZones = buildItemHoverMeta({
+      id: 'ee0000000000000000000009',
+      props: {
+        armorClass: '6',
+        MaxDurability: 60,
+        ArmorMaterial: 'Ceramic',
+        armorPlateColliders: ['Plate_Granit_SAPI_chest', 'Plate_Granit_SAPI_back'],
+        BlocksEarpiece: true,
+        RarityPvE: 'Superrare',
+      },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(plateWithZones['Armor']).toBe('Class 6 · Dur 60 · Ceramic · Back, Chest');
+    expect(plateWithZones['BlocksEarpiece']).toBeUndefined();
+    expect(plateWithZones['Rarity']).toBeUndefined();
+
+    // Filtered container folds into Capacity; universal root-item container stays unfiltered
+    const ammoCaseMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000010',
+      props: {
+        Grids: [
+          {
+            _props: {
+              cellsH: 7,
+              cellsV: 7,
+              filters: [{ Filter: [ammoNode], ExcludedFilter: [] }],
+            },
+          },
+        ],
+      },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(ammoCaseMeta['Capacity']).toBe('49 slots (1 grid · filtered: Ammo)');
+
+    const normalBagMeta = buildItemHoverMeta({
+      id: 'ee0000000000000000000011',
+      props: {
+        Grids: [
+          {
+            _props: {
+              cellsH: 5,
+              cellsV: 6,
+              filters: [{ Filter: [rootItemNode], ExcludedFilter: ['59fb042886f7746c5005a7b2'] }],
+            },
+          },
+        ],
+        IsSpecialSlotOnly: true,
+        IsUnremovable: true,
+        InsuranceDisabled: true,
+        DiscardLimit: 0,
+      },
+      parentById,
+      propsById: new Map(),
+      nameById,
+    });
+    expect(normalBagMeta['Capacity']).toBe('30 slots (1 grid)');
+    expect(normalBagMeta['Flags']).toBe('Special slot only · Unremovable');
+  });
+
+  it('extracts quest flags + split reward unlocks and hideout recipe flags cleanly', () => {
+    const qMeta = buildQuestHoverMeta({
+      rawQuest: {
+        location: 'any',
+        isStoryQuest: true,
+        restartable: true,
+        secretQuest: true,
+        side: 'Pmc',
+        conditions: {
+          AvailableForStart: [],
+          AvailableForFinish: [{ id: '1' }],
+          Fail: [{ id: 'f1' }],
+        },
+        rewards: {
+          Success: [
+            { type: 'Experience', value: 5000 },
+            { type: 'Item', value: 1 },
+            { type: 'Item', value: 1 },
+            { type: 'AssortmentUnlock', value: 1 },
+            { type: 'ProductionScheme', value: 1 },
+            { type: 'TraderUnlock', value: 1 },
+            { type: 'LocationUnlock', value: 1 },
+          ],
+        },
+      },
+      resolveLocationName: () => undefined,
+      resolveQuestName: () => undefined,
+    });
+    expect(qMeta['Rewards']).toBe(
+      '5,000 XP · 2 items · 1 offer unlock · 1 craft unlock · 1 trader unlock · 1 map unlock'
+    );
+    expect(qMeta['Flags']).toBe('Story · Can fail · Restartable');
+    expect(qMeta['Side']).toBeUndefined();
+
+    const lockedCraft = buildHideoutRecipeHoverMeta({
+      productionTime: 1800,
+      locked: true,
+      continuous: true,
+      requirements: [],
+    });
+    expect(lockedCraft['Flags']).toBe('Locked · Continuous');
+
+    const normalCraft = buildHideoutRecipeHoverMeta({
+      productionTime: 1800,
+      locked: false,
+      continuous: false,
+      requirements: [],
+    });
+    expect(normalCraft['Flags']).toBeUndefined();
+  });
+
+  it('builds compact <= 4 line hover metadata for locations, traders, scav case, suits, customizations, and presets', () => {
+    const countDetailLines = (md: string): number =>
+      md
+        .split('\n')
+        .filter((line) => /^\*\*[^*]+:\*\*/.test(line.trim()))
+        .length;
+
+    // Locations: live vs snapshot parity, boss filtering, non-default level cap, no Insurance
+    const liveLoc = buildLocationHoverMeta({
+      mapKey: 'laboratory',
+      base: {
+        EscapeTimeLimit: 30,
+        BotMax: 25,
+        RequiredPlayerLevelMin: 0,
+        RequiredPlayerLevelMax: 20,
+        Insurance: false,
+        AccessKeys: ['5c94bbff86f7747ee735c08f'],
+        BossLocationSpawn: [
+          { BossName: 'pmcBEAR' },
+          { BossName: 'pmcUSEC' },
+          { BossName: 'bossKnight' },
+          { BossName: 'sectantPriest' },
+          { BossName: 'bossKnight' },
+        ],
+        exits: [{ Name: 'A' }, { Name: 'B' }],
+        secretExits: [{ Name: 'S1' }],
+      },
+      resolveItemName: (id) =>
+        id === '5c94bbff86f7747ee735c08f' ? 'Labs access keycard' : undefined,
+    });
+    const snapLoc = buildLocationHoverMeta({
+      mapKey: 'laboratory',
+      base: {
+        escapeTimeLimit: 30,
+        botMax: 25,
+        requiredPlayerLevelMin: 0,
+        requiredPlayerLevelMax: 20,
+        insurance: false,
+        accessKeys: ['5c94bbff86f7747ee735c08f'],
+      },
+      bossSpawns: [
+        { bossName: 'pmcBEAR' },
+        { bossName: 'bossKnight' },
+        { bossName: 'sectantPriest' },
+      ],
+      exits: [{ name: 'A' }, { name: 'B' }],
+      secretExits: [{ name: 'S1' }],
+      resolveItemName: (id) =>
+        id === '5c94bbff86f7747ee735c08f' ? 'Labs access keycard' : undefined,
+    });
+    expect(liveLoc).toEqual(snapLoc);
+    expect(liveLoc).toEqual({
+      MapKey: 'laboratory',
+      Raid: '30m · max 25 bots · Lv 0–20',
+      Extracts: '2 (+1 secret) · Key: Labs access keycard',
+      Bosses: 'bossKnight, sectantPriest',
+    });
+    expect(
+      countDetailLines(
+        formatHoverMarkdown({
+          id: '5b0fc42d86f7744a585f9105',
+          kind: 'location',
+          name: 'The Lab',
+          meta: liveLoc,
+        })
+      )
+    ).toBeLessThanOrEqual(4);
+
+    // Traders: live snake_case vs snapshot camelCase parity
+    const liveTrader = buildTraderHoverMeta({
+      base: {
+        currency: 'RUB',
+        availableInRaid: false,
+        loyaltyLevels: [
+          { minLevel: 1 },
+          { minLevel: 15 },
+          { minLevel: 26 },
+          { minLevel: 36 },
+        ],
+        insurance: {
+          availability: true,
+          min_return_hour: 12,
+          max_return_hour: 20,
+          max_storage_time: 168,
+        },
+        repair: { availability: true, quality: 1.2 },
+      },
+      uniqueSuitCount: 109,
+    });
+    const snapTrader = buildTraderHoverMeta({
+      base: {
+        currency: 'RUB',
+        availableInRaid: false,
+        loyaltyLevels: [
+          { minLevel: 1 },
+          { minLevel: 15 },
+          { minLevel: 26 },
+          { minLevel: 36 },
+        ],
+        insurance: {
+          availability: true,
+          minReturnHour: 12,
+          maxReturnHour: 20,
+          maxStorageTime: 168,
+        },
+        repair: { availability: true, quality: 1.2 },
+      },
+      uniqueSuitCount: 109,
+    });
+    expect(liveTrader).toEqual(snapTrader);
+    expect(liveTrader).toEqual({
+      Currency: 'RUB',
+      Loyalty: '4 tiers (Lv 1–36) · 109 suits',
+      Services: 'Insurance 12–20h (168h hold) · Repair Q 1.2',
+    });
+    expect(
+      countDetailLines(
+        formatHoverMarkdown({
+          id: '54cb50c76803fa8b248b4571',
+          kind: 'trader',
+          name: 'Prapor',
+          meta: liveTrader,
+        })
+      )
+    ).toBeLessThanOrEqual(4);
+
+    // Scav Case
+    const scavMeta = buildScavCaseHoverMeta({
+      rawRecipe: {
+        productionTime: 16800,
+        requirements: [{ type: 'Item', templateId: '5d1b376e86f774252519444e', count: 1 }],
+        endProducts: {
+          Common: { min: 0, max: 0 },
+          Rare: { min: 1, max: 1 },
+          Superrare: { min: 3, max: 5 },
+        },
+      },
+      resolveItemName: (id) => (id === '5d1b376e86f774252519444e' ? 'Moonshine' : undefined),
+    });
+    expect(scavMeta).toEqual({
+      Cost: '1 × Moonshine',
+      Duration: '4h 40m',
+      Yields: 'Rare 1 · Superrare 3–5',
+    });
+    expect(
+      countDetailLines(
+        formatHoverMarkdown({
+          id: '6271093e621b0a76055cd61e',
+          kind: 'hideoutRecipe',
+          name: 'Scav Case Recipe',
+          meta: scavMeta,
+        })
+      )
+    ).toBeLessThanOrEqual(4);
+
+    // Suits: live _tpl vs snapshot tpl
+    const liveSuit = buildSuitHoverMeta({
+      rawSuit: {
+        requirements: {
+          profileLevel: 40,
+          loyaltyLevel: 3,
+          standing: 0.6,
+          prestigeLevel: 1,
+          questRequirements: ['400000000000000000000001'],
+          achievementRequirements: [],
+          itemRequirements: [{ _tpl: '5449016a4bdc2d6f028b456f', count: 1800000 }],
+        },
+      },
+      resolveItemName: (id) => (id === '5449016a4bdc2d6f028b456f' ? 'Roubles' : undefined),
+    });
+    const snapSuit = buildSuitHoverMeta({
+      rawSuit: {
+        requirements: {
+          profileLevel: 40,
+          loyaltyLevel: 3,
+          standing: 0.6,
+          prestigeLevel: 1,
+          questRequirements: ['400000000000000000000001'],
+          achievementRequirements: [],
+          itemRequirements: [{ tpl: '5449016a4bdc2d6f028b456f', count: 1800000 }],
+        },
+      },
+      resolveItemName: (id) => (id === '5449016a4bdc2d6f028b456f' ? 'Roubles' : undefined),
+    });
+    expect(liveSuit).toEqual(snapSuit);
+    expect(liveSuit).toEqual({
+      Unlock: 'Lv 40 · LL 3 · Rep 0.6 · 1 quest · Prestige 1',
+      Cost: '1,800,000 × Roubles',
+    });
+    expect(
+      countDetailLines(
+        formatHoverMarkdown({
+          id: '5d1f65e586f7744bce0ef714',
+          kind: 'suit',
+          name: 'BEAR Voin (offer)',
+          parentId: '5ac3b934156ae10c4430e83c',
+          parentName: 'Ragman',
+          meta: liveSuit,
+        })
+      )
+    ).toBeLessThanOrEqual(4);
+
+    // Customizations: BodyPart + sorted Side, no Prefab path
+    const custMeta = buildCustomizationHoverMeta({
+      props: {
+        BodyPart: 'Body',
+        Side: ['Usec', 'Bear'],
+        Prefab: { path: 'assets/content/characters/character/prefabs/top_bear.bundle' },
+      },
+      mergedSuitMeta: liveSuit,
+    });
+    expect(custMeta).toEqual({
+      Details: 'Body · Bear, Usec',
+      Unlock: 'Lv 40 · LL 3 · Rep 0.6 · 1 quest · Prestige 1',
+      Cost: '1,800,000 × Roubles',
+    });
+    expect(
+      countDetailLines(
+        formatHoverMarkdown({
+          id: '5d1f566d86f7744bcd13459a',
+          kind: 'customization',
+          name: 'BEAR Black Lynx',
+          parentId: '5cc0868e14c02e000c6bea68',
+          parentName: 'Body',
+          meta: custMeta,
+        })
+      )
+    ).toBeLessThanOrEqual(4);
+
+    // Item Presets: live flat _items vs snapshot nested canonicalItems
+    const livePreset = buildItemPresetHoverMeta({
+      rawPreset: {
+        _encyclopedia: '5644bd2b4bdc2d3b4c8b4572',
+        _items: [{ _tpl: 'a' }, { _tpl: 'b' }, { _tpl: 'c' }],
+      },
+    });
+    const snapPreset = buildItemPresetHoverMeta({
+      rawPreset: {
+        encyclopedia: '5644bd2b4bdc2d3b4c8b4572',
+        canonicalItems: [
+          { _tpl: 'a', children: [{ _tpl: 'b', children: [{ _tpl: 'c' }] }] },
+        ],
+      },
+    });
+    expect(livePreset).toEqual(snapPreset);
+    expect(livePreset).toEqual({ Build: '3 parts · Default' });
+    expect(
+      countDetailLines(
+        formatHoverMarkdown({
+          id: '5841474424597759ba49be91',
+          kind: 'itemPreset',
+          name: 'AK-74N',
+          parentId: '5644bd2b4bdc2d3b4c8b4572',
+          parentName: 'AK-74N',
+          meta: livePreset,
+        })
+      )
+    ).toBeLessThanOrEqual(4);
   });
 });

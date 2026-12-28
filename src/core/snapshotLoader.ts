@@ -12,11 +12,19 @@ import {
   resolveLocaleText,
 } from './catalogHelpers.js';
 import {
+  buildCustomizationHoverMeta,
   buildHideoutAreaHoverMeta,
   buildHideoutRecipeHoverMeta,
   buildItemHoverMeta,
+  buildItemPresetHoverMeta,
+  buildLocationHoverMeta,
   buildQuestHoverMeta,
+  buildScavCaseHoverMeta,
+  buildSuitHoverMeta,
+  buildTraderHoverMeta,
+  extractStimulatorBuffsFromGlobals,
   parseFiniteNumber,
+  type HoverMeta,
 } from './hoverStats.js';
 import {
   getArray,
@@ -223,6 +231,7 @@ export async function loadFromSnapshot(
     width?: number;
     height?: number;
     questItem?: boolean;
+    canSellOnRagfair?: boolean;
     props?: JsonRecord;
   }> = [];
 
@@ -247,6 +256,8 @@ export async function loadFromSnapshot(
       width: getNumber(rawVal, 'width'),
       height: getNumber(rawVal, 'height'),
       questItem: rawVal['questItem'] === true,
+      canSellOnRagfair:
+        typeof rawVal['canSellOnRagfair'] === 'boolean' ? rawVal['canSellOnRagfair'] : undefined,
       props,
     });
 
@@ -315,6 +326,10 @@ export async function loadFromSnapshot(
 
   // --- Priority 2 & 5: Traders & Suits ---
   const traderNames = new Map<string, string>();
+  const suitMetaBySuiteId = new Map<string, HoverMeta>();
+  const resolveLocaleItemName = (id: string): string | undefined =>
+    resolveLocaleText(localeMap, `${id} Name`);
+  const ordinalCompare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   const tradersRaw = getRecord(parsed, 'traders');
   if (tradersRaw) {
     for (const [rawKey, rawVal] of Object.entries(tradersRaw)) {
@@ -331,20 +346,10 @@ export async function loadFromSnapshot(
         resolveLocaleText(localeMap, `${traderId} Nickname`) ?? rawNick ?? traderId;
       traderNames.set(traderId, traderName);
 
-      const meta: Record<string, string | number | boolean> = {};
-      const currency = base ? getNonEmptyString(base, 'currency') : undefined;
-      if (currency) {
-        meta['Currency'] = currency;
-      }
-      builder.set({
-        id: traderId,
-        kind: 'trader',
-        name: traderName,
-        source: 'vanilla',
-        meta: Object.keys(meta).length > 0 ? meta : undefined,
-      });
-
       const suits = getArray(rawVal, 'suits');
+      const uniqueSuiteIds = new Set<string>();
+      const validSuits: Array<{ suiteId: string; offerId: string | null; raw: JsonRecord }> = [];
+      const fallbackOfferOnlySuits: Array<{ offerId: string; raw: JsonRecord }> = [];
       if (suits) {
         for (const suit of suits) {
           if (!isRecord(suit)) {
@@ -353,36 +358,76 @@ export async function loadFromSnapshot(
           const suiteId = normalizeMongoId(suit['suiteId']);
           const offerId = normalizeMongoId(suit['id']);
           if (suiteId) {
-            const suitName = resolveLocaleText(localeMap, `${suiteId} Name`) ?? suiteId;
-            builder.set({
-              id: suiteId,
-              kind: 'suit',
-              name: suitName,
-              parentId: traderId,
-              parentName: traderName,
-              source: 'vanilla',
-            });
-            if (offerId && offerId !== suiteId) {
-              builder.tryAdd({
-                id: offerId,
-                kind: 'suit',
-                name: `${suitName} (offer)`,
-                parentId: traderId,
-                parentName: traderName,
-                source: 'vanilla',
-              });
-            }
+            uniqueSuiteIds.add(suiteId);
+            validSuits.push({ suiteId, offerId, raw: suit });
           } else if (offerId) {
-            builder.tryAdd({
-              id: offerId,
-              kind: 'suit',
-              name: resolveLocaleText(localeMap, `${offerId} Name`) ?? offerId,
-              parentId: traderId,
-              parentName: traderName,
-              source: 'vanilla',
-            });
+            fallbackOfferOnlySuits.push({ offerId, raw: suit });
           }
         }
+      }
+      validSuits.sort(
+        (a, b) =>
+          ordinalCompare(a.suiteId, b.suiteId) ||
+          ordinalCompare(a.offerId ?? '', b.offerId ?? '')
+      );
+
+      const traderMeta = buildTraderHoverMeta({
+        base,
+        uniqueSuitCount: uniqueSuiteIds.size,
+      });
+      builder.set({
+        id: traderId,
+        kind: 'trader',
+        name: traderName,
+        source: 'vanilla',
+        meta: Object.keys(traderMeta).length > 0 ? traderMeta : undefined,
+      });
+
+      for (const { suiteId, offerId, raw: suit } of validSuits) {
+        const suitName = resolveLocaleText(localeMap, `${suiteId} Name`) ?? suiteId;
+        const suitMeta = buildSuitHoverMeta({
+          rawSuit: suit,
+          resolveItemName: resolveLocaleItemName,
+        });
+        const optSuitMeta = Object.keys(suitMeta).length > 0 ? suitMeta : undefined;
+        if (optSuitMeta && !suitMetaBySuiteId.has(suiteId)) {
+          suitMetaBySuiteId.set(suiteId, optSuitMeta);
+        }
+        builder.set({
+          id: suiteId,
+          kind: 'suit',
+          name: suitName,
+          parentId: traderId,
+          parentName: traderName,
+          source: 'vanilla',
+          meta: suitMetaBySuiteId.get(suiteId),
+        });
+        if (offerId && offerId !== suiteId) {
+          builder.tryAdd({
+            id: offerId,
+            kind: 'suit',
+            name: `${suitName} (offer)`,
+            parentId: traderId,
+            parentName: traderName,
+            source: 'vanilla',
+            meta: optSuitMeta,
+          });
+        }
+      }
+      for (const { offerId, raw: suit } of fallbackOfferOnlySuits) {
+        const suitMeta = buildSuitHoverMeta({
+          rawSuit: suit,
+          resolveItemName: resolveLocaleItemName,
+        });
+        builder.tryAdd({
+          id: offerId,
+          kind: 'suit',
+          name: resolveLocaleText(localeMap, `${offerId} Name`) ?? offerId,
+          parentId: traderId,
+          parentName: traderName,
+          source: 'vanilla',
+          meta: Object.keys(suitMeta).length > 0 ? suitMeta : undefined,
+        });
       }
     }
   }
@@ -409,22 +454,39 @@ export async function loadFromSnapshot(
   const locationNames = new Map<string, string>();
   const locationsRaw = getRecord(parsed, 'locations');
   if (locationsRaw) {
-    const rawLocs: Array<{ id: string; mapKey: string; baseName: string }> = [];
+    const rawLocs: Array<{
+      id: string;
+      mapKey: string;
+      baseName: string;
+      base: JsonRecord;
+      bossSpawns?: readonly unknown[];
+      exits?: readonly unknown[];
+      secretExits?: readonly unknown[];
+    }> = [];
     for (const [mapKey, rawVal] of Object.entries(locationsRaw)) {
       if (!isRecord(rawVal)) {
         continue;
       }
       const base = getRecord(rawVal, 'base');
       const baseId = base ? normalizeMongoId(base['baseId']) : null;
-      if (!baseId) {
+      if (!base || !baseId) {
         continue;
       }
       const baseName =
         resolveLocaleText(localeMap, `${baseId} Name`) ??
-        (base ? getNonEmptyString(base, 'rawName') : undefined) ??
-        (base ? getNonEmptyString(base, 'id') : undefined) ??
+        getNonEmptyString(base, 'rawName') ??
+        getNonEmptyString(base, 'id') ??
         mapKey;
-      rawLocs.push({ id: baseId, mapKey, baseName });
+      const extracts = getRecord(rawVal, 'extracts');
+      rawLocs.push({
+        id: baseId,
+        mapKey,
+        baseName,
+        base,
+        bossSpawns: getArray(rawVal, 'bossSpawns'),
+        exits: extracts ? getArray(extracts, 'exits') : undefined,
+        secretExits: extracts ? getArray(extracts, 'secretExits') : undefined,
+      });
     }
     const disambiguated = disambiguateLocationNames(rawLocs);
     for (const loc of rawLocs) {
@@ -435,7 +497,14 @@ export async function loadFromSnapshot(
         kind: 'location',
         name: displayName,
         source: 'vanilla',
-        meta: { MapKey: loc.mapKey },
+        meta: buildLocationHoverMeta({
+          mapKey: loc.mapKey,
+          base: loc.base,
+          bossSpawns: loc.bossSpawns,
+          exits: loc.exits,
+          secretExits: loc.secretExits,
+          resolveItemName: resolveLocaleItemName,
+        }),
       });
     }
   }
@@ -622,11 +691,18 @@ export async function loadFromSnapshot(
         if (!scavId) {
           continue;
         }
+        const scavMeta = isRecord(rawVal)
+          ? buildScavCaseHoverMeta({
+              rawRecipe: rawVal,
+              resolveItemName: resolveLocaleItemName,
+            })
+          : {};
         builder.set({
           id: scavId,
           kind: 'hideoutRecipe',
           name: 'Scav Case Recipe',
           source: 'vanilla',
+          meta: Object.keys(scavMeta).length > 0 ? scavMeta : undefined,
         });
       }
     }
@@ -677,6 +753,7 @@ export async function loadFromSnapshot(
         (rootTpl ? `${itemDisplayName(rootTpl)} preset` : undefined) ??
         (encTpl ? `${itemDisplayName(encTpl)} preset` : undefined) ??
         presetId;
+      const presetMeta = buildItemPresetHoverMeta({ rawPreset: rawVal });
       builder.set({
         id: presetId,
         kind: 'itemPreset',
@@ -685,6 +762,7 @@ export async function loadFromSnapshot(
         parentId: rootTpl ?? encTpl,
         parentName: rootTpl ? itemDisplayName(rootTpl) : undefined,
         source: 'vanilla',
+        meta: Object.keys(presetMeta).length > 0 ? presetMeta : undefined,
       });
     }
   }
@@ -697,6 +775,13 @@ export async function loadFromSnapshot(
       cust.rawName ??
       (cust.props ? getNonEmptyString(cust.props, 'Name') : undefined) ??
       cust.id;
+    const custMeta =
+      kind === 'customization'
+        ? buildCustomizationHoverMeta({
+            props: cust.props,
+            mergedSuitMeta: suitMetaBySuiteId.get(cust.id),
+          })
+        : {};
     builder.set({
       id: cust.id,
       kind,
@@ -704,10 +789,12 @@ export async function loadFromSnapshot(
       shortName: resolveLocaleText(localeMap, `${cust.id} ShortName`),
       parentId: cust.parentId,
       source: 'vanilla',
+      meta: Object.keys(custMeta).length > 0 ? custMeta : undefined,
     });
   }
 
   // --- Priority 7 (highest): Items / Nodes ---
+  const stimulatorBuffsByKey = extractStimulatorBuffsFromGlobals(globalsRaw);
   const parentNameLookup = new Map<string, string>();
   const parentById = new Map<string, string>();
   const propsById = new Map<string, JsonRecord>();
@@ -736,14 +823,26 @@ export async function loadFromSnapshot(
     if (hbPrice !== undefined) {
       meta['Handbook'] = `${hbPrice.toLocaleString('en-US')} ₽`;
     }
+    const fleaBlacklisted =
+      kind === 'item' &&
+      (item.canSellOnRagfair === false || item.props?.['CanSellOnRagfair'] === false);
     const fleaPrice = fleaPriceByItem.get(item.id);
     if (fleaPrice !== undefined) {
-      meta['Flea'] = `${fleaPrice.toLocaleString('en-US')} ₽`;
+      meta['Flea'] = fleaBlacklisted
+        ? `${fleaPrice.toLocaleString('en-US')} ₽ (blacklisted)`
+        : `${fleaPrice.toLocaleString('en-US')} ₽`;
+    } else if (fleaBlacklisted) {
+      meta['Flea'] = 'Blacklisted';
     }
     const w = item.width ?? (item.props ? getNumber(item.props, 'Width') : undefined);
     const h = item.height ?? (item.props ? getNumber(item.props, 'Height') : undefined);
+    const stackMax =
+      kind === 'item' && item.props ? parseFiniteNumber(item.props['StackMaxSize']) : undefined;
     if (w !== undefined && h !== undefined) {
-      meta['Size'] = `${w}×${h}`;
+      meta['Size'] =
+        stackMax !== undefined && stackMax > 1
+          ? `${w}×${h} · Stack ${Math.trunc(stackMax).toLocaleString('en-US')}`
+          : `${w}×${h}`;
     }
     if (item.questItem) {
       meta['QuestItem'] = true;
@@ -757,6 +856,7 @@ export async function loadFromSnapshot(
           parentById,
           propsById,
           nameById: parentNameLookup,
+          stimulatorBuffsByKey,
         })
       );
     }

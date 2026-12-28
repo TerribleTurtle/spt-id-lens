@@ -12,11 +12,19 @@ import {
   resolveLocaleText,
 } from './catalogHelpers.js';
 import {
+  buildCustomizationHoverMeta,
   buildHideoutAreaHoverMeta,
   buildHideoutRecipeHoverMeta,
   buildItemHoverMeta,
+  buildItemPresetHoverMeta,
+  buildLocationHoverMeta,
   buildQuestHoverMeta,
+  buildScavCaseHoverMeta,
+  buildSuitHoverMeta,
+  buildTraderHoverMeta,
+  extractStimulatorBuffsFromGlobals,
   parseFiniteNumber,
+  type HoverMeta,
 } from './hoverStats.js';
 import {
   getArray,
@@ -487,6 +495,9 @@ export function loadFromSptData(
 
   // --- Traders & Suits (Priority 2 & 5) ---
   const traderNames = new Map<string, string>();
+  const suitMetaBySuiteId = new Map<string, HoverMeta>();
+  const resolveLocaleItemName = (id: string): string | undefined =>
+    resolveLocaleText(localeMap, `${id} Name`);
   const tradersDir = join(db, 'traders');
   if (existsSync(tradersDir)) {
     let dirs: import('node:fs').Dirent[] = [];
@@ -511,22 +522,12 @@ export function loadFromSptData(
         resolveLocaleText(localeMap, `${traderId} Nickname`) ?? rawNick ?? traderId;
       traderNames.set(traderId, traderName);
 
-      const meta: Record<string, string | number | boolean> = {};
-      const currency = getNonEmptyString(baseRaw, 'currency');
-      if (currency) {
-        meta['Currency'] = currency;
-      }
-      builder.set({
-        id: traderId,
-        kind: 'trader',
-        name: traderName,
-        description: resolveLocaleText(localeMap, `${traderId} Description`),
-        source: 'vanilla',
-        meta: Object.keys(meta).length > 0 ? meta : undefined,
-      });
-
       // Suits (skip bearsuits.json and usecsuits.json per TraderReader.cs)
       const suitsRaw = readOptionalJsonc(join(tradersDir, dir.name, 'suits.json'), warnings);
+      const uniqueSuiteIds = new Set<string>();
+      const validSuits: Array<{ suiteId: string; offerId: string | null; raw: JsonRecord }> = [];
+      const fallbackOfferOnlySuits: Array<{ offerId: string; raw: JsonRecord }> = [];
+
       if (Array.isArray(suitsRaw)) {
         for (const suit of suitsRaw) {
           if (!isRecord(suit)) {
@@ -535,36 +536,77 @@ export function loadFromSptData(
           const suiteId = normalizeMongoId(suit['suiteId']);
           const offerId = normalizeMongoId(suit['_id']);
           if (suiteId) {
-            const suitName = resolveLocaleText(localeMap, `${suiteId} Name`) ?? suiteId;
-            builder.set({
-              id: suiteId,
-              kind: 'suit',
-              name: suitName,
-              parentId: traderId,
-              parentName: traderName,
-              source: 'vanilla',
-            });
-            if (offerId && offerId !== suiteId) {
-              builder.tryAdd({
-                id: offerId,
-                kind: 'suit',
-                name: `${suitName} (offer)`,
-                parentId: traderId,
-                parentName: traderName,
-                source: 'vanilla',
-              });
-            }
+            uniqueSuiteIds.add(suiteId);
+            validSuits.push({ suiteId, offerId, raw: suit });
           } else if (offerId) {
-            builder.tryAdd({
-              id: offerId,
-              kind: 'suit',
-              name: resolveLocaleText(localeMap, `${offerId} Name`) ?? offerId,
-              parentId: traderId,
-              parentName: traderName,
-              source: 'vanilla',
-            });
+            fallbackOfferOnlySuits.push({ offerId, raw: suit });
           }
         }
+      }
+      validSuits.sort(
+        (a, b) =>
+          ordinalCompare(a.suiteId, b.suiteId) ||
+          ordinalCompare(a.offerId ?? '', b.offerId ?? '')
+      );
+
+      const traderMeta = buildTraderHoverMeta({
+        base: baseRaw,
+        uniqueSuitCount: uniqueSuiteIds.size,
+      });
+      builder.set({
+        id: traderId,
+        kind: 'trader',
+        name: traderName,
+        description: resolveLocaleText(localeMap, `${traderId} Description`),
+        source: 'vanilla',
+        meta: Object.keys(traderMeta).length > 0 ? traderMeta : undefined,
+      });
+
+      for (const { suiteId, offerId, raw: suit } of validSuits) {
+        const suitName = resolveLocaleText(localeMap, `${suiteId} Name`) ?? suiteId;
+        const suitMeta = buildSuitHoverMeta({
+          rawSuit: suit,
+          resolveItemName: resolveLocaleItemName,
+        });
+        const optSuitMeta = Object.keys(suitMeta).length > 0 ? suitMeta : undefined;
+        if (optSuitMeta && !suitMetaBySuiteId.has(suiteId)) {
+          suitMetaBySuiteId.set(suiteId, optSuitMeta);
+        }
+        builder.set({
+          id: suiteId,
+          kind: 'suit',
+          name: suitName,
+          parentId: traderId,
+          parentName: traderName,
+          source: 'vanilla',
+          meta: suitMetaBySuiteId.get(suiteId),
+        });
+        if (offerId && offerId !== suiteId) {
+          builder.tryAdd({
+            id: offerId,
+            kind: 'suit',
+            name: `${suitName} (offer)`,
+            parentId: traderId,
+            parentName: traderName,
+            source: 'vanilla',
+            meta: optSuitMeta,
+          });
+        }
+      }
+      for (const { offerId, raw: suit } of fallbackOfferOnlySuits) {
+        const suitMeta = buildSuitHoverMeta({
+          rawSuit: suit,
+          resolveItemName: resolveLocaleItemName,
+        });
+        builder.tryAdd({
+          id: offerId,
+          kind: 'suit',
+          name: resolveLocaleText(localeMap, `${offerId} Name`) ?? offerId,
+          parentId: traderId,
+          parentName: traderName,
+          source: 'vanilla',
+          meta: Object.keys(suitMeta).length > 0 ? suitMeta : undefined,
+        });
       }
     }
   }
@@ -594,7 +636,13 @@ export function loadFromSptData(
     } catch {
       dirs = [];
     }
-    const rawLocs: Array<{ id: string; mapKey: string; baseName: string; desc?: string }> = [];
+    const rawLocs: Array<{
+      id: string;
+      mapKey: string;
+      baseName: string;
+      desc?: string;
+      baseRaw: JsonRecord;
+    }> = [];
     for (const dir of dirs) {
       const baseRaw = readOptionalJsonc(join(locationsDir, dir.name, 'base.json'), warnings);
       if (!isRecord(baseRaw)) {
@@ -610,7 +658,7 @@ export function loadFromSptData(
         getNonEmptyString(baseRaw, 'Id') ??
         dir.name;
       const desc = resolveLocaleText(localeMap, `${baseId} Description`);
-      rawLocs.push({ id: baseId, mapKey: dir.name, baseName, desc });
+      rawLocs.push({ id: baseId, mapKey: dir.name, baseName, desc, baseRaw });
     }
     const disambiguated = disambiguateLocationNames(rawLocs);
     for (const loc of rawLocs) {
@@ -622,7 +670,11 @@ export function loadFromSptData(
         name: displayName,
         description: loc.desc,
         source: 'vanilla',
-        meta: { MapKey: loc.mapKey },
+        meta: buildLocationHoverMeta({
+          mapKey: loc.mapKey,
+          base: loc.baseRaw,
+          resolveItemName: resolveLocaleItemName,
+        }),
       });
     }
   }
@@ -862,11 +914,16 @@ export function loadFromSptData(
         if (!scavId) {
           continue;
         }
+        const scavMeta = buildScavCaseHoverMeta({
+          rawRecipe: scav,
+          resolveItemName: resolveLocaleItemName,
+        });
         builder.set({
           id: scavId,
           kind: 'hideoutRecipe',
           name: 'Scav Case Recipe',
           source: 'vanilla',
+          meta: Object.keys(scavMeta).length > 0 ? scavMeta : undefined,
         });
       }
     }
@@ -881,11 +938,16 @@ export function loadFromSptData(
       if (!scavId) {
         continue;
       }
+      const scavMeta = buildScavCaseHoverMeta({
+        rawRecipe: scav,
+        resolveItemName: resolveLocaleItemName,
+      });
       builder.set({
         id: scavId,
         kind: 'hideoutRecipe',
         name: 'Scav Case Recipe',
         source: 'vanilla',
+        meta: Object.keys(scavMeta).length > 0 ? scavMeta : undefined,
       });
     }
   }
@@ -945,6 +1007,7 @@ export function loadFromSptData(
           (rootTpl ? `${itemDisplayName(rootTpl)} preset` : undefined) ??
           (encTpl ? `${itemDisplayName(encTpl)} preset` : undefined) ??
           presetId;
+        const presetMeta = buildItemPresetHoverMeta({ rawPreset: rawVal });
         builder.set({
           id: presetId,
           kind: 'itemPreset',
@@ -953,6 +1016,7 @@ export function loadFromSptData(
           parentId: rootTpl ?? encTpl,
           parentName: rootTpl ? itemDisplayName(rootTpl) : undefined,
           source: 'vanilla',
+          meta: Object.keys(presetMeta).length > 0 ? presetMeta : undefined,
         });
       }
     }
@@ -966,6 +1030,13 @@ export function loadFromSptData(
       cust.rawName ??
       (cust.props ? getNonEmptyString(cust.props, 'Name') : undefined) ??
       cust.id;
+    const custMeta =
+      kind === 'customization'
+        ? buildCustomizationHoverMeta({
+            props: cust.props,
+            mergedSuitMeta: suitMetaBySuiteId.get(cust.id),
+          })
+        : {};
     builder.set({
       id: cust.id,
       kind,
@@ -974,10 +1045,12 @@ export function loadFromSptData(
       description: resolveLocaleText(localeMap, `${cust.id} Description`),
       parentId: cust.parentId,
       source: 'vanilla',
+      meta: Object.keys(custMeta).length > 0 ? custMeta : undefined,
     });
   }
 
   // --- Priority 7 (highest): Items / Nodes ---
+  const stimulatorBuffsByKey = extractStimulatorBuffsFromGlobals(globalsRaw);
   const parentNameLookup = new Map<string, string>();
   const parentById = new Map<string, string>();
   const propsById = new Map<string, JsonRecord>();
@@ -1007,15 +1080,25 @@ export function loadFromSptData(
     if (hbPrice !== undefined) {
       meta['Handbook'] = `${hbPrice.toLocaleString('en-US')} ₽`;
     }
+    const fleaBlacklisted = kind === 'item' && item.props?.['CanSellOnRagfair'] === false;
     const fleaPrice = fleaPriceByItem.get(item.id);
     if (fleaPrice !== undefined) {
-      meta['Flea'] = `${fleaPrice.toLocaleString('en-US')} ₽`;
+      meta['Flea'] = fleaBlacklisted
+        ? `${fleaPrice.toLocaleString('en-US')} ₽ (blacklisted)`
+        : `${fleaPrice.toLocaleString('en-US')} ₽`;
+    } else if (fleaBlacklisted) {
+      meta['Flea'] = 'Blacklisted';
     }
     if (item.props) {
       const w = getNumber(item.props, 'Width');
       const h = getNumber(item.props, 'Height');
+      const stackMax =
+        kind === 'item' ? parseFiniteNumber(item.props['StackMaxSize']) : undefined;
       if (w !== undefined && h !== undefined) {
-        meta['Size'] = `${w}×${h}`;
+        meta['Size'] =
+          stackMax !== undefined && stackMax > 1
+            ? `${w}×${h} · Stack ${Math.trunc(stackMax).toLocaleString('en-US')}`
+            : `${w}×${h}`;
       }
       if (item.props['QuestItem'] === true) {
         meta['QuestItem'] = true;
@@ -1029,6 +1112,7 @@ export function loadFromSptData(
             parentById,
             propsById,
             nameById: parentNameLookup,
+            stimulatorBuffsByKey,
           })
         );
       }

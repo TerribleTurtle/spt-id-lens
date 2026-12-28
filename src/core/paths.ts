@@ -157,6 +157,74 @@ export function listAvailableLocales(databaseDir: string): string[] {
   }
 }
 
+const SPT_LOCALE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  // Official SPT / EFT database/locales/global/*.json codes (includes non-ISO codes)
+  ch: 'Chinese',
+  cz: 'Czech',
+  en: 'English',
+  es: 'Spanish',
+  'es-mx': 'Spanish (Mexico)',
+  fr: 'French',
+  ge: 'German',
+  hu: 'Hungarian',
+  in: 'Indonesian',
+  it: 'Italian',
+  jp: 'Japanese',
+  kr: 'Korean',
+  pl: 'Polish',
+  po: 'Portuguese',
+  ro: 'Romanian',
+  ru: 'Russian',
+  sk: 'Slovak',
+  th: 'Thai',
+  tu: 'Turkish',
+  vi: 'Vietnamese',
+  // Common ISO-639 aliases used in fixtures or community translation packs
+  cs: 'Czech',
+  de: 'German',
+  id: 'Indonesian',
+  ja: 'Japanese',
+  ko: 'Korean',
+  pt: 'Portuguese',
+  'pt-br': 'Portuguese (Brazil)',
+  tr: 'Turkish',
+  uk: 'Ukrainian',
+  zh: 'Chinese',
+  'zh-cn': 'Chinese (Simplified)',
+  'zh-tw': 'Chinese (Traditional)',
+};
+
+const BCP47_FALLBACK_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/;
+
+/**
+ * Resolves a friendly English language name for an SPT locale code (covering Tarkov's
+ * non-ISO codes like `ge`, `ch`, `jp`, `kr`, `po`, `cz`, `tu`, `in`) with a safe
+ * BCP-47 fallback and zero disk I/O. Returns `undefined` for unrecognized custom codes.
+ */
+export function formatLocaleDisplayName(code: string): string | undefined {
+  const normalized = code.trim().toLowerCase();
+  if (normalized.length === 0) {
+    return undefined;
+  }
+  const known = SPT_LOCALE_DISPLAY_NAMES[normalized];
+  if (known) {
+    return known;
+  }
+  if (!BCP47_FALLBACK_RE.test(normalized)) {
+    return undefined;
+  }
+  try {
+    const names = new Intl.DisplayNames(['en'], { type: 'language' });
+    const resolved = names.of(normalized);
+    if (resolved && resolved.toLowerCase() !== normalized) {
+      return resolved;
+    }
+  } catch {
+    // unsupported tag
+  }
+  return undefined;
+}
+
 export function readDotEnvValue(dotEnvPath: string, key: string): string | null {
   const raw = readUtf8FileCapped(dotEnvPath, MAX_DOTENV_BYTES);
   if (raw === null) {
