@@ -216,7 +216,8 @@ describe('Phase 1: Declaration location tracking & Go-to-Definition engine', () 
       id: vanillaItem.id,
       vanillaEntity: vanillaItem,
       customEntityLocation: sptidsLoc,
-      currentFilePath: 'c:\\mod\\.sptids.jsonc',
+      currentFilePath:
+        process.platform === 'win32' ? 'c:\\mod\\.sptids.jsonc' : 'C:/mod/.sptids.jsonc',
       currentLine: 4,
       currentCol: 10,
     });
