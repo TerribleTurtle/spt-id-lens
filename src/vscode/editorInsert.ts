@@ -6,7 +6,7 @@ import {
 } from '../core/search.js';
 import type { CompactEntity } from '../core/types.js';
 
-export function isEditableTextEditor(
+function isEditableTextEditor(
   editor: vscode.TextEditor | undefined
 ): editor is vscode.TextEditor {
   if (!editor) {
@@ -16,7 +16,7 @@ export function isEditableTextEditor(
   return scheme === 'file' || scheme === 'untitled';
 }
 
-export function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
+function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
   const lang = doc.languageId.toLowerCase();
   if (lang === 'jsonc') {
     return false;
@@ -27,7 +27,7 @@ export function isStrictJsonDocument(doc: vscode.TextDocument): boolean {
   return doc.uri.scheme === 'file' && extname(doc.uri.fsPath).toLowerCase() === '.json';
 }
 
-export function getSelectionLeadingIndent(
+function getSelectionLeadingIndent(
   editor: vscode.TextEditor,
   sel: vscode.Selection
 ): string {

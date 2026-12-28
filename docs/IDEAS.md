@@ -27,17 +27,17 @@ This document captures alternative user perspectives, concrete gaps observed in 
 ## Detailed Proposals & Triage Decisions
 
 ### IDEA-01: Config-Tweaker & Profile Activation + Workspace Signals
-- **Status:** `Promoted` (Phase 4)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Modpack curators and power players opening `user/mods/<mod>/config/` or `BepInEx/config/` directly in VS Code.
-- **Current Gap:** `package.json` does not activate on `user/mods/**` or `BepInEx/plugins/spt*/**`, and `src/core/workspaceSignal.ts` checks `user/mods` (and over-broad bare `BepInEx` in `.csproj`, tracked as `C-01`) but not SPT-verified `BepInEx/config` or `BepInEx/plugins/{spt,sptushonka}`.
+- **Original Gap:** `package.json` did not activate on `user/mods/**` or `BepInEx/plugins/spt*/**`, and `src/core/workspaceSignal.ts` checked `user/mods` (and over-broad bare `BepInEx` in `.csproj`, tracked as `C-01`) but not SPT-verified `BepInEx/config` or `BepInEx/plugins/{spt,sptushonka}`.
 - **Decision Notes:** **Promoted** with strict quiet-outside-SPT guardrails: add bounded `workspaceContains:**/user/mods/**` and `workspaceContains:**/BepInEx/plugins/spt*/**` activation events (never `**/*.json` or bare `BepInEx/**`), and recognize `BepInEx/config` only when SPT sibling/plugin markers exist. Explicitly **exclude `user/profiles`** from diagnostic signals because hover and inline labels already work in profile files without triggering false-positive unknown-ID warnings on modded items.
 
 ---
 
 ### IDEA-02: Bulk-Insert Node Children & Commented Snippets in Quick Search
-- **Status:** `Promoted` (Phase 5)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Config tweakers and mod authors editing blacklists, whitelists, loot tables, and trader filters.
-- **Current Gap:** `src/vscode/quickSearch.ts` only inserts a bare 24-hex ID on accept, and `src/core/search.ts` lacks `@parent:<node>` filtering and transitive descendant expansion.
+- **Original Gap:** `src/vscode/quickSearch.ts` only inserted a bare 24-hex ID on accept, and `src/core/search.ts` lacked `@parent:<node>` filtering and transitive descendant expansion.
 - **Decision Notes:** **Promoted** using `QuickPickItem.buttons` (Insert `"<id>", // Name`, and Insert all transitive non-`Node` descendants of a `node` or `handbookCategory`) plus `@parent:<node>` search filtering. Keep `canSelectMany = false` so 1-keystroke `Enter` remains bare-ID insertion.
 
 ---
@@ -51,33 +51,33 @@ This document captures alternative user perspectives, concrete gaps observed in 
 ---
 
 ### IDEA-04: Plain-Text Inline Label Scanning for Logs & Notes
-- **Status:** `Promoted` (Phase 4)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Support helpers and modders reading server logs (`user/logs/*.log`, `BepInEx/LogOutput.log`), crash dumps, markdown notes, or untitled log pastes.
-- **Current Gap:** `src/vscode/inlineLabels.ts` defaults untitled files to `.jsonc` and passes `stripComments: true`, causing `src/core/scanner.ts` to treat `//` in URLs or log prefixes as C-style comments and hide labels for the rest of the line.
+- **Original Gap:** `src/vscode/inlineLabels.ts` defaulted untitled files to `.jsonc` and passed `stripComments: true`, causing `src/core/scanner.ts` to treat `//` in URLs or log prefixes as C-style comments and hide labels for the rest of the line.
 - **Decision Notes:** **Promoted.** Treat `.log`, `.txt`, `.md`, and untitled `plaintext`/`log`/`markdown` buffers as `stripComments: false` during viewport-sliced inline label rendering while keeping diagnostics restricted to `SUPPORTED_SCAN_EXTENSIONS`.
 
 ---
 
 ### IDEA-05: "Copy Selection with Resolved Names"
-- **Status:** `Promoted` (Phase 4)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Discord/GitHub support helpers, bug reporters, and modders sharing log excerpts or config snippets with people who do not have SPT ID Lens installed.
-- **Current Gap:** Inline labels exist only as editor decorations and cannot be copied out as readable text.
+- **Original Gap:** Inline labels existed only as editor decorations and could not be copied out as readable text.
 - **Decision Notes:** **Promoted** as `sptIdLens.copySelectionWithNames` using auto-by-file-type formatting: `/* Name */` in code and JSONC files, and `[Name]` in `.log`, `.txt`, `.md`, and plain-text buffers.
 
 ---
 
 ### IDEA-06: Peek / Open Raw SPT JSON & Clickable Hover Navigation
-- **Status:** `Promoted` (Phase 6)
-- **Perspective:** Custom item, quest, trader, and weapon preset creators who currently open 28–32 MB `items.json` or `quests.json` files to inspect one object's `_props`, slot filters, or quest conditions.
-- **Current Gap:** `src/vscode/hoverProvider.ts` renders compact metadata only (`md.isTrusted = false`) with no raw-JSON inspection or parent navigation.
+- **Status:** `Shipped (v0.1.0)`
+- **Perspective:** Custom item, quest, trader, and weapon preset creators who previously opened 28–32 MB `items.json` or `quests.json` files to inspect one object's `_props`, slot filters, or quest conditions.
+- **Original Gap:** `src/vscode/hoverProvider.ts` rendered compact metadata only (`md.isTrusted = false`) with no raw-JSON inspection or parent navigation.
 - **Decision Notes:** **Promoted** with strict safety and performance boundaries: extract raw JSON inside `indexer.worker.ts` routed directly by `entity.kind` to its owning file in live `SPT_Data` (and extract the pruned snapshot entry with a top `// Pruned snapshot entry — switch to live SPT_Data for full raw JSON` banner in snapshot mode); serve via read-only `spt-id-lens://entity/<kind>/<id>.jsonc`; register `spt-id-lens` in `docSelector` and `InlineLabelsController` so hover/labels work inside virtual tabs; and scope hover links (`Inspect Raw JSON`, `Copy ID`, `Inspect Parent`) via `md.isTrusted = { enabledCommands: [...] }` (never `true`).
 
 ---
 
 ### IDEA-07: Workspace-Wide Broken ID Scan Command
-- **Status:** `Promoted` (Phase 4)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Mod authors verifying an entire mod repository before launching the SPT server, not just open editor tabs.
-- **Current Gap:** `scanWorkspaceForDiagnostics()` exists in `src/core/diagnosticsEngine.ts` but is unwired in VS Code, and `src/vscode/diagnosticsProvider.ts` clears diagnostics on `onDidCloseTextDocument`.
+- **Original Gap:** `scanWorkspaceForDiagnostics()` existed in `src/core/diagnosticsEngine.ts` but was unwired in VS Code, and `src/vscode/diagnosticsProvider.ts` cleared diagnostics on `onDidCloseTextDocument`.
 - **Decision Notes:** **Promoted.** Run the full workspace scan inside `indexer.worker.ts` (skipping `SPT_Data`, `Aki_Data`, `SPT_Runtime`, `BepInEx/{core,cache,patchers}`, and `user/{logs,profiles,cache}`), wire `sptIdLens.scanWorkspace` + a Status Sidebar row, and preserve workspace-scan results in the Problems panel when tabs close.
 
 ---
@@ -91,9 +91,9 @@ This document captures alternative user perspectives, concrete gaps observed in 
 ---
 
 ### IDEA-09: Duplicate Custom ID & Vanilla-Collision Detection
-- **Status:** `Promoted (Part 1)` / `Refuted (Part 2)` (Phase 5)
+- **Status:** `Shipped (Part 1, v0.1.0)` / `Refuted (Part 2)`
 - **Perspective:** Mod authors defining custom items/quests in `.sptids*` or copy-pasting templates.
-- **Current Gap:** `.sptids` entries that collide with a vanilla SPT ID are silently shadowed by `Vanilla DB -> .sptids` precedence with no diagnostic.
+- **Original Gap:** `.sptids` entries that collided with a vanilla SPT ID were silently shadowed by `Vanilla DB -> .sptids` precedence with no diagnostic.
 - **Decision Notes:**
   - **Part 1 — Promoted (Phase 5):** Emit a zero-ambiguity warning (`sptIdLens.vanillaShadow`) inside `.sptids*` files whenever an entry key already exists in the loaded vanilla catalog (`index.hasCatalogId(id)`).
   - **Part 2 — Refuted:** Flagging cross-file duplicate `_id`/`newId`/`customId` declarations spams valid multi-file mods that declare a constant in C#/TS and reference it in JSON fixtures or tests.
@@ -101,17 +101,17 @@ This document captures alternative user perspectives, concrete gaps observed in 
 ---
 
 ### IDEA-10: Expanded C# and SPT 4/5 Schema Autocomplete & Constant Helpers
-- **Status:** `Promoted` (Phase 5)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Modern SPT 4.x / 5.0 C# server mod authors and BepInEx client modders.
-- **Current Gap:** `SPT_ID_KEY_KIND_HINTS` maps `parentid: 'item'` instead of `'node'`, omits SPT 4/5 keys (`handbookParentId`, `cloneId`, `barter_scheme`), misses C# `MongoId` dictionary/collection/`Contains` triggers, and offers no inline-comment Refactor Action.
+- **Original Gap:** `SPT_ID_KEY_KIND_HINTS` mapped `parentid: 'item'` instead of `'node'`, omitted SPT 4/5 keys (`handbookParentId`, `cloneId`, `barter_scheme`), missed C# `MongoId` dictionary/collection/`Contains` triggers, and offered no inline-comment Refactor Action.
 - **Decision Notes:** **Promoted.** Fix `parentid: 'node'`, add SPT-specific 4/5 keys and strictly gated C# `MongoId` patterns (avoiding broad generic triggers like bare `target` or untyped `["`), and add an `"Annotate ID with inline comment"` Refactor Code Action strictly for comment-capable languages (`.cs`, `.ts`, `.js`, `.jsonc` — never strict `.json`).
 
 ---
 
 ### IDEA-11: "Watch Valid ID" Code Actions for `mod.watch.jsonc`
-- **Status:** `Promoted` (Phase 5)
+- **Status:** `Shipped (v0.1.0)`
 - **Perspective:** Mod authors pairing `spt-data-diff` with `spt-id-lens` to track vanilla IDs and parent categories their mod depends on.
-- **Current Gap:** `src/vscode/codeActionProvider.ts` only offers Quick Fixes on unknown IDs; `src/core/watchProfile.ts` does not parse or mutate `watchedParents` or `watchedIds`.
+- **Original Gap:** `src/vscode/codeActionProvider.ts` only offered Quick Fixes on unknown IDs; `src/core/watchProfile.ts` did not parse or mutate `watchedParents` or `watchedIds`.
 - **Decision Notes:** **Promoted.** Parse `watchedParents` and add comment-safe `addWatchedTargetToWatchProfile()` via `jsonc-parser`; offer non-preferred Refactor Code Actions (`Add to watchedIds` / `Add to watchedParents`) gated strictly via in-memory `workspaceContext.getLoadedWatchProfileFiles()` (zero `existsSync` in `provideCodeActions`, hidden when already watched).
 
 ---
