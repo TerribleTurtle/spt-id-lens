@@ -11,7 +11,7 @@ import { isSafeLocaleCode } from '../core/sptLoader.js';
 import type { DataSourceOrigin, IndexClient } from './indexClient.js';
 import type { WorkspaceContext } from './workspaceContext.js';
 
-const PROMPTED_MULTI_KEY = 'sptIdLens.promptedMultiInstalls';
+const DISMISSED_MULTI_INSTALL_KEY = 'sptIdLens.dismissedMultiInstallNotice';
 const PROMPTED_ZERO_KEY = 'sptIdLens.promptedZeroInstalls';
 const DISMISSED_NO_INSTALL_KEY = 'sptIdLens.dismissedNoInstallNotice';
 const WARNED_STALE_ENV_KEY = 'sptIdLens.warnedStaleSptDataDir';
@@ -31,12 +31,14 @@ export type OnboardingNoticeKind =
 export interface OnboardingNoticeTracker {
   shown: OnboardingNoticeKind[];
   dualInstallNoticedInSession: boolean;
+  multiInstallNoticedInSession: boolean;
 }
 
 export function createOnboardingNoticeTracker(): OnboardingNoticeTracker {
   return {
     shown: [],
     dualInstallNoticedInSession: false,
+    multiInstallNoticedInSession: false,
   };
 }
 
@@ -52,6 +54,7 @@ export interface ExtensionSettings {
 
 export interface SelectDataSourceArgs {
   sourcePath?: string;
+  scope?: 'global' | 'workspace';
 }
 
 export interface SelectLocaleArgs {
@@ -406,23 +409,29 @@ export async function initializeDataSource(
     return;
   }
 
-  // 4. Multiple auto-detected installs -> prompt once strictly in trusted SPT workspaces
+  // 4. Multiple auto-detected installs -> prompt once per session strictly in trusted SPT workspaces
   if (report.installs.length >= 2) {
     await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
     client.setUnconfigured();
     if (signal.isSptWorkspace && vscode.workspace.isTrusted) {
-      const alreadyPrompted = context.workspaceState.get<boolean>(PROMPTED_MULTI_KEY, false);
-      if (!alreadyPrompted) {
-        await context.workspaceState.update(PROMPTED_MULTI_KEY, true);
+      const dismissed = context.globalState.get<boolean>(DISMISSED_MULTI_INSTALL_KEY, false);
+      const shownThisSession = tracker?.multiInstallNoticedInSession ?? false;
+      if (!dismissed && !shownThisSession) {
+        if (tracker) {
+          tracker.multiInstallNoticedInSession = true;
+        }
         tracker?.shown.push('multi-installs');
         void vscode.window
           .showInformationMessage(
-            `SPT ID Lens found ${report.installs.length} local SPT installations. Choose which one to index.`,
-            'Select Data Source'
+            `SPT ID Lens found ${report.installs.length} local SPT installations. Choose which one to use.`,
+            'Select Data Source',
+            "Don't Show Again"
           )
           .then((choice) => {
             if (choice === 'Select Data Source') {
               void runSelectDataSource(client, output, report.installs);
+            } else if (choice === "Don't Show Again") {
+              void context.globalState.update(DISMISSED_MULTI_INSTALL_KEY, true);
             }
           });
       }
@@ -489,7 +498,15 @@ export async function loadAndReport(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     output.appendLine(`[SPT ID Lens] Load error: ${msg}`);
-    void vscode.window.showErrorMessage(`SPT ID Lens: ${msg}`);
+    void vscode.window
+      .showErrorMessage(`SPT ID Lens: ${msg}`, 'Select Data Source', 'Show Output')
+      .then((choice) => {
+        if (choice === 'Select Data Source') {
+          void runSelectDataSource(client, output);
+        } else if (choice === 'Show Output') {
+          output.show(true);
+        }
+      });
   }
 }
 
@@ -539,6 +556,8 @@ export async function runSelectDataSource(
   arg?: string | SelectDataSourceArgs
 ): Promise<void> {
   let selectedPath = extractExplicitSourcePath(arg);
+  let explicitScope: 'global' | 'workspace' | undefined =
+    arg && typeof arg === 'object' ? arg.scope : undefined;
 
   if (!selectedPath) {
     const discovered: DiscoveredSptInstall[] = preDiscovered
@@ -552,47 +571,107 @@ export async function runSelectDataSource(
           allowWorkspaceDotEnv: vscode.workspace.isTrusted,
         }).installs;
 
+    const canSaveWorkspace =
+      vscode.workspace.isTrusted && (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
+    const btnSaveWorkspace: vscode.QuickInputButton = {
+      iconPath: new vscode.ThemeIcon('folder'),
+      tooltip: 'Save for this workspace only (.vscode/settings.json)',
+    };
+
     type PickItem = vscode.QuickPickItem & {
-      action: 'folder' | 'snapshot' | 'path';
+      action?: 'folder' | 'snapshot' | 'path';
       path?: string;
     };
-    const items: PickItem[] = [
+    const items: PickItem[] = [];
+
+    if (discovered.length > 0) {
+      items.push({
+        label: 'Detected Local SPT Installs',
+        kind: vscode.QuickPickItemKind.Separator,
+      });
+      for (const install of discovered) {
+        items.push({
+          label: `$(database) ${formatInstallLabel(install.dataRoot)}`,
+          description: formatPickerOrigin(install.origin),
+          detail: install.dataRoot,
+          action: 'path',
+          path: install.dataRoot,
+          buttons: canSaveWorkspace ? [btnSaveWorkspace] : undefined,
+        });
+      }
+    }
+
+    items.push(
       {
-        label: '$(folder-opened) Browse for SPT / SPT_Data folder...',
-        description: 'Live SPT installation or SPT_Data directory',
-        action: 'folder',
+        label: 'Browse Manually',
+        kind: vscode.QuickPickItemKind.Separator,
       },
       {
-        label: '$(file-zip) Browse for spt-data-diff .json.gz snapshot...',
-        description: 'Portable compressed v2 snapshot (English display names)',
+        label: '$(folder-opened) Browse for SPT folder...',
+        description: 'Pick your SPT install folder or SPT_Data directory',
+        action: 'folder',
+        buttons: canSaveWorkspace ? [btnSaveWorkspace] : undefined,
+      },
+      {
+        label: '$(file-zip) Browse for .json.gz snapshot...',
+        description: 'Portable spt-data-diff v2 snapshot (English display names)',
         detail:
           'Generate offline from any SPT install: spt-data-diff snapshot <SPT_Data> <out.json.gz>',
         action: 'snapshot',
-      },
-    ];
+        buttons: canSaveWorkspace ? [btnSaveWorkspace] : undefined,
+      }
+    );
 
-    for (const install of discovered) {
-      items.push({
-        label: `$(database) ${formatInstallLabel(install.dataRoot)}`,
-        description: formatPickerOrigin(install.origin),
-        detail: install.dataRoot,
-        action: 'path',
-        path: install.dataRoot,
+    const pickResult = await new Promise<{
+      item: PickItem;
+      scope?: 'workspace';
+    } | null>((resolvePick) => {
+      const qp = vscode.window.createQuickPick<PickItem>();
+      qp.title = 'SPT ID Lens: Select Data Source';
+      qp.placeholder =
+        discovered.length > 0
+          ? 'Pick a detected SPT install (saved as your default) or browse manually'
+          : 'Select your local SPT install folder, SPT_Data directory, or .json.gz snapshot';
+      qp.items = items;
+      qp.matchOnDescription = true;
+      qp.matchOnDetail = true;
+
+      let settled = false;
+      const finish = (val: { item: PickItem; scope?: 'workspace' } | null): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        qp.dispose();
+        resolvePick(val);
+      };
+
+      qp.onDidAccept(() => {
+        const chosen = qp.selectedItems[0];
+        finish(chosen && chosen.action ? { item: chosen } : null);
       });
-    }
-
-    const picked = await vscode.window.showQuickPick(items, {
-      title: 'SPT ID Lens: Select Data Source',
-      placeHolder: 'Choose an SPT installation folder, SPT_Data directory, or .json.gz snapshot',
+      qp.onDidTriggerItemButton((e) => {
+        if (e.button === btnSaveWorkspace && e.item.action) {
+          finish({ item: e.item, scope: 'workspace' });
+        }
+      });
+      qp.onDidHide(() => finish(null));
+      qp.show();
     });
-    if (!picked) {
+
+    if (!pickResult) {
       return;
     }
+    if (pickResult.scope) {
+      explicitScope = pickResult.scope;
+    }
 
+    const picked = pickResult.item;
     if (picked.action === 'path' && picked.path) {
       selectedPath = picked.path;
     } else if (picked.action === 'folder') {
       const uris = await vscode.window.showOpenDialog({
+        title: 'Select your SPT folder (e.g. C:\\SPT or SPT_Data)',
         canSelectFiles: false,
         canSelectFolders: true,
         canSelectMany: false,
@@ -601,6 +680,7 @@ export async function runSelectDataSource(
       selectedPath = uris?.[0]?.fsPath;
     } else if (picked.action === 'snapshot') {
       const uris = await vscode.window.showOpenDialog({
+        title: 'Select an spt-data-diff .json.gz v2 snapshot',
         canSelectFiles: true,
         canSelectFolders: false,
         canSelectMany: false,
@@ -618,12 +698,24 @@ export async function runSelectDataSource(
   const resource = getActiveConfigResource();
   const cfg = vscode.workspace.getConfiguration('sptIdLens', resource);
   const prevSource = cfg.get<string>('dataSource', '').trim();
-  const target = resolveSettingUpdateTarget(cfg, 'dataSource', {
-    defaultToWorkspace: true,
-    resource,
-  });
+  const hasWorkspace = (vscode.workspace.workspaceFolders?.length ?? 0) > 0;
+  const target =
+    explicitScope === 'workspace' && vscode.workspace.isTrusted && hasWorkspace
+      ? vscode.ConfigurationTarget.Workspace
+      : explicitScope === 'global'
+        ? vscode.ConfigurationTarget.Global
+        : resolveSettingUpdateTarget(cfg, 'dataSource', {
+            defaultToWorkspace: false,
+            resource,
+          });
   client.setSourceOrigin('configured');
   await cfg.update('dataSource', selectedPath, target);
+
+  if (!vscode.workspace.isTrusted && hasTrustGatedWorkspaceDataSource()) {
+    output.appendLine(
+      '[SPT ID Lens] Saved data source to User Settings because this workspace is in Restricted Mode.'
+    );
+  }
 
   // Changing `sptIdLens.dataSource` fires `onDidChangeConfiguration`, which triggers `loadAndReport`.
   // Only invoke directly when the setting value did not change (e.g. re-selecting the same source).

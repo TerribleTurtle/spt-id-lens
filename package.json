@@ -332,12 +332,12 @@
       {
         "view": "sptIdLens.status",
         "when": "!sptIdLens.hasDataSource",
-        "contents": "SPT ID Lens works 100% offline with zero bundled game data.\n\nPoint it to your local SPT installation (SPT_Data) or an spt-data-diff .json.gz snapshot to enable hover tooltips, inline labels, diagnostics, search, and autocomplete.\n[Select SPT Data Source](command:sptIdLens.selectDataSource)"
+        "contents": "SPT ID Lens reads your local SPT files offline with zero bundled game data.\n\nSelect your SPT install folder (or an optional .json.gz snapshot) to enable inline item names, hover stats, raw JSON tabs, and search.\n[Select SPT Folder](command:sptIdLens.selectDataSource)"
       },
       {
         "view": "sptIdLens.browser",
         "when": "!sptIdLens.hasDataSource",
-        "contents": "No SPT data source is loaded yet.\n\nSelect your local SPT installation (SPT_Data) or an spt-data-diff .json.gz snapshot to browse Template Nodes, Handbook Categories, and Entity Kinds.\n[Select SPT Data Source](command:sptIdLens.selectDataSource)"
+        "contents": "No SPT folder is selected yet.\n\nPick your local SPT install folder (or a .json.gz snapshot) to browse Handbook Categories, Template Nodes, and Entity Kinds.\n[Select SPT Folder](command:sptIdLens.selectDataSource)"
       }
     ]
   },

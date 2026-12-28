@@ -86,13 +86,18 @@ describe('SPT_Data path resolution & auto-discovery', () => {
       expect(resolved?.databaseDir).toBe(join(root, sub, 'database'));
     }
 
-    // Direct `database/` directory fallback
+    // Direct `database/` directory fallback and one-level-deep child (`database/templates`)
     const directDb = join(base, 'direct_root', 'database');
     mkdirSync(join(directDb, 'templates'), { recursive: true });
     const resolvedDirect = resolveSptDataPaths(directDb);
     expect(resolvedDirect).not.toBeNull();
     expect(resolvedDirect?.databaseDir).toBe(directDb);
     expect(resolvedDirect?.dataRoot).toBe(join(base, 'direct_root'));
+
+    const resolvedChild = resolveSptDataPaths(join(directDb, 'templates'));
+    expect(resolvedChild).not.toBeNull();
+    expect(resolvedChild?.databaseDir).toBe(directDb);
+    expect(resolvedChild?.dataRoot).toBe(join(base, 'direct_root'));
   });
 
   it('discovers SPT installs via env, workspace .env, parent walk, and shallow drive probe with deduplication', () => {

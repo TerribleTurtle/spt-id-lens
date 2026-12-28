@@ -1,4 +1,5 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isSafeExternalDirectory, isUncOrDevicePath, readUtf8FileCapped } from './scanner.js';
 import type { DataSourceDescriptor } from './types.js';
@@ -68,6 +69,21 @@ export function resolveSptDataPaths(inputPath: string): ResolvedSptDataPaths | n
         databaseDir: fullRoot,
       };
     }
+  }
+
+  // One-level-deep subdirectory inside `database/` (e.g., `database/templates`, `database/locales`)
+  const immediateParent = dirname(fullRoot);
+  if (
+    immediateParent !== fullRoot &&
+    basename(immediateParent).toLowerCase() === 'database' &&
+    (isDirectory(join(immediateParent, 'templates')) ||
+      isFile(join(immediateParent, 'globals.json')))
+  ) {
+    const dataRoot = dirname(immediateParent);
+    return {
+      dataRoot: dataRoot !== immediateParent ? dataRoot : immediateParent,
+      databaseDir: immediateParent,
+    };
   }
 
   return null;
@@ -451,27 +467,40 @@ export function discoverSptInstallsDetailed(options: DiscoverOptions = {}): SptD
     }
   }
 
-  // 4. Shallow fixed-drive probe: <Drive>:\SPT* and <Drive>:\Games\SPT* (depth 1)
+  // 4. Shallow fixed-drive and common user-folder probe (depth 1, `spt*` dirs only)
   if (!options.skipDriveProbe) {
     const driveRoots = options.driveRoots ?? getWindowsDriveRoots();
+    const probeParents: string[] = [];
     for (const root of driveRoots) {
-      const probeParents = [root, join(root, 'Games')];
-      for (const parent of probeParents) {
-        let entries: import('node:fs').Dirent[];
-        try {
-          entries = readdirSync(parent, { withFileTypes: true });
-        } catch {
+      probeParents.push(root, join(root, 'Games'));
+    }
+    if (!options.driveRoots) {
+      const home = homedir();
+      if (home) {
+        probeParents.push(home, join(home, 'Games'), join(home, 'Desktop'));
+      }
+    }
+    const seenParents = new Set<string>();
+    for (const parent of probeParents) {
+      const parentKey = process.platform === 'win32' ? parent.toLowerCase() : parent;
+      if (seenParents.has(parentKey)) {
+        continue;
+      }
+      seenParents.add(parentKey);
+      let entries: import('node:fs').Dirent[];
+      try {
+        entries = readdirSync(parent, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) {
           continue;
         }
-        for (const entry of entries) {
-          if (!entry.isDirectory()) {
-            continue;
-          }
-          if (!entry.name.toLowerCase().startsWith('spt')) {
-            continue;
-          }
-          tryAdd(join(parent, entry.name), 'drive-probe');
+        if (!entry.name.toLowerCase().startsWith('spt')) {
+          continue;
         }
+        tryAdd(join(parent, entry.name), 'drive-probe');
       }
     }
   }

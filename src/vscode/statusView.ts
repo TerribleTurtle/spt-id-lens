@@ -113,6 +113,15 @@ export class SptStatusViewProvider
             title: 'Select Data Source',
           },
         },
+        {
+          id: 'action-reload-error',
+          label: 'Retry Loading Current Source',
+          iconId: 'refresh',
+          command: {
+            command: 'sptIdLens.reloadDatabase',
+            title: 'Reload Database',
+          },
+        },
       ];
     }
 
