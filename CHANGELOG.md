@@ -1,17 +1,15 @@
 # Changelog
 
-## [1.0.0] - Unreleased
+## [1.0.0] - 2026-12-28
 
 ### Added
-- Schema-synchronized `.sptids` compatibility with `refringe.spt-id-highlighter` (`1.2.0`) and `drakiaxyz.sptushonka-id-highlighter` (`2.0.0`): parses per-ID locale maps, locale-outer blocks, PascalCase `Name`/`ShortName`/`Description`/`Type`/`Parent`/`ParentID` objects, and `<id> Name`/`ShortName`/`Description` suffix keys with active -> `en` -> first-locale fallback, Go-to-Definition, `sptIdLens.vanillaShadow` checks, and zero JSON schema warnings.
-- Non-destructive Quick Fix and mod export write routing: targets sibling `.sptids.jsonc` whenever the nearest config is a legacy nested `.sptids` file, preventing hybrid-JSON corruption.
-- Read-only locale fallback to `spt-id-highlighter.language` (and `sptushonka-id-highlighter.language`) when `sptIdLens.locale` has no explicit Global/Workspace/Folder value.
-- Structured install discovery (`discoverSptInstallsDetailed`) honoring valid explicit `SPT_DATA_DIR` / trusted `.env` paths even when other drive installs exist, warning once in trusted SPT workspaces on stale explicit paths, and formatting distinguishing parent install folder labels (`formatInstallLabel`) in the data source picker, Status sidebar, and Status Bar tooltip.
-- Dismissible SPT-workspace-only onboarding notices for zero local installs and enabled companion highlighter extensions (staying silent in non-SPT workspaces and Restricted Mode), plus a 1-line `spt-data-diff snapshot` hint in the snapshot picker and a "Compatibility with SPT ID Highlighter" section in `README.md`.
+- Structured local SPT install discovery (`discoverSptInstallsDetailed`) honoring valid explicit `SPT_DATA_DIR` / trusted `.env` paths even when other drive installs exist, warning once in trusted SPT workspaces on stale explicit paths, and formatting distinguishing parent install folder labels (`formatInstallLabel`) in the data source picker, Status sidebar, and Status Bar tooltip.
+- Dismissible SPT-workspace-only onboarding notices for missing local installs and overlapping ID hover providers (staying silent in non-SPT workspaces and Restricted Mode), plus a 1-line `spt-data-diff snapshot` tip in the snapshot picker.
+- Broad `.sptids` format support and read-only language preference reuse: parses nested-locale `.sptids` objects (per-ID and locale-outer maps), PascalCase `Name`/`ShortName`/`Description`/`Type`/`Parent`/`ParentID` fields, and `<id> Name`/`ShortName`/`Description` suffix keys with active -> `en` -> first-locale fallback, Go-to-Definition, `sptIdLens.vanillaShadow` checks, zero JSON schema warnings, non-destructive sibling `.sptids.jsonc` Quick Fix/export write routing, and read-only fallback to `spt-id-highlighter.language` / `sptushonka-id-highlighter.language` when `sptIdLens.locale` is unset.
 
 ### Changed
 - Promoted package and bundled MCP server version from `0.1.0` to `1.0.0` while preserving all existing settings, commands, views, MCP tools, and virtual URI contracts.
-- Tightened Marketplace storefront description and keywords so inline labels, hover stats, raw JSON inspection, and SPT 3.11-5.0 support appear in the opening 75 characters.
+- Updated Marketplace and Forge storefront descriptions to highlight SPT 3.11-5.0 support, core inline/hover/raw JSON capabilities, and local offline `SPT_Data` usage up front.
 
 ## [0.1.0] - 2026-12-27
 

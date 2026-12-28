@@ -53,23 +53,6 @@ Hover cards cover ammo ballistics (using `ProjectileCount` for pellet vs slug ro
 
 To stay quiet in non-SPT repositories, the extension does not auto-activate on generic `*.json` files. If your workspace contains only loose `.json` files (no `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data`, `user/mods/`, or `BepInEx/plugins/spt*/`), click the SPT ID Lens sidebar icon or run any SPT ID Lens command once to activate it.
 
-## Compatibility with SPT ID Highlighter
-
-If you already have a workspace set up for `refringe.spt-id-highlighter` or `drakiaxyz.sptushonka-id-highlighter`, SPT ID Lens supports those conventions out of the box:
-
-- Existing `.sptids` files work as-is: nested-locale `.sptids` objects (both per-ID locale maps like `{ "<id>": { "en": { "Name": "..." } } }` and locale-outer maps), PascalCase `Name`/`ShortName`/`Description` fields, and `<id> Name`/`<id> ShortName` suffix keys all resolve for hover, inline labels, and Go-to-Definition with zero JSON schema warnings. When you run a Quick Fix or export in a folder that already has a `.sptids` file in that format, SPT ID Lens writes new entries to a sibling `.sptids.jsonc` so your existing `.sptids` file stays untouched.
-- Language setting reused automatically: if you have not explicitly set `sptIdLens.locale`, SPT ID Lens reads your existing `spt-id-highlighter.language` (or `sptushonka-id-highlighter.language`) setting without modifying it, across both live `SPT_Data` and `.sptids` entries.
-- Uses your local SPT data: SPT ID Lens reads directly from your own SPT 3.11-5.0 `SPT_Data` folder (or a portable snapshot) rather than bundling game data inside the extension. That lets it stay aligned with whichever SPT version, server edits, and locales you have installed while keeping the package under 500 KB.
-- Working on a laptop without SPT installed: generate a compact portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and point `SPT ID Lens: Select Data Source` at the `.json.gz` file:
-
-  ```bash
-  spt-data-diff snapshot <SPT_Data> <out.json.gz>
-  ```
-
-- Want hover and inline labels without unknown-ID warnings: set `"sptIdLens.diagnostics.enabled": false` in User or Workspace settings.
-- Editing a folder of loose `.json` files: click the SPT ID Lens Activity Bar icon or run any `SPT ID Lens:` command once to activate it in JSON-only folders.
-- Running both extensions: VS Code shows hover cards from every active hover provider, so if you have both extensions installed, you may want to keep only one enabled per workspace to avoid duplicate hover cards (SPT ID Lens also shows a dismissible notice if both are enabled).
-
 ## What it does
 
 - Indexes local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, lazy single-locale loading) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
@@ -165,6 +148,8 @@ Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root or a
 
 Resolution precedence: vanilla SPT database -> workspace `.sptids*` -> trusted `extraIdFiles` -> trusted `user/mods/` -> workspace self-IDs -> `mod.watch.jsonc` `ignoredIds` (suppresses warnings only).
 
+Existing `.sptids` files using nested-locale objects (per-ID or locale-outer maps), PascalCase `Name`/`ShortName`/`Description` fields, or `<id> Name`/`<id> ShortName` suffix keys also resolve automatically for hover, inline labels, and Go-to-Definition with zero schema warnings; Quick Fixes and exports write new entries to a sibling `.sptids.jsonc` so existing `.sptids` files stay untouched. If `sptIdLens.locale` is not explicitly set, SPT ID Lens reuses an existing `spt-id-highlighter.language` (or `sptushonka-id-highlighter.language`) setting read-only.
+
 ## Data sources and auto-detection
 
 When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT ID Lens checks in order:
@@ -174,6 +159,12 @@ When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT 
 3. Shallow local install paths (`<Drive>:\SPT*`, `<Drive>:\Games\SPT*`)
 
 Live `SPT_Data` folders (SPT 3.11-5.0) load any installed locale on demand across all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`. Portable `spt-data-diff` `.json.gz` v2 snapshots work offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
+
+Working on a machine without a full SPT install? Generate a portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and select the `.json.gz` file in `SPT ID Lens: Select Data Source`:
+
+```bash
+spt-data-diff snapshot <SPT_Data> <out.json.gz>
+```
 
 ## Build and verify
 

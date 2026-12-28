@@ -1,7 +1,7 @@
 {
   "name": "spt-id-lens",
   "displayName": "SPT ID Lens",
-  "description": "Inline labels, hover stats & raw JSON for SPT 3.11-5.0 IDs (100% offline), plus category browser, WTT mod indexing, unknown-ID checks & MCP server.",
+  "description": "SPT 3.11-5.0 inline ID names, hover stats & raw JSON from your local SPT install (offline). Plus category browser, unknown-ID checks, WTT mods & MCP.",
   "version": "1.0.0",
   "publisher": "terribleturtle",
   "license": "MIT",

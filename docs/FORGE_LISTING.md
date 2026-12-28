@@ -9,7 +9,7 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Thumbnail | Optional (square PNG, max 2 MB) | Upload `assets/icon.png` (256x256 transparent PNG) |
 | Name | Required (max 75 chars) | `SPT ID Lens` |
 | Mod GUID | Required for SPT `>=4.0.0` (lowercase reverse-domain, max 255) | `com.terribleturtle.sptidlens` |
-| Teaser | Required (max 255 chars; 190 chars) | `Inline labels, hover stats, and raw JSON for SPT 3.11-5.0 IDs in VS Code. Offline with zero bundled game data, category browsing, legacy .sptids parity, WTT indexing, and a local MCP server.` |
+| Teaser | Required (max 255 chars; 206 chars) | `SPT 3.11-5.0 inline ID names, hover stats, raw JSON, and category browser in VS Code, read offline from your local SPT install or snapshots, with unknown-ID checks, WTT mod indexing, and a local MCP server.` |
 | Description | Required (Markdown) | Paste Section 3 below verbatim |
 | License | Required | `MIT License` |
 | Category | Required | `Tools` |
@@ -59,7 +59,7 @@ An offline VS Code extension and local MCP server for SPT 3.11-5.0 modders. Poin
 - Inline labels and log readability: shows `/* ShortName */` labels next to recognized 24-hex IDs across JSON, JSONC, C#, TypeScript, and config files, plus `[Name]` labels in `.log`, `.txt`, `.md`, and untitled log pastes without raising warnings on log files.
 - Rich hover cards and raw JSON viewer: hover any ID for item ballistics, weapon and armor stats, medical, food, key, mag, and mod values, quest chains, or hideout recipes. Use `Ctrl+Click`, `F12`, or `Alt+F12` to open read-only `spt-id-lens://` raw JSON tabs for vanilla IDs or jump straight to custom `.sptids*` and mod declarations.
 - Category browser and bulk insert: explore Template Nodes, Handbook Categories (including uncategorized items), and Entity Kinds in the Browser sidebar with live filtering, counts, 200-item paging, and one-click Descendant Peek or bulk insert.
-- Legacy `.sptids` and custom mod support: reads legacy nested-locale `.sptids` files and existing language preferences out of the box without modifying legacy files, and supports opt-in per-workspace indexing of external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts) plus comment-safe `.sptids.jsonc` export.
+- Custom IDs and mod indexing: reads `.sptids`, `.sptids.json`, and `.sptids.jsonc` files (including nested-locale layouts) and existing language settings out of the box without modifying existing `.sptids` files, and supports opt-in per-workspace indexing of external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts) plus comment-safe `.sptids.jsonc` export.
 - Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT mod workspaces (never unrelated repos, bare `BepInEx`, or `user/profiles`), runs off-thread workspace scans, offers comment-safe Quick Fixes, Quick Search with kind and parent filters, quote autocomplete, Copy Selection with Resolved Names, and monotonic MongoId generation.
 - Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, workspace scan, and annotation tools plus one-click config copy so coding assistants read your real SPT database offline.
 
@@ -99,12 +99,12 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 ## 4. Version Notes for `1.0.0` (Paste into Create Mod Version -> Description)
 
 ```markdown
-Full migration parity for legacy `.sptids` files and smoother setup across SPT 3.11-5.0 installs, alongside inline labels, hover stats, raw JSON inspection, category browsing, and a local MCP server.
+Offline SPT 3.11-5.0 ID resolution in VS Code from your local SPT install or snapshots, with inline labels, hover stats, raw JSON inspection, category browsing, unknown-ID checks, WTT mod indexing, and a local MCP server.
 
-- Legacy `.sptids` and language parity: reads nested-locale `.sptids` files, suffix keys, and existing highlighter language preferences with zero schema warnings, routing Quick Fix edits to sibling `.sptids.jsonc` files.
 - Smarter install detection: honors valid explicit `SPT_DATA_DIR` and trusted `.env` paths over other drive installs, warns once on stale paths, and shows parent install folder labels in pickers and tooltips.
-- Quieter onboarding notices: adds dismissible SPT-only notices for missing installs and enabled companion highlighters, staying completely silent outside SPT workspaces and in Restricted Mode.
-- Portable snapshot setup: adds a one-line `spt-data-diff` snapshot tip right in the data source picker for laptops without a full SPT install.
+- Portable snapshot setup: adds a one-line `spt-data-diff` snapshot tip right in the data source picker for machines without a full SPT install.
+- Quieter onboarding notices: adds dismissible SPT-only notices for missing installs and overlapping ID hover providers, staying completely silent outside SPT workspaces and in Restricted Mode.
+- Broad `.sptids` support: reads nested-locale `.sptids` files, suffix keys, and existing language preferences with zero schema warnings, routing Quick Fix edits to sibling `.sptids.jsonc` files.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
