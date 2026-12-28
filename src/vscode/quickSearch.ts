@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { isAbstractNodeEntity } from '../core/compactIndex.js';
 import {
   BULK_PARENT_KINDS,
   buildParentChildrenMap,
@@ -91,7 +92,14 @@ function toQuickPickItem(
     detailParts.push(`Parent: ${entity.parentName}`);
   }
   if (entity.meta) {
+    const isAbstractNode = isAbstractNodeEntity(entity);
     for (const [k, v] of Object.entries(entity.meta)) {
+      if (isAbstractNode && k === 'Size') {
+        continue;
+      }
+      if (entity.kind === 'quest' && k === 'Trader' && entity.parentName === String(v)) {
+        continue;
+      }
       detailParts.push(`${k === 'MapKey' ? 'Map Key' : k}: ${String(v)}`);
     }
   }

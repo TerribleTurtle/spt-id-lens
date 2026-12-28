@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTempDirTracker } from './helpers.js';
 import { CACHE_FORMAT_VERSION } from '../src/core/cache.js';
-import { CompactIndex, formatHoverMarkdown } from '../src/core/compactIndex.js';
+import { CompactIndex, formatHoverMarkdown, formatInlineLabel } from '../src/core/compactIndex.js';
 import {
   buildCustomizationHoverMeta,
   buildHideoutAreaHoverMeta,
@@ -1624,5 +1624,91 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
       nameById: new Map(),
     });
     expect(armorMeta['Armor']).toBe('Class 4 · Dur 50 · Top');
+  });
+
+  it('places hover action links above stats/description, pairs Price and Size/Weight rows, and suppresses junk Item shortName on nodes', () => {
+    const carrierMd = formatHoverMarkdown(
+      {
+        id: '5e4ac41886f77406a511c9a8',
+        kind: 'item',
+        name: 'Ars Arma CPC MOD.1 plate carrier (A-TACS FG)',
+        shortName: 'CPC MOD.1',
+        parentId: '6ae864769f8be12373086334',
+        parentName: 'PlateCarrier',
+        description: 'Modular plate carrier designed for ballistic protection.',
+        meta: {
+          Handbook: '3,450 ₽',
+          Flea: '79,099 ₽',
+          Size: '4×3',
+          Armor: 'Plates Class 5 · Soft Class 3 · Dur 240',
+          Penalties: 'Ergo -1',
+          Capacity: '23 slots (11 grids)',
+          Weight: '2.75 kg',
+        },
+      },
+      {
+        actions: {
+          openRawJsonCommand: 'sptIdLens.openRawJson',
+          copyIdCommand: 'sptIdLens._copyId',
+          parentEntity: {
+            id: '6ae864769f8be12373086334',
+            kind: 'node',
+            name: 'PlateCarrier',
+          },
+        },
+      }
+    );
+
+    const badgeIdx = carrierMd.indexOf('`Item` · `5e4ac41886f77406a511c9a8`');
+    const actionIdx = carrierMd.indexOf('[Inspect Raw JSON](');
+    const parentIdx = carrierMd.indexOf('**Parent:**');
+    const descIdx = carrierMd.indexOf('Modular plate carrier');
+    expect(badgeIdx).toBeGreaterThan(-1);
+    expect(actionIdx).toBeGreaterThan(badgeIdx);
+    expect(parentIdx).toBeGreaterThan(actionIdx);
+    expect(descIdx).toBeGreaterThan(parentIdx);
+
+    // Paired Handbook + Flea and Size + Weight rows compact the hover card without losing values
+    expect(carrierMd).toContain('**Price:** Handbook 3,450 ₽ · Flea 79,099 ₽');
+    expect(carrierMd).not.toContain('**Handbook:**');
+    expect(carrierMd).not.toContain('**Flea:**');
+    expect(carrierMd).toContain('**Size:** 4×3 · 2\\.75 kg');
+    expect(carrierMd).not.toContain('**Weight:**');
+
+    // Single-sided Handbook or Weight rows keep their standalone labels
+    const handbookOnlyMd = formatHoverMarkdown({
+      id: '5e4ac41886f77406a511c9a9',
+      kind: 'item',
+      name: 'Handbook Only Item',
+      meta: { Handbook: '1,000 ₽', Weight: '0.5 kg' },
+    });
+    expect(handbookOnlyMd).toContain('**Handbook:** 1,000 ₽');
+    expect(handbookOnlyMd).toContain('**Weight:** 0\\.5 kg');
+
+    // Abstract Template Nodes must never show junk "Item" shortName inline
+    expect(
+      formatInlineLabel({
+        id: '5447b5f14bdc2d61278b4567',
+        kind: 'node',
+        name: 'Assault rifle',
+        shortName: 'Item',
+      })
+    ).toBe('Assault rifle');
+    expect(
+      formatInlineLabel({
+        id: '5cc0868e14c02e000c6bea68',
+        kind: 'customizationNode',
+        name: 'Body',
+        shortName: 'Item',
+      })
+    ).toBe('Body');
+    expect(
+      formatInlineLabel({
+        id: '5447a9cd4bdc2dbd208b4567',
+        kind: 'item',
+        name: 'Colt M4A1 5.56x45 assault rifle',
+        shortName: 'M4A1',
+      })
+    ).toBe('M4A1');
   });
 });

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { isUncOrDevicePath } from '../core/fsSecurity.js';
-import { discoverSptInstallsDetailed } from '../core/paths.js';
+import { discoverSptInstallsDetailed, selectAutoDetectedInstall } from '../core/paths.js';
 import { loadAndReport, runSelectDataSource } from './dataSourceCommands.js';
 import type { IndexClient } from './indexClient.js';
 import {
@@ -128,10 +128,11 @@ export async function initializeDataSource(
     workspaceFolders: vscode.workspace.isTrusted ? getWorkspaceFolderPaths() : [],
     allowWorkspaceDotEnv: vscode.workspace.isTrusted,
   });
+  const resolution = selectAutoDetectedInstall(report);
 
   // 1. Honor valid explicit SPT_DATA_DIR / trusted .env even when other drive installs exist
-  if (report.explicitMatches.length >= 1 && report.explicitMatches[0]) {
-    const chosen = report.explicitMatches[0];
+  if (resolution.kind === 'selected' && resolution.reason === 'explicit') {
+    const chosen = resolution.install;
     output.appendLine(
       `[SPT ID Lens] Using explicit SPT data source (${chosen.origin}): ${chosen.dataRoot}`
     );
@@ -179,12 +180,16 @@ export async function initializeDataSource(
     }
   }
 
-  // 3. Single auto-detected install
-  if (report.installs.length === 1 && report.installs[0]) {
-    const only = report.installs[0];
-    output.appendLine(`[SPT ID Lens] Auto-detected SPT data source: ${only.dataRoot}`);
-    client.setSourceOrigin(only.origin);
-    await loadAndReport(client, only.dataRoot, settings.locale, output, {
+  // 3. Unique workspace-parent install or single auto-detected install
+  if (resolution.kind === 'selected') {
+    const chosen = resolution.install;
+    output.appendLine(
+      resolution.reason === 'workspace-parent'
+        ? `[SPT ID Lens] Auto-detected enclosing workspace SPT data source: ${chosen.dataRoot}`
+        : `[SPT ID Lens] Auto-detected SPT data source: ${chosen.dataRoot}`
+    );
+    client.setSourceOrigin(chosen.origin);
+    await loadAndReport(client, chosen.dataRoot, settings.locale, output, {
       notifyOnError,
       tracker,
     });
@@ -192,10 +197,10 @@ export async function initializeDataSource(
     return;
   }
 
-  // 4. Multiple auto-detected installs -> prompt once per session strictly in trusted SPT workspaces
-  if (report.installs.length >= 2) {
+  // 4. Multiple ambiguous auto-detected installs -> prompt once per session strictly in trusted SPT workspaces
+  if (resolution.kind === 'ambiguous') {
     await vscode.commands.executeCommand('setContext', 'sptIdLens.hasDataSource', false);
-    client.setUnconfigured();
+    client.setUnconfigured({ discoveredInstallCount: resolution.installs.length });
     if (signal.isSptWorkspace && vscode.workspace.isTrusted) {
       const dismissed = context.globalState.get<boolean>(DISMISSED_MULTI_INSTALL_KEY, false);
       const shownThisSession = tracker?.multiInstallNoticedInSession ?? false;
@@ -206,13 +211,13 @@ export async function initializeDataSource(
         tracker?.shown.push('multi-installs');
         void vscode.window
           .showInformationMessage(
-            `SPT ID Lens found ${report.installs.length} local SPT installations. Choose which one to use.`,
+            `SPT ID Lens found ${resolution.installs.length} local SPT installations. Choose which one to use.`,
             'Select Data Source',
             "Don't Show Again"
           )
           .then((choice) => {
             if (choice === 'Select Data Source') {
-              void runSelectDataSource(client, output, report.installs, undefined, tracker);
+              void runSelectDataSource(client, output, resolution.installs, undefined, tracker);
             } else if (choice === "Don't Show Again") {
               void context.globalState.update(DISMISSED_MULTI_INSTALL_KEY, true);
             }
@@ -244,7 +249,7 @@ export async function initializeDataSource(
       tracker?.shown.push('zero-installs');
       void vscode.window
         .showInformationMessage(
-          'SPT ID Lens: No local SPT installation was found. Select an SPT_Data folder or a portable .json.gz snapshot to enable ID hover and diagnostics.',
+          'SPT ID Lens: No local SPT installation was found. Select your SPT install folder (or a portable .json.gz snapshot) to enable item names, hover stats, and unknown-ID checks.',
           'Select Data Source',
           "Don't Show Again"
         )

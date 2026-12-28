@@ -533,6 +533,61 @@ export function discoverSptInstalls(options: DiscoverOptions = {}): string[] {
   return discoverSptInstallsDetailed(options).installs.map((item) => item.dataRoot);
 }
 
+export type AutoDetectInstallResolution =
+  | {
+      readonly kind: 'selected';
+      readonly install: DiscoveredSptInstall;
+      readonly reason: 'explicit' | 'workspace-parent' | 'single';
+    }
+  | {
+      readonly kind: 'ambiguous';
+      readonly installs: readonly DiscoveredSptInstall[];
+    }
+  | { readonly kind: 'none' };
+
+/**
+ * Resolves the highest-precedence local SPT install for automatic onboarding:
+ * 1. Explicit `SPT_DATA_DIR` / trusted workspace `.env`
+ * 2. A unique `workspace-parent` install enclosing the open trusted workspace
+ * 3. A single auto-detected local install
+ * 4. Otherwise `ambiguous` (2+ installs) or `none`.
+ */
+export function selectAutoDetectedInstall(
+  report: SptDiscoveryReport
+): AutoDetectInstallResolution {
+  if (report.explicitMatches.length >= 1 && report.explicitMatches[0]) {
+    return {
+      kind: 'selected',
+      install: report.explicitMatches[0],
+      reason: 'explicit',
+    };
+  }
+  const workspaceParents = report.installs.filter(
+    (entry) => entry.origin === 'workspace-parent'
+  );
+  if (workspaceParents.length === 1 && workspaceParents[0]) {
+    return {
+      kind: 'selected',
+      install: workspaceParents[0],
+      reason: 'workspace-parent',
+    };
+  }
+  if (report.installs.length === 1 && report.installs[0]) {
+    return {
+      kind: 'selected',
+      install: report.installs[0],
+      reason: 'single',
+    };
+  }
+  if (report.installs.length >= 2) {
+    return {
+      kind: 'ambiguous',
+      installs: report.installs,
+    };
+  }
+  return { kind: 'none' };
+}
+
 /**
  * Resolves the installed `user/mods` directory for a live SPT 3.x / 4.x / 5.x data source.
  * Returns `null` for `.json.gz` snapshots, UNC/device paths, symlinks, or when no `user/mods` exists.

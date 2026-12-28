@@ -52,10 +52,17 @@ export class SptStatusBar implements vscode.Disposable {
   public update(): void {
     const status = this.client.getStatus();
     if (status.state === 'unconfigured') {
+      const discoveredCount = this.client.getDiscoveredInstallCount();
       this.currentCommand = 'sptIdLens.selectDataSource';
       this.item.command = this.currentCommand;
-      this.item.text = '$(database) SPT: Select Data Source';
-      this.item.tooltip = 'Click to choose an SPT_Data directory or .json.gz snapshot';
+      this.item.text =
+        discoveredCount >= 2
+          ? `$(database) SPT: Pick Install (${discoveredCount} found)`
+          : '$(database) SPT: Select Data Source';
+      this.item.tooltip =
+        discoveredCount >= 2
+          ? `Found ${discoveredCount} local SPT installs — click to choose which one to use`
+          : 'Click to choose your SPT install folder or a .json.gz snapshot';
       return;
     }
     if (status.state === 'loading') {

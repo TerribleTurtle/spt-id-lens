@@ -1,7 +1,7 @@
 import { lstatSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import * as vscode from 'vscode';
-import { extractMongoIdAtColumn } from '../core/compactIndex.js';
+import { extractMongoIdAtColumn, getDisplayableShortName } from '../core/compactIndex.js';
 import {
   hasUncOrDeviceTarget,
   isPathContainedInRoot,
@@ -64,9 +64,8 @@ export function getCursorMongoId(editor?: vscode.TextEditor): string | null {
 }
 
 export function formatEntityPickLabel(entity: CompactEntity): string {
-  return entity.shortName && entity.shortName !== entity.name
-    ? `${entity.name} (${entity.shortName})`
-    : entity.name;
+  const shortName = getDisplayableShortName(entity);
+  return shortName ? `${entity.name} (${shortName})` : entity.name;
 }
 
 export async function openFileSafely(

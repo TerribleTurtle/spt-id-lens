@@ -28,6 +28,7 @@ import {
   formatInstallLabel,
   formatLocaleDisplayName,
   resolveSptDataPaths,
+  selectAutoDetectedInstall,
 } from '../src/core/paths.js';
 import {
   buildRawEntityUriString,
@@ -208,6 +209,82 @@ describe('SPT_Data path resolution & auto-discovery', () => {
       env: {},
     });
     expect(deviceReport.installs).toEqual([]);
+  });
+
+  it('prioritizes explicit env/.env, then a unique workspace-parent install over sibling drive-probe installs', () => {
+    const sandbox = makeTempDir('spt-autodetect-priority-');
+    const spt50Data = join(sandbox, 'SPT_5.0', 'SPT_Runtime', 'SPT_Data');
+    const modDirInside50 = join(sandbox, 'SPT_5.0', 'SPT_Runtime', 'user', 'mods', 'MyMod');
+    mkdirSync(join(spt50Data, 'database'), { recursive: true });
+    mkdirSync(modDirInside50, { recursive: true });
+
+    const driveFake = join(sandbox, 'drive');
+    const spt40Data = join(driveFake, 'SPT_4.0', 'SPT', 'SPT_Data');
+    const spt311Data = join(driveFake, 'SPT_3.11', 'Aki_Data', 'Server');
+    mkdirSync(join(spt40Data, 'database'), { recursive: true });
+    mkdirSync(join(spt311Data, 'database'), { recursive: true });
+
+    // Workspace sits inside SPT_5.0 while another drive install exists -> picks SPT_5.0 automatically
+    const wsParentReport = discoverSptInstallsDetailed({
+      workspaceFolders: [modDirInside50],
+      driveRoots: [driveFake],
+      env: {},
+      allowWorkspaceDotEnv: true,
+    });
+    expect(wsParentReport.installs.length).toBeGreaterThanOrEqual(2);
+    expect(selectAutoDetectedInstall(wsParentReport)).toEqual({
+      kind: 'selected',
+      install: { dataRoot: spt50Data, origin: 'workspace-parent' },
+      reason: 'workspace-parent',
+    });
+
+    // External workspace outside all installs with 2+ drive installs -> stays ambiguous
+    const externalWs = join(sandbox, 'dev', 'my-mod');
+    mkdirSync(externalWs, { recursive: true });
+    const ambiguousReport = discoverSptInstallsDetailed({
+      workspaceFolders: [externalWs],
+      driveRoots: [driveFake],
+      env: {},
+      allowWorkspaceDotEnv: true,
+    });
+    const ambiguousRes = selectAutoDetectedInstall(ambiguousReport);
+    expect(ambiguousRes.kind).toBe('ambiguous');
+    if (ambiguousRes.kind === 'ambiguous') {
+      expect(ambiguousRes.installs.length).toBe(2);
+    }
+
+    // Multi-root workspace spanning two different SPT installs -> stays ambiguous (2 workspace-parent roots)
+    const modDirInside40 = join(driveFake, 'SPT_4.0', 'SPT', 'user', 'mods', 'OtherMod');
+    mkdirSync(modDirInside40, { recursive: true });
+    const multiRootReport = discoverSptInstallsDetailed({
+      workspaceFolders: [modDirInside50, modDirInside40],
+      driveRoots: [driveFake],
+      env: {},
+      allowWorkspaceDotEnv: true,
+    });
+    expect(selectAutoDetectedInstall(multiRootReport).kind).toBe('ambiguous');
+
+    // Explicit SPT_DATA_DIR still wins over workspace-parent
+    const explicitReport = discoverSptInstallsDetailed({
+      workspaceFolders: [modDirInside50],
+      driveRoots: [driveFake],
+      env: { SPT_DATA_DIR: spt40Data },
+      allowWorkspaceDotEnv: true,
+    });
+    expect(selectAutoDetectedInstall(explicitReport)).toEqual({
+      kind: 'selected',
+      install: { dataRoot: spt40Data, origin: 'env' },
+      reason: 'explicit',
+    });
+
+    // Zero installs -> none
+    const emptyReport = discoverSptInstallsDetailed({
+      workspaceFolders: [externalWs],
+      driveRoots: [],
+      skipDriveProbe: true,
+      env: {},
+    });
+    expect(selectAutoDetectedInstall(emptyReport)).toEqual({ kind: 'none' });
   });
 });
 

@@ -434,7 +434,7 @@ export async function runBrowserFilter(
       : await vscode.window.showInputBox({
           title: 'SPT ID Lens: Filter Category Browser',
           prompt:
-            'Filter by name, ID, or prefix (@item, @quest, @trader, @custom, @parent:<node>; empty to clear)',
+            'Filter by name, ID, or prefix (@item, @quest, @trader, @custom, @parent:"Assault rifle"; empty to clear)',
           value: browserView.getFilter(),
         });
   if (value === undefined) {

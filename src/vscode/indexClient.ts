@@ -69,6 +69,7 @@ export class IndexClient implements vscode.Disposable {
   private pending = new Map<number, PendingRequest>();
   private status: IndexStatus = { state: 'unconfigured' };
   private sourceOrigin: DataSourceOrigin = 'unknown';
+  private discoveredInstallCount = 0;
   private disposed = false;
 
   private readonly statusEmitter = new vscode.EventEmitter<IndexStatus>();
@@ -85,6 +86,10 @@ export class IndexClient implements vscode.Disposable {
 
   public getSourceOrigin(): DataSourceOrigin {
     return this.sourceOrigin;
+  }
+
+  public getDiscoveredInstallCount(): number {
+    return this.discoveredInstallCount;
   }
 
   public setSourceOrigin(origin: DataSourceOrigin): void {
@@ -155,6 +160,7 @@ export class IndexClient implements vscode.Disposable {
       },
       (requestId) => {
         this.activeLoadRequestId = requestId;
+        this.discoveredInstallCount = 0;
         this.setStatus({ state: 'loading', sourcePath });
       }
     );
@@ -337,10 +343,11 @@ export class IndexClient implements vscode.Disposable {
     );
   }
 
-  public setUnconfigured(): void {
+  public setUnconfigured(options: { discoveredInstallCount?: number } = {}): void {
     this.activeLoadRequestId = 0;
     this.workerHasCatalog = false;
     this.sourceOrigin = 'unknown';
+    this.discoveredInstallCount = Math.max(0, Math.trunc(options.discoveredInstallCount ?? 0));
     this.setStatus({ state: 'unconfigured' });
   }
 

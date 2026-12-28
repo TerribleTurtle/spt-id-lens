@@ -53,11 +53,25 @@ export class CompactIndex {
   }
 }
 
-export function formatInlineLabel(entity: CompactEntity): string {
-  if (entity.shortName && entity.shortName.trim().length > 0 && entity.shortName !== entity.name) {
-    return entity.shortName;
+export function isAbstractNodeEntity(entity: Pick<CompactEntity, 'kind'>): boolean {
+  return entity.kind === 'node' || entity.kind === 'customizationNode';
+}
+
+export function getDisplayableShortName(
+  entity: Pick<CompactEntity, 'kind' | 'name' | 'shortName'>
+): string | undefined {
+  const shortName = entity.shortName?.trim();
+  if (!shortName || shortName === entity.name) {
+    return undefined;
   }
-  return entity.name;
+  if (isAbstractNodeEntity(entity) && shortName === 'Item') {
+    return undefined;
+  }
+  return shortName;
+}
+
+export function formatInlineLabel(entity: CompactEntity): string {
+  return getDisplayableShortName(entity) ?? entity.name;
 }
 
 export interface HoverActionOptions {
@@ -87,13 +101,10 @@ export function formatHoverMarkdown(
   );
   const lines: string[] = [];
 
-  const isAbstractNode = entity.kind === 'node' || entity.kind === 'customizationNode';
-  const showShortName =
-    Boolean(entity.shortName) &&
-    entity.shortName !== entity.name &&
-    !(isAbstractNode && entity.shortName === 'Item');
-  const title = showShortName && entity.shortName
-    ? `**${escapeMdSingleLine(entity.name)}** (${escapeMdSingleLine(entity.shortName)})`
+  const isAbstractNode = isAbstractNodeEntity(entity);
+  const displayShortName = getDisplayableShortName(entity);
+  const title = displayShortName
+    ? `**${escapeMdSingleLine(entity.name)}** (${escapeMdSingleLine(displayShortName)})`
     : `**${escapeMdSingleLine(entity.name)}**`;
   lines.push(`${title}  `);
 
@@ -114,50 +125,6 @@ export function formatHoverMarkdown(
     badges.push(`\`locale: ${sanitizeCodeSpan(options.locale)}\``);
   }
   lines.push(badges.join(' · '));
-
-  const detailRows: string[] = [];
-  const resolvedParentName = entity.parentName || options.actions?.parentEntity?.name;
-  const resolvedParentId = entity.parentId || options.actions?.parentEntity?.id;
-  if (resolvedParentName || resolvedParentId) {
-    const safeParentId = sanitizeCodeSpan(resolvedParentId ?? '');
-    const safeParentName = resolvedParentName ? escapeMdSingleLine(resolvedParentName) : '';
-    if (safeParentName && safeParentId) {
-      detailRows.push(`**Parent:** ${safeParentName} (\`${safeParentId}\`)`);
-    } else if (safeParentName) {
-      detailRows.push(`**Parent:** ${safeParentName}`);
-    } else if (safeParentId) {
-      detailRows.push(`**Parent:** \`${safeParentId}\``);
-    }
-  }
-
-  if (entity.meta) {
-    for (const [key, val] of Object.entries(entity.meta)) {
-      if (isAbstractNode && key === 'Size') {
-        continue;
-      }
-      if (entity.kind === 'quest' && key === 'Trader' && entity.parentName === String(val)) {
-        continue;
-      }
-      const displayKey = key === 'MapKey' ? 'Map Key' : key;
-      detailRows.push(`**${escapeMdSingleLine(displayKey)}:** ${escapeMdSingleLine(String(val))}`);
-    }
-  }
-
-  if (detailRows.length > 0) {
-    lines.push('');
-    lines.push(detailRows.join('  \n'));
-  }
-
-  if (
-    entity.description &&
-    entity.description.trim().length > 0 &&
-    !(isAbstractNode && entity.description.trim() === 'Item')
-  ) {
-    const cleanDesc = entity.description.trim();
-    const truncated = cleanDesc.length > 320 ? `${cleanDesc.slice(0, 317)}...` : cleanDesc;
-    lines.push('');
-    lines.push(escapeMd(truncated));
-  }
 
   if (options.actions) {
     const actionLinks: string[] = [];
@@ -211,6 +178,77 @@ export function formatHoverMarkdown(
       lines.push('');
       lines.push(actionLinks.join(' | '));
     }
+  }
+
+  const detailRows: string[] = [];
+  const resolvedParentName = entity.parentName || options.actions?.parentEntity?.name;
+  const resolvedParentId = entity.parentId || options.actions?.parentEntity?.id;
+  if (resolvedParentName || resolvedParentId) {
+    const safeParentId = sanitizeCodeSpan(resolvedParentId ?? '');
+    const safeParentName = resolvedParentName ? escapeMdSingleLine(resolvedParentName) : '';
+    if (safeParentName && safeParentId) {
+      detailRows.push(`**Parent:** ${safeParentName} (\`${safeParentId}\`)`);
+    } else if (safeParentName) {
+      detailRows.push(`**Parent:** ${safeParentName}`);
+    } else if (safeParentId) {
+      detailRows.push(`**Parent:** \`${safeParentId}\``);
+    }
+  }
+
+  if (entity.meta) {
+    const hasBothPrices =
+      Object.hasOwn(entity.meta, 'Handbook') && Object.hasOwn(entity.meta, 'Flea');
+    const hasSizeAndWeight =
+      !isAbstractNode &&
+      Object.hasOwn(entity.meta, 'Size') &&
+      Object.hasOwn(entity.meta, 'Weight');
+    let emittedPrice = false;
+    let emittedSizeWeight = false;
+
+    for (const [key, val] of Object.entries(entity.meta)) {
+      if (isAbstractNode && key === 'Size') {
+        continue;
+      }
+      if (entity.kind === 'quest' && key === 'Trader' && entity.parentName === String(val)) {
+        continue;
+      }
+      if (hasBothPrices && (key === 'Handbook' || key === 'Flea')) {
+        if (!emittedPrice) {
+          emittedPrice = true;
+          detailRows.push(
+            `**Price:** Handbook ${escapeMdSingleLine(String(entity.meta['Handbook']))} · Flea ${escapeMdSingleLine(String(entity.meta['Flea']))}`
+          );
+        }
+        continue;
+      }
+      if (hasSizeAndWeight && (key === 'Size' || key === 'Weight')) {
+        if (!emittedSizeWeight) {
+          emittedSizeWeight = true;
+          detailRows.push(
+            `**Size:** ${escapeMdSingleLine(String(entity.meta['Size']))} · ${escapeMdSingleLine(String(entity.meta['Weight']))}`
+          );
+        }
+        continue;
+      }
+      const displayKey = key === 'MapKey' ? 'Map Key' : key;
+      detailRows.push(`**${escapeMdSingleLine(displayKey)}:** ${escapeMdSingleLine(String(val))}`);
+    }
+  }
+
+  if (detailRows.length > 0) {
+    lines.push('');
+    lines.push(detailRows.join('  \n'));
+  }
+
+  if (
+    entity.description &&
+    entity.description.trim().length > 0 &&
+    !(isAbstractNode && entity.description.trim() === 'Item')
+  ) {
+    const cleanDesc = entity.description.trim();
+    const truncated = cleanDesc.length > 320 ? `${cleanDesc.slice(0, 317)}...` : cleanDesc;
+    lines.push('');
+    lines.push(escapeMd(truncated));
   }
 
   return lines.join('\n');

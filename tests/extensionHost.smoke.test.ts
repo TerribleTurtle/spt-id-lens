@@ -874,9 +874,13 @@ async function runSptWorkspaceMatrix(
   await vscode.window.showTextDocument(richHoverDoc);
   const richItemMds = await waitFor(async () => {
     const mds = await getHoverMarkdowns(richHoverDoc.uri, new vscode.Position(1, 14));
-    return mds.some((m) => m.value.includes('Weight:') && m.value.includes('3\\.4 kg')) ? mds : null;
+    return mds.some((m) => m.value.includes('**Size:**') && m.value.includes('3\\.4 kg')) ? mds : null;
   });
-  const richItemMd = richItemMds.find((m) => m.value.includes('Weight:'))!;
+  const richItemMd = richItemMds.find((m) => m.value.includes('**Size:**') && m.value.includes('3\\.4 kg'))!;
+  assert.ok(
+    richItemMd.value.indexOf('[Inspect Raw JSON](') < richItemMd.value.indexOf('**Parent:**'),
+    `Expected Inspect Raw JSON link above stats in hover card, got:\n${richItemMd.value}`
+  );
   assert.notEqual(richItemMd.isTrusted, true);
   assert.ok(typeof richItemMd.isTrusted === 'object' && richItemMd.isTrusted !== null);
   assert.deepEqual(richItemMd.isTrusted.enabledCommands, [CMD_OPEN_RAW_JSON, CMD_COPY_ID]);
