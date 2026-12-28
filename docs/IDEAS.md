@@ -21,6 +21,7 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 | [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) and `user/mods/` indexing | Multi-Mod / Framework Authors | Opt-in, Workspace Trust-gated; sidebar toggle in `v1.2.0` | `Shipped (v0.1.0, expanded v1.2.0)` |
 | [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline bundled stdio MCP server over pure `src/core` | AI Coding Agents & Automation | Zero-dep `dist/mcp-server.js`; `.vscode/mcp.json` copy in `v1.2.0` | `Shipped (v0.1.0, expanded v1.2.0)` |
 | [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Parked due to multi-IDE client maintenance cost | `Deferred` |
+| [IDEA-16](#idea-16-property-value-search-prop-in-quick-search--browser) | Property-value search (`prop=`) in Quick Search & Category Browser | Custom Content & Modpack Authors | Parked for `v1.3+` to avoid bloating the compact in-memory index | `Deferred` |
 
 ---
 
@@ -113,3 +114,9 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 - Perspective: SPT 4.x and 5.0 C# modders working primarily in JetBrains Rider, Visual Studio, or Neovim.
 - Gap: VS Code extensions do not run in Rider or Visual Studio.
 - Decision Notes: Deferred due to ongoing maintenance across multiple IDE SDKs and marketplaces. Keeping `src/core/**` pure TypeScript with zero `vscode` imports preserves the LSP seam cleanly if future demand justifies it.
+
+### IDEA-16: Property-Value Search (`prop=`) in Quick Search & Browser
+- Status: `Deferred`
+- Perspective: Custom item, compatibility patch, and modpack authors looking up items by raw `_props` fields (e.g., `prop=ConflictingItems`, `prop=Caliber`, `prop=armorClass`).
+- Gap: `Quick Search` and the Category Browser currently search by name, short name, ID, kind (`@item`, `@quest`, etc.), and `@parent:`, without filtering arbitrary `_props` keys or values.
+- Decision Notes: Deferred to `v1.3+`. Because `CompactEntity` intentionally stays small (~6.7 MB for 22k+ entities) rather than holding full raw `items.json` in extension host RAM, implementing `prop=` cleanly should either run on-demand streaming queries inside `indexer.worker.ts` (live `SPT_Data` / snapshot) or index a small high-value allowlist of `_props` fields without regressing warm load time or memory budget.

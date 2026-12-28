@@ -114,9 +114,9 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 One-click installed mod indexing in the Status sidebar, a faster Handbook-first Category Browser, right-click editor actions, and quieter behavior outside SPT workspaces.
 
 - Status sidebar and menus: toggle installed mod indexing in one click, launch search or reload from the Status title bar, open loaded custom ID files, and use the new Status Bar action menu and right-click editor menu.
-- Better Category Browser and search: opens on Handbook Categories by default, jumps straight to raw JSON or custom declarations on click, confirms bulk inserts above 50 IDs, and shows match counts and quoted parent filters.
+- Better hover cards, Category Browser, and search: hover cards put Inspect Raw JSON, Copy ID, and Inspect Parent above compact stats so links stay above the fold; category IDs show real names inline instead of `Item`; Category Browser opens on Handbook Categories by default with clickable raw JSON/declaration opens and bulk-insert confirmation above 50 IDs; Quick Search shows match counts and quoted parent filters.
 - Self-ID hovers and VS Code MCP copy: workspace self-declared IDs show file-and-line hovers with Go to Declaration jumps, Peek Descendants resolves an item's parent automatically, and MCP copy supports `.vscode/mcp.json`.
-- Smarter setup and reliability: detected local SPT installs appear first and save as your default, load errors offer a Retry button, and unrelated workspaces stay quiet on startup and background reloads.
+- Smarter setup and reliability: opening a folder inside one of your SPT installs loads it automatically, ambiguous multi-install setups show the detected count in the Status Bar, detected installs appear first in the picker and save as your default, load errors offer a Retry button, and unrelated workspaces stay quiet on startup and background reloads.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
