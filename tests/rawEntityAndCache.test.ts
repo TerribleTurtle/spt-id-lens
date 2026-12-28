@@ -713,16 +713,21 @@ describe('cache.ts & SnapshotObjectCache', () => {
       return;
     }
 
+    // Pin items.json to an exact whole-second timestamp so utimesSync round-trips
+    // identically across ext4/APFS/NTFS without sub-millisecond float truncation.
+    const itemsPath = join(resolved.databaseDir, 'templates', 'items.json');
+    const fixedEpochSec = 1_700_000_000;
+    utimesSync(itemsPath, fixedEpochSec, fixedEpochSec);
+
     const fpInitial = computeLiveSptFingerprint(resolved, 'en');
     const payload = loadFromSptData(source, resolved, 'en');
     writeCachedIndex(cacheDir, resolved.databaseDir, 'en', fpInitial, payload);
     expect(readCachedIndex(cacheDir, resolved.databaseDir, 'en', fpInitial)).not.toBeNull();
 
     // 1. File size change with exact same mtimeMs -> null
-    const itemsPath = join(resolved.databaseDir, 'templates', 'items.json');
     const beforeStat = statSync(itemsPath);
     writeFileSync(itemsPath, `${JSON.stringify({ _pad: 'extra-bytes-to-change-size' })}\n`, 'utf8');
-    utimesSync(itemsPath, beforeStat.atime, beforeStat.mtime);
+    utimesSync(itemsPath, fixedEpochSec, fixedEpochSec);
     const afterStat = statSync(itemsPath);
     expect(Math.trunc(afterStat.mtimeMs)).toBe(Math.trunc(beforeStat.mtimeMs));
     expect(afterStat.size).not.toBe(beforeStat.size);
