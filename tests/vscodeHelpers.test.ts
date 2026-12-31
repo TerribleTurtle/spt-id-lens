@@ -266,8 +266,10 @@ import type { IndexClient } from '../src/vscode/indexClient.js';
 import { getActiveConfigResource } from '../src/vscode/settings.js';
 import {
   applySafeWorkspaceJsoncEdit,
+  collectOpenConfigOverrides,
   resolveDocumentScanExt,
 } from '../src/vscode/vscodeUtils.js';
+import { normalizePathKey } from '../src/core/fsSecurity.js';
 import type { WorkspaceContext } from '../src/vscode/workspaceContext.js';
 
 const makeTempDir = createTempDirTracker();
@@ -619,5 +621,108 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
     });
     expect(res4).toBeNull();
     expect(vscodeState.errorMessages.some((m) => /outside/i.test(m))).toBe(true);
+  });
+
+  it('re-exports and Quick Fixes a > 2 MB (~2.4 MB) .sptids.jsonc under the 10 MB cap while keeping mod.watch.jsonc capped at 2 MB', async () => {
+    const ws = makeTempDir('spt-big-edit-');
+    const existingId = '69c100000000000000000001';
+    const exportId = '69c100000000000000000002';
+    const quickFixId = '69c100000000000000000003';
+    const watchIgnoreId = '69c100000000000000000004';
+    const sptidsPath = join(ws, '.sptids.jsonc');
+    const watchPath = join(ws, 'mod.watch.jsonc');
+
+    const bigSptIdsText = `{\n  // ${'x'.repeat(2_600_000)}\n  "schemaVersion": 1,\n  "${existingId}": "Existing Pack Entry"\n}\n`;
+    const bigWatchText = `{\n  // ${'y'.repeat(2 * 1024 * 1024 + 256)}\n  "schemaVersion": 2,\n  "ignoredIds": []\n}\n`;
+    writeFileSync(sptidsPath, bigSptIdsText, 'utf8');
+    writeFileSync(watchPath, bigWatchText, 'utf8');
+
+    vscodeState.workspaceFolders = [{ uri: makeUri('file', ws), name: 'big_mod', index: 0 }];
+
+    const refreshSpy = vi.fn(async () => {});
+    const mockContext = {
+      getSptWorkspaceFolders: () => [ws],
+      getLoadedSptIdsFiles: () => [sptidsPath],
+      getLoadedWatchProfileFiles: () => [watchPath],
+      refresh: refreshSpy,
+    } as unknown as WorkspaceContext;
+
+    const mockClient = {
+      getIndex: () => undefined,
+      indexExternalMods: async () => ({
+        entities: new Map<string, CompactEntity>([
+          [exportId, { id: exportId, kind: 'item', name: 'New Exported Item', source: 'sptids' }],
+        ]),
+        locations: new Map(),
+        filesLoaded: [],
+        warnings: [],
+        elapsedMs: 1,
+      }),
+    } as unknown as IndexClient;
+
+    const mockOutput = {
+      appendLine: vi.fn(),
+      show: vi.fn(),
+    } as unknown as vscode.OutputChannel;
+
+    // 1. Re-export merges cleanly into ~2.4 MB .sptids.jsonc
+    const exported = await runExportSptIdsFromMod(mockClient, mockContext, mockOutput, {
+      modDir: ws,
+      targetPath: sptidsPath,
+    });
+    expect(exported).toMatchObject({
+      targetPath: sptidsPath,
+      addedCount: 1,
+      updatedCount: 0,
+    });
+    expect(vscodeState.errorMessages).toEqual([]);
+    expect(vscodeState.appliedEdits.some((e) => e.fsPath === sptidsPath && e.text?.includes(exportId))).toBe(
+      true
+    );
+
+    // 2. Quick Fix adds a new ID cleanly to ~2.4 MB .sptids.jsonc
+    vscodeState.appliedEdits.length = 0;
+    registerQuickFixCommands(mockContext);
+    const addCmd = vscodeState.registeredCommands.get(INTERNAL_CMD_ADD_SPTID);
+    const ignoreCmd = vscodeState.registeredCommands.get(INTERNAL_CMD_IGNORE_WATCH);
+    const docUri = makeUri('file', join(ws, 'mod.ts'));
+
+    await addCmd!(docUri, quickFixId, { label: 'Quick Fixed Item' });
+    expect(vscodeState.errorMessages).toEqual([]);
+    expect(
+      vscodeState.appliedEdits.some((e) => e.fsPath === sptidsPath && e.text?.includes(quickFixId))
+    ).toBe(true);
+
+    // 3. Quick Fix into > 2 MB mod.watch.jsonc is still blocked by the 2 MB cap
+    vscodeState.appliedEdits.length = 0;
+    await ignoreCmd!(docUri, watchIgnoreId);
+    expect(vscodeState.appliedEdits).toEqual([]);
+    expect(vscodeState.errorMessages.some((m) => m.includes('2 MB'))).toBe(true);
+  });
+
+  it('enforces per-file-type size caps in collectOpenConfigOverrides (10 MB for .sptids*, 2 MB for mod.watch.jsonc)', () => {
+    const ws = makeTempDir('spt-open-overrides-cap-');
+    const okSptIds = join(ws, '.sptids.jsonc');
+    const tooBigSptIds = join(ws, 'sub', '.sptids');
+    const okWatch = join(ws, 'mod.watch.jsonc');
+    const tooBigWatch = join(ws, 'sub', 'mod.watch.jsonc');
+
+    const spt24Mb = `{"schemaVersion": 1, "pad": "${'a'.repeat(2_600_000)}"}`;
+    const sptOver10Mb = `{"schemaVersion": 1, "pad": "${'b'.repeat(10 * 1024 * 1024 + 128)}"}`;
+    const watchSmall = '{"schemaVersion": 2}';
+    const watchOver2Mb = `{"schemaVersion": 2, "pad": "${'c'.repeat(2 * 1024 * 1024 + 128)}"}`;
+
+    vscodeState.textDocuments = [
+      makeMockDocument(makeUri('file', okSptIds), spt24Mb, { isDirty: true }),
+      makeMockDocument(makeUri('file', tooBigSptIds), sptOver10Mb, { isDirty: true }),
+      makeMockDocument(makeUri('file', okWatch), watchSmall, { isDirty: true }),
+      makeMockDocument(makeUri('file', tooBigWatch), watchOver2Mb, { isDirty: true }),
+    ];
+
+    const overrides = collectOpenConfigOverrides();
+    expect(overrides.has(normalizePathKey(okSptIds))).toBe(true);
+    expect(overrides.has(normalizePathKey(tooBigSptIds))).toBe(false);
+    expect(overrides.has(normalizePathKey(okWatch))).toBe(true);
+    expect(overrides.has(normalizePathKey(tooBigWatch))).toBe(false);
   });
 });

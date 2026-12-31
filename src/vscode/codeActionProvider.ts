@@ -7,7 +7,11 @@ import {
   VANILLA_SHADOW_DIAGNOSTIC_CODE,
 } from '../core/diagnosticsEngine.js';
 import { stripCommentsPreservingPositions } from '../core/scanner.js';
-import { resolveTargetSptIdsFile, upsertSptIdsEntry } from '../core/sptidsLoader.js';
+import {
+  MAX_SPTIDS_FILE_BYTES,
+  resolveTargetSptIdsFile,
+  upsertSptIdsEntry,
+} from '../core/sptidsLoader.js';
 import {
   addIgnoredIdToWatchProfile,
   addWatchedTargetToWatchProfile,
@@ -323,8 +327,11 @@ export function registerQuickFixCommands(
         openOverrides
       );
       try {
-        const result = await applySafeWorkspaceJsoncEdit(targetPath, folder, (existing) =>
-          upsertSptIdsEntry(existing, id, label.trim())
+        const result = await applySafeWorkspaceJsoncEdit(
+          targetPath,
+          folder,
+          (existing) => upsertSptIdsEntry(existing, id, label.trim()),
+          { maxBytes: MAX_SPTIDS_FILE_BYTES }
         );
         if (result.status === 'applied') {
           await workspaceContext.refresh();

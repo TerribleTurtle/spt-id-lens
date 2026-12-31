@@ -29,10 +29,12 @@ import {
   CLONED_FROM_META_KEY,
   isSptIdsFilename,
   loadSptIdsFileInto,
+  MAX_SPTIDS_FILE_BYTES,
 } from './sptidsLoader.js';
 import type { CompactEntity, EntityLocation } from './types.js';
 
 const MAX_MOD_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_SPTIDS_FILE_MB = Math.round(MAX_SPTIDS_FILE_BYTES / (1024 * 1024));
 const MAX_MOD_FILES_PER_SCAN = 1500;
 const MAX_INSTALLED_MOD_DIRS = 100;
 const MAX_INSTALLED_MOD_FILES_PER_MOD = 500;
@@ -880,6 +882,7 @@ export function indexModDirectory(
       locations: fileLocations,
       filesLoaded,
       warnings,
+      skipWarning: `Skipped ${fullPath}: file is a symlink, unreadable, or exceeds ${MAX_SPTIDS_FILE_MB} MB.`,
     });
     for (const [id, loaded] of fileEntities) {
       const prev = entities.get(id);
@@ -1034,7 +1037,7 @@ export function indexExternalIdSources(
         locations,
         filesLoaded,
         warnings,
-        skipWarning: `Skipped extraIdFiles entry ${candidate}: unreadable or exceeds 2 MB.`,
+        skipWarning: `Skipped extraIdFiles entry ${candidate}: unreadable or exceeds ${MAX_SPTIDS_FILE_MB} MB.`,
         errorPrefix: `Failed to load extraIdFiles entry ${candidate}`,
       });
     } else if (isSafeExternalDirectory(candidate)) {

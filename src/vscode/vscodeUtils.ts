@@ -11,7 +11,7 @@ import {
 import { PLAIN_TEXT_LANGUAGE_IDS } from '../core/inlineLabelsCore.js';
 import { RAW_ENTITY_SCHEME } from '../core/rawEntityExtractor.js';
 import { DEFAULT_SEARCH_LIMIT, searchEntities, type SearchResult } from '../core/search.js';
-import { isSptIdsFilename } from '../core/sptidsLoader.js';
+import { isSptIdsFilename, MAX_SPTIDS_FILE_BYTES } from '../core/sptidsLoader.js';
 import type { CompactEntity } from '../core/types.js';
 import { isWatchProfileFilename } from '../core/watchProfile.js';
 import type { WorkspaceContext } from './workspaceContext.js';
@@ -144,10 +144,17 @@ export function collectOpenConfigOverrides(): Map<string, string> {
       continue;
     }
     const fsPath = doc.uri.fsPath;
-    if (!isSptIdsFilename(fsPath) && !isWatchProfileFilename(fsPath)) {
+    const isSptIds = isSptIdsFilename(fsPath);
+    const isWatchProfile = !isSptIds && isWatchProfileFilename(fsPath);
+    if (!isSptIds && !isWatchProfile) {
       continue;
     }
-    overrides.set(normalizePathKey(fsPath), doc.getText());
+    const maxBytes = isSptIds ? MAX_SPTIDS_FILE_BYTES : MAX_JSONC_EDIT_BYTES;
+    const text = doc.getText();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      continue;
+    }
+    overrides.set(normalizePathKey(fsPath), text);
   }
   return overrides;
 }

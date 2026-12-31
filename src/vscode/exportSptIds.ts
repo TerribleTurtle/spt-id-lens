@@ -9,6 +9,7 @@ import {
 import { resolveInstalledModsDir } from '../core/paths.js';
 import {
   exportModToSptIdsJsonc,
+  MAX_SPTIDS_FILE_BYTES,
   resolveWritableSptIdsTarget,
   type ExportModSptIdsResult,
 } from '../core/sptidsLoader.js';
@@ -160,11 +161,15 @@ function resolveValidatedExportTargetPath(
   allowedRoot: string
 ): string | null {
   try {
-    const initialState = inspectSafeWorkspaceJsoncFile(initialPath, allowedRoot);
+    const initialState = inspectSafeWorkspaceJsoncFile(initialPath, allowedRoot, {
+      maxBytes: MAX_SPTIDS_FILE_BYTES,
+    });
     // Never corrupt a legacy nested .sptids file: route writes to sibling .sptids.jsonc.
     const writablePath = resolveWritableSptIdsTarget(initialPath, initialState.text);
     if (writablePath !== initialPath) {
-      inspectSafeWorkspaceJsoncFile(writablePath, allowedRoot);
+      inspectSafeWorkspaceJsoncFile(writablePath, allowedRoot, {
+        maxBytes: MAX_SPTIDS_FILE_BYTES,
+      });
     }
     return writablePath;
   } catch (err) {
@@ -262,20 +267,25 @@ export async function runExportSptIdsFromMod(
   let editStatus: 'applied' | 'unchanged' | 'failed' = 'failed';
 
   try {
-    const editResult = await applySafeWorkspaceJsoncEdit(targetPath, targetRoot, (existingText) => {
-      const next = exportModToSptIdsJsonc({
-        existingText,
-        extracted: indexed.entities,
-        vanillaCatalogHasId: vanillaIndex ? (id) => vanillaIndex.hasCatalogId(id) : undefined,
-        resolveVanillaEntity: vanillaIndex ? (id) => vanillaIndex.get(id) : undefined,
-        overwriteExisting: arg?.overwriteExisting ?? false,
-      });
-      captured.result = next;
-      if (next.addedCount === 0 && next.updatedCount === 0) {
-        return null;
-      }
-      return next.text;
-    });
+    const editResult = await applySafeWorkspaceJsoncEdit(
+      targetPath,
+      targetRoot,
+      (existingText) => {
+        const next = exportModToSptIdsJsonc({
+          existingText,
+          extracted: indexed.entities,
+          vanillaCatalogHasId: vanillaIndex ? (id) => vanillaIndex.hasCatalogId(id) : undefined,
+          resolveVanillaEntity: vanillaIndex ? (id) => vanillaIndex.get(id) : undefined,
+          overwriteExisting: arg?.overwriteExisting ?? false,
+        });
+        captured.result = next;
+        if (next.addedCount === 0 && next.updatedCount === 0) {
+          return null;
+        }
+        return next.text;
+      },
+      { maxBytes: MAX_SPTIDS_FILE_BYTES }
+    );
     editStatus = editResult.status;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
