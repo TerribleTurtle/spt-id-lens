@@ -3,6 +3,7 @@ import {
   applyEdits,
   modify,
   parseTree,
+  type Edit as JsoncEdit,
   type FormattingOptions,
   type Node as JsoncNode,
   type ParseError,
@@ -23,6 +24,7 @@ import {
   stripBom,
   type JsonRecord,
 } from './json.js';
+import { stripCommentsPreservingPositions } from './scanner.js';
 import {
   isValidEntityKind,
   type CompactEntity,
@@ -820,6 +822,73 @@ function toSptIdsSchemaValue(
   return obj;
 }
 
+function appendBatchEntriesToJsoncRoot(
+  text: string,
+  additions: ReadonlyArray<{ key: string; value: string | SptIdsSchemaObjectValue }>
+): string | null {
+  if (additions.length === 0) {
+    return text;
+  }
+  const clean = stripBom(text);
+  const bomOffset = text.length - clean.length;
+  const errors: ParseError[] = [];
+  const root = parseTree(clean, errors, {
+    allowTrailingComma: true,
+    disallowComments: false,
+  });
+  if (!root || errors.length > 0 || root.type !== 'object') {
+    return null;
+  }
+
+  const closeBraceAt = bomOffset + root.offset + root.length - 1;
+  if (text.charAt(closeBraceAt) !== '}') {
+    return null;
+  }
+
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const indent = '  ';
+  const block = additions
+    .map(({ key, value }) => {
+      const serialized = JSON.stringify(value, null, 2).replace(/\n/g, `${eol}${indent}`);
+      return `${indent}${JSON.stringify(key)}: ${serialized}`;
+    })
+    .join(`,${eol}`);
+
+  let closeLineStart = closeBraceAt;
+  while (
+    closeLineStart > 0 &&
+    (text.charAt(closeLineStart - 1) === ' ' || text.charAt(closeLineStart - 1) === '\t')
+  ) {
+    closeLineStart--;
+  }
+  const closeOnOwnLine = closeLineStart > 0 && text.charAt(closeLineStart - 1) === '\n';
+
+  const edits: JsoncEdit[] = [];
+  if (root.children && root.children.length > 0) {
+    const lastProp = root.children[root.children.length - 1]!;
+    const lastPropEnd = bomOffset + lastProp.offset + lastProp.length;
+    const tailCode = stripCommentsPreservingPositions(
+      text.slice(lastPropEnd, closeBraceAt),
+      '.jsonc'
+    );
+    const hasTrailingComma = tailCode.includes(',');
+    if (!hasTrailingComma) {
+      edits.push({ offset: lastPropEnd, length: 0, content: ',' });
+    }
+    if (closeOnOwnLine && closeLineStart > lastPropEnd) {
+      edits.push({ offset: closeLineStart, length: 0, content: `${block}${eol}` });
+    } else {
+      edits.push({ offset: closeBraceAt, length: 0, content: `${eol}${block}${eol}` });
+    }
+  } else if (closeOnOwnLine) {
+    edits.push({ offset: closeLineStart, length: 0, content: `${block}${eol}` });
+  } else {
+    edits.push({ offset: closeBraceAt, length: 0, content: `${eol}${block}${eol}` });
+  }
+
+  return applyEdits(text, edits);
+}
+
 /**
  * Comment-safely merges extracted mod entities into `.sptids.jsonc` via `jsonc-parser`:
  * - Excludes vanilla catalog IDs (avoiding `sptIdLens.vanillaShadow` warnings)
@@ -835,15 +904,16 @@ export function exportModToSptIdsJsonc(
       'Cannot export v1 entries into a legacy .sptids file; export to sibling .sptids.jsonc instead.'
     );
   }
-  let text =
-    input.existingText !== null && input.existingText.trim().length > 0
-      ? input.existingText
-      : '{\n  "schemaVersion": 1\n}\n';
+  const isFreshTarget =
+    input.existingText === null || input.existingText.trim().length === 0;
+  let text = isFreshTarget ? '{\n  "schemaVersion": 1\n}\n' : input.existingText!;
 
   // Map normalized lowercase ID -> existing raw key casing so we never emit duplicate-case keys
   const existingKeyByNorm = new Map<string, string>();
-  for (const loc of extractSptIdsKeyLocations(text)) {
-    existingKeyByNorm.set(loc.id, loc.raw);
+  if (!isFreshTarget) {
+    for (const loc of extractSptIdsKeyLocations(text)) {
+      existingKeyByNorm.set(loc.id, loc.raw);
+    }
   }
 
   const extractedByNormId = new Map<string, CompactEntity>();
@@ -858,6 +928,9 @@ export function exportModToSptIdsJsonc(
   let updatedCount = 0;
   let skippedExistingCount = 0;
   let skippedVanillaCount = 0;
+
+  const updates: Array<{ key: string; value: string | SptIdsSchemaObjectValue }> = [];
+  const additions: Array<{ key: string; value: string | SptIdsSchemaObjectValue }> = [];
 
   const sortedIds = [...input.extracted.keys()].sort((a, b) => a.localeCompare(b));
   for (const rawId of sortedIds) {
@@ -885,16 +958,44 @@ export function exportModToSptIdsJsonc(
       input.resolveVanillaEntity
     );
     const value = toSptIdsSchemaValue(entity, resolvedParentId);
-    const edits = modify(text, [targetKey], value, {
-      formattingOptions: DEFAULT_FORMATTING,
-    });
-    text = applyEdits(text, edits);
 
     if (existingRawKey !== undefined) {
+      updates.push({ key: targetKey, value });
       updatedCount++;
     } else {
       existingKeyByNorm.set(id, targetKey);
+      additions.push({ key: targetKey, value });
       addedCount++;
+    }
+  }
+
+  if (isFreshTarget) {
+    const rootObj: Record<string, unknown> = { schemaVersion: 1 };
+    for (const entry of additions) {
+      rootObj[entry.key] = entry.value;
+    }
+    text = `${JSON.stringify(rootObj, null, 2)}\n`;
+  } else {
+    for (const entry of updates) {
+      const edits = modify(text, [entry.key], entry.value, {
+        formattingOptions: DEFAULT_FORMATTING,
+      });
+      text = applyEdits(text, edits);
+    }
+
+    if (additions.length > 0) {
+      const batched =
+        additions.length > 16 ? appendBatchEntriesToJsoncRoot(text, additions) : null;
+      if (batched !== null) {
+        text = batched;
+      } else {
+        for (const entry of additions) {
+          const edits = modify(text, [entry.key], entry.value, {
+            formattingOptions: DEFAULT_FORMATTING,
+          });
+          text = applyEdits(text, edits);
+        }
+      }
     }
   }
 

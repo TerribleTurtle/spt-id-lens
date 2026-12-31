@@ -48,6 +48,19 @@ const EXTRA_MOD_SKIP_DIRS: ReadonlySet<string> = new Set([
   'bundles',
 ]);
 
+/** WTT operational db/* folders holding offer/loadout/spawn instance IDs rather than reusable template definitions. */
+const IGNORED_WTT_DB_DOMAINS: ReadonlySet<string> = new Set([
+  'customassortschemes',
+  'custombotloadouts',
+  'customlootspawnservice',
+  'customlootspawns',
+  'customquestzones',
+  'customstaticspawns',
+  'custombuffs',
+  'customriglayouts',
+  'customslotimages',
+]);
+
 export interface IndexedModData {
   entities: Map<string, CompactEntity>;
   locations: Map<string, EntityLocation>;
@@ -358,10 +371,10 @@ export function indexModDirectory(
       return false;
     }
     const domain = segs[dbIdx + 1];
-    if (domain === 'customlocales') {
+    if (domain === 'customlocales' || domain === 'locales') {
       return true;
     }
-    if (domain === 'customquests' && segs.includes('locales')) {
+    if ((domain === 'customquests' || domain === 'quests') && segs.includes('locales')) {
       return true;
     }
     if (domain === 'customachievements' && segs.includes('locales')) {
@@ -436,6 +449,15 @@ export function indexModDirectory(
 
     const dbIdx = segs.indexOf('db');
     const domain = dbIdx >= 0 ? segs[dbIdx + 1] : undefined;
+    const fileLower = basename(filePath).toLowerCase();
+    if (
+      (domain !== undefined && IGNORED_WTT_DB_DOMAINS.has(domain)) ||
+      (dbIdx >= 0 &&
+        segs.length === dbIdx + 2 &&
+        (fileLower === 'assort.json' || fileLower === 'assort.jsonc'))
+    ) {
+      continue;
+    }
     const text = readUtf8FileCapped(filePath, MAX_MOD_FILE_BYTES);
     if (text === null) {
       continue;
@@ -456,7 +478,25 @@ export function indexModDirectory(
       addedFromFile = true;
     };
 
-    if (domain === 'customitems' || domain === 'customquestitems') {
+    if (
+      dbIdx >= 0 &&
+      segs.length === dbIdx + 2 &&
+      (fileLower === 'base.json' || fileLower === 'base.jsonc') &&
+      isRecord(parsed)
+    ) {
+      const traderId = normalizeMongoId(parsed['_id'] ?? parsed['id']);
+      const nickname =
+        getNonEmptyString(parsed, 'nickname') ?? getNonEmptyString(parsed, 'name');
+      if (traderId && (nickname || Array.isArray(parsed['loyaltyLevels']))) {
+        record({
+          id: traderId,
+          kind: 'trader',
+          name: nickname ?? traderId,
+          description: getNonEmptyString(parsed, 'description'),
+          source: 'sptids',
+        });
+      }
+    } else if (domain === 'customitems' || domain === 'customquestitems' || domain === 'items') {
       if (isRecord(parsed)) {
         for (const [key, rawVal] of Object.entries(parsed)) {
           const id = normalizeMongoId(key);
@@ -543,9 +583,8 @@ export function indexModDirectory(
           source: 'sptids',
         });
       }
-    } else if (domain === 'customquests') {
-      const fileLower = basename(filePath).toLowerCase();
-      const inQuestsDir = segs.includes('quests');
+    } else if (domain === 'customquests' || domain === 'quests') {
+      const inQuestsDir = domain === 'quests' || segs.includes('quests');
       const isIgnoredQuestMeta =
         segs.includes('questassort') ||
         fileLower.startsWith('questtimedata') ||
@@ -828,17 +867,43 @@ export function indexModDirectory(
     }
   }
 
-  // Pass 3: .sptids* files inside the mod take highest precedence within that mod
+  // Pass 3: .sptids* files inside the mod take highest precedence on labels/locations,
+  // while preserving richer kind/parentId/clone metadata discovered in Pass 2 when legacy .sptids omits them.
   const preferredLocale = options.preferredLocale ?? 'en';
   for (const fullPath of sptidsFiles) {
+    const fileEntities = new Map<string, CompactEntity>();
+    const fileLocations = new Map<string, EntityLocation>();
     loadSptIdsFileInto({
       filePath: fullPath,
       preferredLocale,
-      entities,
-      locations,
+      entities: fileEntities,
+      locations: fileLocations,
       filesLoaded,
       warnings,
     });
+    for (const [id, loaded] of fileEntities) {
+      const prev = entities.get(id);
+      if (prev) {
+        const mergedParentId = loaded.parentId ?? prev.parentId;
+        const prevCloned = prev.meta?.[CLONED_FROM_META_KEY];
+        let mergedMeta = loaded.meta;
+        if (!mergedParentId && typeof prevCloned === 'string' && !mergedMeta?.[CLONED_FROM_META_KEY]) {
+          mergedMeta = { ...(mergedMeta ?? {}), [CLONED_FROM_META_KEY]: prevCloned };
+        }
+        entities.set(id, {
+          ...loaded,
+          kind: loaded.kind === 'custom' && prev.kind !== 'custom' ? prev.kind : loaded.kind,
+          parentId: mergedParentId,
+          meta: mergedMeta,
+        });
+      } else {
+        entities.set(id, loaded);
+      }
+      const loc = fileLocations.get(id);
+      if (loc) {
+        locations.set(id, loc);
+      }
+    }
   }
 
   return { entities, locations, filesLoaded, filesScanned: allFiles.length, warnings };

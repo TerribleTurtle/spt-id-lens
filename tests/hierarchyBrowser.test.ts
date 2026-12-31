@@ -226,4 +226,68 @@ describe('Phase 4.1: HierarchyBrowserModel & Handbook descendant search', () => 
     // Unknown ID returns null
     expect(model.resolveContainerParentId('deadbeefdeadbeefdeadbeef')).toBeNull();
   });
+
+  it('attaches custom (.sptids) entities under Template Nodes when parentId points to a node, but not under traders or items', () => {
+    const customInNodeId = '69c000000000000000000001';
+    const customInTraderId = '69c000000000000000000002';
+    const customInItemId = '69c000000000000000000003';
+
+    const model = new HierarchyBrowserModel([
+      ...makeSampleCatalog(),
+      {
+        id: customInNodeId,
+        kind: 'custom',
+        name: 'Legacy .sptids Rifle',
+        parentId: '100000000000000000000003', // Assault Rifle node
+        source: 'sptids',
+      },
+      {
+        id: customInTraderId,
+        kind: 'custom',
+        name: 'Trader-Parented Custom',
+        parentId: '500000000000000000000001', // Prapor (trader, not a Template Node)
+        source: 'sptids',
+      },
+      {
+        id: customInItemId,
+        kind: 'custom',
+        name: 'Item-Parented Custom',
+        parentId: '300000000000000000000001', // M4A1 (item, not a Template Node)
+        source: 'sptids',
+      },
+    ]);
+
+    const rootNodes = model.getRoots({ mode: 'nodes' });
+    expect(rootNodes).toHaveLength(1);
+    // Leaf count increases from 2 -> 3 for the Assault Rifle node hierarchy
+    expect(rootNodes[0]).toMatchObject({ id: '100000000000000000000001', leafCount: 3 });
+
+    const arNode = model.getEntity('100000000000000000000003')!;
+    const arChildren = model.getChildren({
+      type: 'entity',
+      id: arNode.id,
+      entity: arNode,
+      mode: 'nodes',
+      leafCount: 3,
+      hasChildren: true,
+    });
+    expect(arChildren.map((c) => (c.type === 'entity' ? c.id : ''))).toContain(customInNodeId);
+    expect(model.getDescendants('100000000000000000000003').map((e) => e.id)).toContain(
+      customInNodeId
+    );
+    expect(model.resolveContainerParentId(customInNodeId)).toBe('100000000000000000000003');
+
+    // M4A1 item must NOT gain child nodes from customInItemId, and trader-parented custom stays out of Template Nodes
+    const m4 = model.getEntity('300000000000000000000001')!;
+    const m4Children = model.getChildren({
+      type: 'entity',
+      id: m4.id,
+      entity: m4,
+      mode: 'nodes',
+      leafCount: 0,
+      hasChildren: false,
+    });
+    expect(m4Children).toEqual([]);
+    expect(model.resolveContainerParentId(customInTraderId)).toBeNull();
+  });
 });

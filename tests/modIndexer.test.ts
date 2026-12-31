@@ -936,4 +936,232 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
       modCountCapped.warnings.some((w) => /100-mod limit/i.test(w) && w.includes('101'))
     ).toBe(true);
   });
+
+  it('indexes WTT db/Items, db/locales, db/Quests, and trader db/base.json while skipping operational assort/loadout/lootspawn files and preserving richer kind/parentId across legacy .sptids', () => {
+    const modDir = makeTempDir('spt-real-wtt-shapes-');
+    const ammoId = '69a100000000000000000001';
+    const rifleId = '69a100000000000000000002';
+    const slotNoiseId = '69a100000000000000000003';
+    const questId = '69a100000000000000000004';
+    const questAssortNoiseId = '69a100000000000000000005';
+    const traderId = '69a100000000000000000006';
+    const assortNoiseId = '69a100000000000000000007';
+    const customAssortNoiseId = '69a100000000000000000008';
+    const botLoadoutNoiseId = '69a100000000000000000009';
+    const lootSpawnNoiseId = '69a10000000000000000000a';
+    const zoneNoiseId = '69a10000000000000000000b';
+    const vanillaAmmoTpl = '5fc275cf85fd526b824a571a';
+    const vanillaAmmoNode = '5485a8684bdc2da71d8b4567';
+    const vanillaRifleNode = '5447b5f14bdc2d61278b4567';
+
+    mkdirSync(join(modDir, 'db', 'Items'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'locales'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'Quests', traderId, 'locales'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'Quests', traderId, 'questAssort'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomAssortSchemes'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomBotLoadouts'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomLootspawnService'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomQuestZones'), { recursive: true });
+
+    // db/Items with symbolic parentId ("AMMO") and nested slot _id that must NOT become a custom entity
+    writeFileSync(
+      join(modDir, 'db', 'Items', 'WeaponsAndAmmo.json'),
+      JSON.stringify({
+        [ammoId]: {
+          itemTplToClone: vanillaAmmoTpl,
+          parentId: 'AMMO',
+        },
+        [rifleId]: {
+          itemTplToClone: '5447a9cd4bdc2dbd208b4567',
+          parentId: vanillaRifleNode,
+          overrideProperties: {
+            Slots: [{ _id: slotNoiseId, _name: 'mod_stock' }],
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    // db/locales/en.json enrichment overlay
+    writeFileSync(
+      join(modDir, 'db', 'locales', 'en.json'),
+      JSON.stringify({
+        [`${ammoId} Name`]: '.338 Norma Magnum',
+        [`${ammoId} ShortName`]: '.338 NM',
+        [`${rifleId} Name`]: 'AEK-971 Rifle',
+      }),
+      'utf8'
+    );
+
+    // Legacy .sptids inside same mod with Tarkov Type ("ASSAULT_RIFLE") must NOT downgrade db/Items kind/parentId
+    writeFileSync(
+      join(modDir, '.sptids'),
+      JSON.stringify({
+        [rifleId]: {
+          en: {
+            Name: 'AEK-971 Legacy Label',
+            ShortName: 'AEK',
+            Type: 'ASSAULT_RIFLE',
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    // db/Quests/<traderId>/*.json + locales + ignored questAssort
+    writeFileSync(
+      join(modDir, 'db', 'Quests', traderId, 'TraderQuests.json'),
+      JSON.stringify({
+        [questId]: { _id: questId, traderId, QuestName: 'Fallback' },
+      }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'Quests', traderId, 'locales', 'en.json'),
+      JSON.stringify({ [`${questId} name`]: 'Real Armory Quest' }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'Quests', traderId, 'questAssort', 'assort.json'),
+      JSON.stringify({ success: { [questAssortNoiseId]: rifleId } }),
+      'utf8'
+    );
+
+    // Custom trader db/base.json + operational db/assort.json + other operational WTT folders
+    writeFileSync(
+      join(modDir, 'db', 'base.json'),
+      JSON.stringify({ _id: traderId, nickname: 'Artem', loyaltyLevels: [] }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'assort.json'),
+      JSON.stringify({ items: [{ _id: assortNoiseId, _tpl: rifleId, parentId: 'hideout' }] }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomAssortSchemes', 'prapor.json'),
+      JSON.stringify({ PRAPOR: { items: [{ _id: customAssortNoiseId, _tpl: rifleId }] } }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomBotLoadouts', 'boss.json'),
+      JSON.stringify({ id: botLoadoutNoiseId }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomLootspawnService', 'spawns.json'),
+      JSON.stringify([{ _id: lootSpawnNoiseId }]),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'db', 'CustomQuestZones', 'zones.json'),
+      JSON.stringify([{ id: zoneNoiseId }]),
+      'utf8'
+    );
+
+    const indexed = indexModDirectory(modDir);
+
+    // Real entities indexed cleanly with right kinds and names
+    expect(indexed.entities.get(ammoId)).toMatchObject({
+      kind: 'item',
+      name: '.338 Norma Magnum',
+      shortName: '.338 NM',
+    });
+    expect(indexed.entities.get(rifleId)).toMatchObject({
+      kind: 'item',
+      name: 'AEK-971 Legacy Label',
+      shortName: 'AEK',
+      parentId: vanillaRifleNode,
+    });
+    expect(indexed.entities.get(questId)).toMatchObject({
+      kind: 'quest',
+      name: 'Real Armory Quest',
+      parentId: traderId,
+    });
+    expect(indexed.entities.get(traderId)).toMatchObject({
+      kind: 'trader',
+      name: 'Artem',
+    });
+
+    // Operational/slot noise must NOT pollute indexed entities
+    for (const noiseId of [
+      slotNoiseId,
+      questAssortNoiseId,
+      assortNoiseId,
+      customAssortNoiseId,
+      botLoadoutNoiseId,
+      lootSpawnNoiseId,
+      zoneNoiseId,
+    ]) {
+      expect(indexed.entities.has(noiseId), `Expected noise ID ${noiseId} to be skipped`).toBe(false);
+    }
+
+    // Symbolic "AMMO" parentId falls back to itemTplToClone via vanilla index on export
+    const exported = exportModToSptIdsJsonc({
+      existingText: null,
+      extracted: indexed.entities,
+      resolveVanillaEntity: (id) =>
+        id === vanillaAmmoTpl
+          ? { id: vanillaAmmoTpl, kind: 'item', parentId: vanillaAmmoNode }
+          : undefined,
+    });
+    const reloaded = parseSptIdsText(exported.text, '.sptids.jsonc');
+    expect(reloaded.get(ammoId)?.parentId).toBe(vanillaAmmoNode);
+    expect(reloaded.get(rifleId)?.parentId).toBe(vanillaRifleNode);
+    expect(reloaded.get(traderId)?.kind).toBe('trader');
+  });
+
+  it('batch-exports large entity sets into commented and trailing-comma .sptids.jsonc preserving all comments and passing AJV', () => {
+    const schema = JSON.parse(
+      readFileSync(join(process.cwd(), 'schemas', 'sptids.v1.schema.json'), 'utf8')
+    ) as Record<string, unknown>;
+    const validate = new Ajv({ allErrors: true, strict: false }).compile(schema);
+
+    const extracted = new Map<string, CompactEntity>();
+    for (let i = 0; i < 60; i++) {
+      const id = `69b00000000000000000${i.toString(16).padStart(4, '0')}`;
+      extracted.set(id, {
+        id,
+        kind: i % 2 === 0 ? 'item' : 'custom',
+        name: `Batch Entity ${i}`,
+        parentId: '5447b5f14bdc2d61278b4567',
+        source: 'sptids',
+      });
+    }
+
+    const commentedExisting = [
+      '{',
+      '  // header comment',
+      '  "schemaVersion": 1,',
+      '  "69b000000000000000000000": "User Edited Entry" // inline comment',
+      '  // footer comment',
+      '}',
+      '',
+    ].join('\n');
+
+    const res = exportModToSptIdsJsonc({
+      existingText: commentedExisting,
+      extracted,
+    });
+    expect(res.addedCount).toBe(59);
+    expect(res.skippedExistingCount).toBe(1);
+    expect(res.text).toContain('// header comment');
+    expect(res.text).toContain('// inline comment');
+    expect(res.text).toContain('// footer comment');
+    expect(res.text).toContain('"User Edited Entry"');
+
+    const parsed = parseJsoncText(res.text, '.sptids.jsonc');
+    expect(validate(parsed), JSON.stringify(validate.errors)).toBe(true);
+
+    // Also verify trailing-comma existing file and single-line existing file
+    const trailingComma = '{\n  "schemaVersion": 1,\n  "69b000000000000000000000": "Keep",\n}\n';
+    const resTrailing = exportModToSptIdsJsonc({ existingText: trailingComma, extracted });
+    expect(resTrailing.addedCount).toBe(59);
+    expect(validate(parseJsoncText(resTrailing.text, '.sptids.jsonc'))).toBe(true);
+
+    const singleLine = '{"schemaVersion": 1}';
+    const resSingle = exportModToSptIdsJsonc({ existingText: singleLine, extracted });
+    expect(resSingle.addedCount).toBe(60);
+    expect(validate(parseJsoncText(resSingle.text, '.sptids.jsonc'))).toBe(true);
+  });
 });

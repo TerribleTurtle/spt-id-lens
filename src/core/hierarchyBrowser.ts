@@ -116,19 +116,24 @@ export class HierarchyBrowserModel {
     }
 
     for (const e of entities) {
-      // 1. Template Node tree (nodes + items + customizationNodes + customizations)
+      // 1. Template Node tree (nodes + items + customizationNodes + customizations + node-parented custom items)
       if (
         e.kind === 'node' ||
         e.kind === 'item' ||
         e.kind === 'customizationNode' ||
-        e.kind === 'customization'
+        e.kind === 'customization' ||
+        e.kind === 'custom'
       ) {
         const parentKey = e.parentId?.toLowerCase();
-        if (parentKey && this.entityById.has(parentKey)) {
-          let bucket = this.templateChildren.get(parentKey);
+        const parentEntity = parentKey ? this.entityById.get(parentKey) : undefined;
+        if (
+          parentEntity &&
+          (e.kind !== 'custom' || TEMPLATE_CONTAINER_KINDS.has(parentEntity.kind))
+        ) {
+          let bucket = this.templateChildren.get(parentKey!);
           if (!bucket) {
             bucket = [];
-            this.templateChildren.set(parentKey, bucket);
+            this.templateChildren.set(parentKey!, bucket);
           }
           bucket.push(e);
         } else if (TEMPLATE_CONTAINER_KINDS.has(e.kind)) {
