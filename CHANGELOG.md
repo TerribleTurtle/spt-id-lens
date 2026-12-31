@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.0] - 2026-12-31
+
+### Added
+- Optional 24-hex `parentId` field on `v1Entry` in `schemas/sptids.v1.schema.json` (keeping `schemaVersion: 1` and `additionalProperties: false`), emitted by `Export .sptids.jsonc from Mod` (resolving omitted or symbolic `parentId` from WTT `CustomItems` / `Items` / `CustomQuestItems` `itemTplToClone` and C# `NewItemFromCloneDetails` via the loaded vanilla index) so portable `.sptids.jsonc` files preserve hover parent links and Template Nodes hierarchy browsing.
+- Installed `user/mods/` export support in `Export .sptids.jsonc from Mod` (`installedModsDir`, auto-detected `user/mods/` folders, and a QuickPick entry for the active live SPT install) using the 3,000-file / 100-mod installed-mods budget instead of the 1,500-file single-mod cap.
+- Explicit scan-cap truncation warnings whenever `walkWorkspaceFiles` hits `maxFiles` or installed-mod indexing hits the 100-mod / 3,000-file budget, surfaced in Output logs and export completion warnings.
+
+### Changed
+- Expanded WTT mod indexing to support `db/Items/`, `db/locales/`, `db/Quests/`, and custom trader `db/base.json`, skip operational WTT offer/loadout/spawn files (`assort.json`, `CustomAssortSchemes`, `CustomBotLoadouts`, `CustomLootspawn*`, `CustomQuestZones`, etc.), preserve richer `kind`/`parentId` when merging legacy mod `.sptids` files, attach node-parented `custom` entities in the Template Nodes browser, and batch-write large `.sptids.jsonc` exports in linear time.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

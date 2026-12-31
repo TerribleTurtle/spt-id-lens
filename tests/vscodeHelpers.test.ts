@@ -39,6 +39,8 @@ interface MockVscodeState {
   infoMessages: string[];
   warnMessages: string[];
   errorMessages: string[];
+  quickPickSelector?: (items: readonly { label: string }[]) => unknown;
+  lastQuickPickItems: readonly { label: string; description?: string }[];
   appliedEdits: Array<{ kind: 'create' | 'insert' | 'replace'; fsPath: string; text?: string }>;
 }
 
@@ -55,6 +57,8 @@ const vscodeState: MockVscodeState = {
   infoMessages: [],
   warnMessages: [],
   errorMessages: [],
+  quickPickSelector: undefined,
+  lastQuickPickItems: [],
   appliedEdits: [],
 };
 
@@ -152,6 +156,7 @@ vi.mock('vscode', () => {
     Range,
     CodeAction,
     WorkspaceEdit,
+    ProgressLocation: { Notification: 15 },
     CodeActionKind: {
       QuickFix: makeKind('quickfix'),
       Refactor: makeKind('refactor'),
@@ -229,6 +234,15 @@ vi.mock('vscode', () => {
         return undefined;
       },
       showInputBox: async () => 'Test Label',
+      withProgress: async <T>(_opts: unknown, task: () => Promise<T>) => task(),
+      showQuickPick: async <T extends { label: string; description?: string }>(
+        items: readonly T[]
+      ) => {
+        vscodeState.lastQuickPickItems = items;
+        return vscodeState.quickPickSelector
+          ? (vscodeState.quickPickSelector(items) as T | undefined)
+          : undefined;
+      },
     },
     commands: {
       registerCommand: (id: string, cb: (...args: unknown[]) => unknown) => {
@@ -247,6 +261,7 @@ import {
   registerQuickFixCommands,
   SptCodeActionProvider,
 } from '../src/vscode/codeActionProvider.js';
+import { runExportSptIdsFromMod } from '../src/vscode/exportSptIds.js';
 import type { IndexClient } from '../src/vscode/indexClient.js';
 import { getActiveConfigResource } from '../src/vscode/settings.js';
 import {
@@ -271,6 +286,8 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
     vscodeState.infoMessages.length = 0;
     vscodeState.warnMessages.length = 0;
     vscodeState.errorMessages.length = 0;
+    vscodeState.quickPickSelector = undefined;
+    vscodeState.lastQuickPickItems = [];
     vscodeState.appliedEdits.length = 0;
   });
 
@@ -477,5 +494,130 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
       document: makeMockDocument(makeUri('file', join(nonSptFolder, 'readme.md')), '# hi'),
     };
     expect(getActiveConfigResource()?.fsPath).toBe(nonSptFolder);
+  });
+
+  it('routes runExportSptIdsFromMod through installedModsDir (3,000-file / 100-mod budget), resolves vanilla clone parentId, and surfaces scan warnings', async () => {
+    const root = makeTempDir('spt-export-installed-');
+    const sptRoot = join(root, 'SPT_Runtime');
+    const dataDir = join(sptRoot, 'SPT_Data');
+    const modsDir = join(sptRoot, 'user', 'mods');
+    const wsDir = join(root, 'my_workspace');
+    mkdirSync(join(dataDir, 'database'), { recursive: true });
+    mkdirSync(modsDir, { recursive: true });
+    mkdirSync(wsDir, { recursive: true });
+
+    vscodeState.workspaceFolders = [{ uri: makeUri('file', wsDir), name: 'my_workspace', index: 0 }];
+
+    const vanillaNodeId = '5447b5f14bdc2d61278b4567';
+    const vanillaM4Id = '5447a9cd4bdc2dbd208b4567';
+    const customId = '699100000000000000000001';
+
+    const vanillaMap = new Map<string, CompactEntity>([
+      [vanillaNodeId, { id: vanillaNodeId, kind: 'node', name: 'Assault rifle', source: 'vanilla' }],
+      [
+        vanillaM4Id,
+        { id: vanillaM4Id, kind: 'item', name: 'Colt M4A1', parentId: vanillaNodeId, source: 'vanilla' },
+      ],
+    ]);
+
+    const indexCalls: Array<{
+      extraIdFiles: readonly string[];
+      installedModsDir: string | null | undefined;
+    }> = [];
+    let nextWarnings: string[] = [];
+
+    const mockClient = {
+      getIndex: () => ({
+        summary: {
+          source: { kind: 'spt-data', rootPath: dataDir },
+        },
+        hasCatalogId: (id: string) => vanillaMap.has(id),
+        get: (id: string) => vanillaMap.get(id),
+      }),
+      indexExternalMods: async (
+        extraIdFiles: readonly string[],
+        installedModsDir: string | null | undefined
+      ) => {
+        indexCalls.push({ extraIdFiles, installedModsDir });
+        return {
+          entities: new Map<string, CompactEntity>([
+            [
+              customId,
+              {
+                id: customId,
+                kind: 'item',
+                name: 'Installed Mod Rifle',
+                shortName: 'IMR',
+                source: 'sptids',
+                meta: { 'Cloned From': vanillaM4Id },
+              },
+            ],
+          ]),
+          locations: new Map(),
+          filesLoaded: [],
+          warnings: nextWarnings,
+          elapsedMs: 1,
+        };
+      },
+    } as unknown as IndexClient;
+
+    const refreshSpy = vi.fn(async () => {});
+    const mockContext = {
+      refresh: refreshSpy,
+    } as unknown as WorkspaceContext;
+    const outputLines: string[] = [];
+    const mockOutput = {
+      appendLine: (line: string) => outputLines.push(line),
+      show: vi.fn(),
+    } as unknown as vscode.OutputChannel;
+
+    // 1. Explicit installedModsDir writes to workspace targetPath and resolves vanilla parentId via itemTplToClone
+    const wsTarget = join(wsDir, '.sptids.jsonc');
+    const res1 = await runExportSptIdsFromMod(mockClient, mockContext, mockOutput, {
+      installedModsDir: modsDir,
+      targetPath: wsTarget,
+    });
+    expect(res1).toMatchObject({
+      targetPath: wsTarget,
+      addedCount: 1,
+      updatedCount: 0,
+      warnings: [],
+    });
+    expect(indexCalls[0]).toEqual({ extraIdFiles: [], installedModsDir: modsDir });
+    const insertOp = vscodeState.appliedEdits.find(
+      (e) => e.kind === 'insert' && e.fsPath === wsTarget
+    );
+    expect(insertOp?.text).toContain(`"parentId": "${vanillaNodeId}"`);
+
+    // 2. Passing user/mods via modDir auto-routes through installedModsDir (NOT extraIdFiles 1,500-file cap)
+    //    and surfaces scan truncation warnings via showWarningMessage
+    nextWarnings = [`Truncated installed mods scan in ${modsDir}: reached 3000-file total limit.`];
+    vscodeState.warnMessages.length = 0;
+    const res2 = await runExportSptIdsFromMod(mockClient, mockContext, mockOutput, {
+      modDir: modsDir,
+    });
+    expect(res2?.targetPath).toBe(join(modsDir, '.sptids.jsonc'));
+    expect(res2?.warnings).toEqual(nextWarnings);
+    expect(indexCalls[1]).toEqual({ extraIdFiles: [], installedModsDir: modsDir });
+    expect(vscodeState.warnMessages.some((m) => m.includes('1 scan warning(s)'))).toBe(true);
+    expect(outputLines.some((l) => l.includes('3000-file total limit'))).toBe(true);
+
+    // 3. Interactive QuickPick offers Installed Mods (user/mods/) and routes via installedModsDir
+    nextWarnings = [];
+    vscodeState.quickPickSelector = (items) =>
+      items.find((i) => i.label.includes('Installed Mods (user/mods/)'));
+    const res3 = await runExportSptIdsFromMod(mockClient, mockContext, mockOutput);
+    expect(res3?.targetPath).toBe(join(modsDir, '.sptids.jsonc'));
+    expect(indexCalls[2]).toEqual({ extraIdFiles: [], installedModsDir: modsDir });
+
+    // 4. Arbitrary targetPath outside both installedModsDir and workspace folders is rejected
+    const outsideDir = makeTempDir('spt-export-outside-');
+    vscodeState.errorMessages.length = 0;
+    const res4 = await runExportSptIdsFromMod(mockClient, mockContext, mockOutput, {
+      installedModsDir: modsDir,
+      targetPath: join(outsideDir, '.sptids.jsonc'),
+    });
+    expect(res4).toBeNull();
+    expect(vscodeState.errorMessages.some((m) => /outside/i.test(m))).toBe(true);
   });
 });

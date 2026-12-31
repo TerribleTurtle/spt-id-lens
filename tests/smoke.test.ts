@@ -309,6 +309,7 @@ describe('v1.0.0 locked public contract smoke', () => {
       'name',
       'shortName',
       'kind',
+      'parentId',
       'description',
     ]);
     // Both legacy branches must disallow schemaVersion and reject arbitrary root keys

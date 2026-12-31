@@ -1,4 +1,4 @@
-# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.2.0`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.3.0`)
 
 Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
@@ -23,16 +23,16 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
 | Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Create Mod Version form fields (`1.2.0`, single-build `Tools` release)
+## 2. Create Mod Version form fields (`1.3.0`, single-build `Tools` release)
 
 | Field | Rule | Value to enter |
 | :--- | :--- | :--- |
-| Version Number | Required (bare SemVer, max 50 chars) | `1.2.0` |
+| Version Number | Required (bare SemVer, max 50 chars) | `1.3.0` |
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
-| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.2.0/spt-id-lens-1.2.0-forge.zip` |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.3.0/spt-id-lens-1.3.0-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.2.0` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
-| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.2.0-forge.zip` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.3.0` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.3.0-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
 | Publish Date | Optional | `Now` |
@@ -57,23 +57,23 @@ An offline VS Code extension and local MCP server for SPT 3.11-5.0 modders. Poin
 ### What It Does
 
 - Inline labels and log readability: shows `/* ShortName */` labels next to recognized 24-hex IDs in JSON, JSONC, C#, TypeScript, and config files, plus `[Name]` labels in `.log`, `.txt`, `.md`, and untitled log pastes without raising warnings on logs.
-- Rich hover stats and raw JSON viewer: hover any ID for ballistics, flea blacklist and stack sizes, weapon and armor zones, stim buffs, grenades, scopes, filtered containers, quest unlocks, hideout crafts, Scav Case yields, maps, traders, suits, customizations, or presets. Use `Ctrl+Click`, `F12`, `Alt+F12`, or the right-click SPT ID Lens menu to open read-only `spt-id-lens://` raw JSON tabs or jump to custom declarations.
+- Rich hover stats and raw JSON viewer: hover any ID for ballistics, flea blacklist and stack sizes, weapon and armor zones, stim buffs, grenades, scopes, containers, quests, hideout crafts, Scav Case yields, maps, traders, suits, customizations, or presets. Press `Ctrl+Click`, `F12`, or `Alt+F12` to open read-only `spt-id-lens://` raw JSON tabs or jump to custom declarations.
 
 ![Split editor with loadout.jsonc beside a read-only virtual raw SPT JSON tab showing recursive inline ammo labels](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-raw-json.png)
 
 *Read-only `spt-id-lens://` raw JSON tabs open side by side with recursive inline labels inside nested item and ammo filters.*
 
-- Category browser, search, and bulk insert: opens on Handbook Categories by default (including uncategorized items) alongside Template Nodes and Entity Kinds, with clickable leaf inspection, `@item`/`@quest`/`@custom`/`@parent:` filters, match counts, 200-item paging, bulk-insert confirmation above 50 IDs, and Peek Descendants.
+- Category browser, search, and bulk insert: browse Handbook Categories, Template Nodes (including custom items with a `parentId`), and Entity Kinds with `@item`/`@quest`/`@custom`/`@parent:` filters, match counts, clickable inspection, bulk insert, and Peek Descendants.
 
 ![SPT ID Lens Search and Insert ID picker showing matching items, quests, and presets with offline stats and quick-inspect buttons](https://raw.githubusercontent.com/TerribleTurtle/spt-id-lens/main/assets/preview-search.png)
 
 *Quick Search filters items, quests, and presets offline with stat previews and one-click raw JSON inspection.*
 
-- Custom IDs and installed mod indexing: reads `.sptids`, `.sptids.json`, and `.sptids.jsonc` files (including nested-locale layouts) without modifying existing `.sptids` files, supports opt-in indexing of external `.sptids*` files or installed `user/mods/` (including WTT-CommonLib `db/*` layouts) toggleable from the Status sidebar, and exports comment-safe `.sptids.jsonc` files.
-- Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT mod workspaces (keeping the Status Bar and right-click editor menu hidden in unrelated repos), runs off-thread workspace scans, and adds comment-safe Quick Fixes, quote autocomplete, Copy Selection with Resolved Names, a Status Bar action menu, and monotonic MongoId generation.
-- Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, workspace scan, and annotation tools plus one-click config copy (including VS Code `.vscode/mcp.json` format) so coding assistants read your local SPT database offline.
+- Custom IDs and installed mods: reads `.sptids*` files (including nested-locale layouts) without modifying legacy `.sptids` files, indexes opt-in `extraIdFiles` or installed `user/mods/` (including WTT mods and custom traders) from the Status sidebar, and exports portable `.sptids.jsonc` files from single mods or all installed `user/mods/` with automatic `parentId` links and scan-cap warnings.
+- Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT workspaces (keeping the Status Bar and editor menu hidden elsewhere), runs background workspace scans, and adds Quick Fixes, quote autocomplete, Copy Selection with Resolved Names, and MongoId generation.
+- Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, scan, and annotation tools plus one-click config copy (including `.vscode/mcp.json`).
 
-Pairs well with `spt-data-diff`: use SPT ID Lens inside VS Code while writing mod files, and use `spt-data-diff` in the terminal or CI to audit full cross-version server diffs.
+Works alongside [spt-data-diff](https://sp-mod.com/mod/3568/spt-data-diff) for cross-version diffs and portable `.json.gz` snapshots, and [SPT Preset Exporter](https://spt-presets.terribleturtles.dev) for exporting profile weapon builds to `ItemPresets` and WTT-CommonLib JSON.
 
 ### Install & Setup
 
@@ -108,16 +108,15 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 
 ---
 
-## 4. Version Notes for `1.2.0` (Paste into Create Mod Version -> Description)
+## 4. Version Notes for `1.3.0` (Paste into Create Mod Version -> Description)
 
 ```markdown
-One-click installed mod indexing in the Status sidebar, a faster Handbook-first Category Browser, right-click editor actions, and quieter behavior outside SPT workspaces.
+Export portable custom IDs from single mods or your entire installed `user/mods/` folder with automatic parent links, broader WTT mod indexing, and clear scan-limit warnings.
 
-- Status sidebar and menus: toggle installed mod indexing in one click, launch search or reload from the Status title bar, open loaded custom ID files, and use the new Status Bar action menu and right-click editor menu.
-- Hover cards and node labels: hover cards place Inspect Raw JSON, Copy ID, and Inspect Parent above compact Price and Size lines so links stay above the fold, and category nodes show real names inline.
-- Category Browser and search: opens on Handbook Categories by default with clickable raw JSON and declaration opens, bulk-insert confirmation above 50 IDs, and Quick Search match counts with quoted parent filters.
-- Self-ID hovers and VS Code MCP copy: workspace self-declared IDs show file-and-line hovers with Go to Declaration jumps, Peek Descendants resolves an item's parent automatically, and MCP copy supports `.vscode/mcp.json`.
-- Smarter setup and quiet reliability: enclosing SPT installs load automatically, detected installs appear first and save as your default, multi-install setups show a Status Bar count, load errors add Retry, and unrelated repos stay quiet.
+- Portable parent links on export: exported `.sptids.jsonc` files resolve cloned vanilla parents automatically, keeping Inspect Parent links and Template Nodes browsing intact when switching to a portable snapshot.
+- Whole `user/mods/` export: export all installed mods from your active live SPT folder in one pass under the 100-mod and 3,000-file budget, with linear-time batch writing for large modpacks.
+- Broader WTT mod indexing: reads WTT item, locale, quest, and custom trader folders, skips noisy offer, loadout, and spawn files, preserves richer legacy `.sptids` kinds, and attaches custom items under Template Nodes.
+- Clear scan-cap warnings: logs explicit Output entries and export notices whenever a workspace or installed-mods scan hits its file or mod limit so truncated results never fail silently.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
