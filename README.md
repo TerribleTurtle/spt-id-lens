@@ -97,12 +97,12 @@ The server speaks newline-delimited JSON-RPC 2.0 (NDJSON) over `stdin`/`stdout` 
 
 | Setting | Default | Scope | Description |
 | :--- | :--- | :--- | :--- |
-| `sptIdLens.dataSource` | `""` | Resource | Path to an SPT installation folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` v2 snapshot **file** (restricted in untrusted workspaces; prefer `SPT ID Lens: Select Data Source` to browse). |
+| `sptIdLens.dataSource` | `""` | Resource | Path to an SPT installation folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` v2 snapshot **file** — folders containing a single `.json.gz` snapshot also resolve automatically (restricted in untrusted workspaces; prefer `SPT ID Lens: Select Data Source` to browse). |
 | `sptIdLens.locale` | `"en"` | Resource | Active locale code for live `SPT_Data` display names (snapshots always use English display names). |
 | `sptIdLens.autoDetect` | `true` | Window | Auto-discover a local SPT installation when `sptIdLens.dataSource` is empty. |
 | `sptIdLens.inlineLabels.enabled` | `true` | Resource | Render inline entity name labels next to recognized 24-hex IDs in the active viewport. |
 | `sptIdLens.diagnostics.enabled` | `true` | Resource | Highlight unrecognized 24-hex IDs in SPT mod workspaces. |
-| `sptIdLens.extraIdFiles` | `[]` | Resource | Opt-in external `.sptids*` files or mod directories to index for custom mod IDs only — not vanilla `.json.gz` snapshots (requires Workspace Trust). |
+| `sptIdLens.extraIdFiles` | `[]` | Resource | Opt-in external `.sptids*` files (up to 10 MB) or mod directories to index for custom mod IDs only — not vanilla `.json.gz` snapshots (requires Workspace Trust). |
 | `sptIdLens.indexInstalledMods` | `false` | Resource | Opt-in indexing of installed `user/mods/` folders (including WTT `db/*` mods) under your live SPT installation (requires Workspace Trust; also toggleable directly from the Status sidebar). |
 
 ## Commands
@@ -128,7 +128,7 @@ The Status sidebar also provides title-bar Search and Reload icons, clickable st
 
 ## Custom IDs (`.sptids.jsonc`)
 
-Add a `.sptids`, `.sptids.json`, or `.sptids.jsonc` file in your workspace (up to depth 2) to name custom IDs and silence unknown-ID warnings. You can also export custom IDs from a single mod or a `user/mods/` folder (up to 100 mods / 3,000 files, with a warning if a cap is hit) via the Command Palette (`SPT ID Lens: Export .sptids.jsonc from Mod`) or the `Status` sidebar -> expand `Tools` -> `Export .sptids.jsonc from Mod`. Live `SPT_Data` users get an `Installed Mods (user/mods/)` picker item; `.json.gz` snapshot users pick `Browse for another mod folder...` -> `user/mods/`, writing `user/mods/.sptids.jsonc`. Exported entries keep `parentId` links (resolving WTT `itemTplToClone` automatically) so **Inspect Parent** and Template Nodes still work when you switch to a snapshot. Files validate offline against the bundled schema:
+Add a `.sptids`, `.sptids.json`, or `.sptids.jsonc` file in your workspace (up to depth 2, 10 MB per file; oversized files log a skip warning in Output) to name custom IDs and silence unknown-ID warnings. You can also export custom IDs from a single mod or a `user/mods/` folder (up to 100 mods / 3,000 files, with a warning if a cap is hit) via the Command Palette (`SPT ID Lens: Export .sptids.jsonc from Mod`) or the `Status` sidebar -> expand `Tools` -> `Export .sptids.jsonc from Mod`. Live `SPT_Data` users get an `Installed Mods (user/mods/)` picker item; `.json.gz` snapshot users pick `Browse for another mod folder...` -> `user/mods/`, writing `user/mods/.sptids.jsonc`. Exported entries keep `parentId` links (resolving WTT `itemTplToClone` automatically) so **Inspect Parent** and Template Nodes still work when you switch to a snapshot. Files validate offline against the bundled schema:
 
 ```jsonc
 {
@@ -164,7 +164,7 @@ Working on a second PC or laptop without a full SPT install? Generate a portable
 spt-data-diff snapshot <SPT_Data> <out.json.gz>
 ```
 
-Then run `SPT ID Lens: Select Data Source` -> `Browse for .json.gz snapshot...` and pick the **`.json.gz` file itself** (not its parent folder, and not `sptIdLens.extraIdFiles`, which is only for custom `.sptids*` or mod folders). If you open a standalone `.json` file outside a recognized SPT workspace, click the **SPT ID Lens** magnifying-glass icon in the Activity Bar once to activate the extension.
+Then run `SPT ID Lens: Select Data Source` -> `Browse for .json.gz snapshot...` and pick the **`.json.gz` file itself** (not `sptIdLens.extraIdFiles`, which is only for custom `.sptids*` or mod folders). If you point `sptIdLens.dataSource` at a folder containing a single `.json.gz` snapshot, SPT ID Lens also resolves it automatically and logs a non-blocking tip recommending the direct file path (folders with multiple `.json.gz` files ask you to choose one explicitly). If you open a standalone `.json` file outside a recognized SPT workspace, click the **SPT ID Lens** magnifying-glass icon in the Activity Bar once to activate the extension.
 
 ## Companion tools
 

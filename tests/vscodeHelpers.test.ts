@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTempDirTracker } from './helpers.js';
@@ -33,6 +33,7 @@ interface MockVscodeState {
   isTrusted: boolean;
   folderDataSources: Map<string, string>;
   workspaceDataSource: string | undefined;
+  globalDataSource: string | undefined;
   applyEditResult: boolean;
   saveResult: boolean;
   registeredCommands: Map<string, (...args: unknown[]) => unknown>;
@@ -41,6 +42,8 @@ interface MockVscodeState {
   errorMessages: string[];
   quickPickSelector?: (items: readonly { label: string }[]) => unknown;
   lastQuickPickItems: readonly { label: string; description?: string }[];
+  lastOpenDialogOptions: { defaultUri?: MockUri; title?: string } | undefined;
+  openDialogResult: MockUri[] | undefined;
   appliedEdits: Array<{ kind: 'create' | 'insert' | 'replace'; fsPath: string; text?: string }>;
 }
 
@@ -51,6 +54,7 @@ const vscodeState: MockVscodeState = {
   isTrusted: true,
   folderDataSources: new Map(),
   workspaceDataSource: undefined,
+  globalDataSource: undefined,
   applyEditResult: true,
   saveResult: true,
   registeredCommands: new Map(),
@@ -59,6 +63,8 @@ const vscodeState: MockVscodeState = {
   errorMessages: [],
   quickPickSelector: undefined,
   lastQuickPickItems: [],
+  lastOpenDialogOptions: undefined,
+  openDialogResult: undefined,
   appliedEdits: [],
 };
 
@@ -146,6 +152,9 @@ vi.mock('vscode', () => {
       this.ops.push({ kind: 'replace', fsPath: uri.fsPath, text });
     }
   }
+  class ThemeIcon {
+    public constructor(public readonly id: string) {}
+  }
   const makeKind = (value: string) => ({
     value,
     intersects: (other: { value: string }) =>
@@ -156,6 +165,9 @@ vi.mock('vscode', () => {
     Range,
     CodeAction,
     WorkspaceEdit,
+    ThemeIcon,
+    ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
     ProgressLocation: { Notification: 15 },
     CodeActionKind: {
       QuickFix: makeKind('quickfix'),
@@ -174,19 +186,30 @@ vi.mock('vscode', () => {
       get textDocuments() {
         return vscodeState.textDocuments;
       },
-      getConfiguration: (_section?: string, resource?: MockUri) => ({
-        inspect: (key: string) => {
-          if (key !== 'dataSource') {
-            return undefined;
-          }
-          const folderKey = resource ? resolve(resource.fsPath).toLowerCase() : undefined;
-          return {
-            workspaceFolderValue: folderKey ? vscodeState.folderDataSources.get(folderKey) : undefined,
-            workspaceValue: vscodeState.workspaceDataSource,
-          };
-        },
-        get: <T>(_key: string, defaultValue?: T) => defaultValue,
-      }),
+      getConfiguration: (_section?: string, resource?: MockUri) => {
+        const folderKey = resource ? resolve(resource.fsPath).toLowerCase() : undefined;
+        return {
+          inspect: (key: string) => {
+            if (key !== 'dataSource') {
+              return undefined;
+            }
+            return {
+              workspaceFolderValue: folderKey ? vscodeState.folderDataSources.get(folderKey) : undefined,
+              workspaceValue: vscodeState.workspaceDataSource,
+              globalValue: vscodeState.globalDataSource,
+            };
+          },
+          get: <T>(key: string, defaultValue?: T) => {
+            if (key === 'dataSource') {
+              const folderVal = folderKey ? vscodeState.folderDataSources.get(folderKey) : undefined;
+              const effective = folderVal ?? vscodeState.workspaceDataSource ?? vscodeState.globalDataSource;
+              return (effective ?? defaultValue) as T;
+            }
+            return defaultValue;
+          },
+          update: async () => {},
+        };
+      },
       getWorkspaceFolder: (uri: MockUri) => {
         if (uri.scheme !== 'file') {
           return undefined;
@@ -243,6 +266,43 @@ vi.mock('vscode', () => {
           ? (vscodeState.quickPickSelector(items) as T | undefined)
           : undefined;
       },
+      createQuickPick: <T extends { label: string }>() => {
+        let acceptCb: (() => void) | undefined;
+        let hideCb: (() => void) | undefined;
+        const qp = {
+          title: '',
+          placeholder: '',
+          items: [] as readonly T[],
+          selectedItems: [] as readonly T[],
+          matchOnDescription: false,
+          matchOnDetail: false,
+          onDidAccept: (cb: () => void) => {
+            acceptCb = cb;
+            return { dispose: () => {} };
+          },
+          onDidTriggerItemButton: () => ({ dispose: () => {} }),
+          onDidHide: (cb: () => void) => {
+            hideCb = cb;
+            return { dispose: () => {} };
+          },
+          show: () => {
+            vscodeState.lastQuickPickItems = qp.items;
+            const chosen = vscodeState.quickPickSelector?.(qp.items) as T | undefined;
+            if (chosen) {
+              qp.selectedItems = [chosen];
+              acceptCb?.();
+            } else {
+              hideCb?.();
+            }
+          },
+          dispose: () => {},
+        };
+        return qp;
+      },
+      showOpenDialog: async (options?: { defaultUri?: MockUri; title?: string }) => {
+        vscodeState.lastOpenDialogOptions = options;
+        return vscodeState.openDialogResult;
+      },
     },
     commands: {
       registerCommand: (id: string, cb: (...args: unknown[]) => unknown) => {
@@ -261,6 +321,10 @@ import {
   registerQuickFixCommands,
   SptCodeActionProvider,
 } from '../src/vscode/codeActionProvider.js';
+import {
+  resolveSafeBrowseDefaultUri,
+  runSelectDataSource,
+} from '../src/vscode/dataSourceCommands.js';
 import { runExportSptIdsFromMod } from '../src/vscode/exportSptIds.js';
 import type { IndexClient } from '../src/vscode/indexClient.js';
 import { getActiveConfigResource } from '../src/vscode/settings.js';
@@ -282,6 +346,7 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
     vscodeState.isTrusted = true;
     vscodeState.folderDataSources.clear();
     vscodeState.workspaceDataSource = undefined;
+    vscodeState.globalDataSource = undefined;
     vscodeState.applyEditResult = true;
     vscodeState.saveResult = true;
     vscodeState.registeredCommands.clear();
@@ -290,6 +355,8 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
     vscodeState.errorMessages.length = 0;
     vscodeState.quickPickSelector = undefined;
     vscodeState.lastQuickPickItems = [];
+    vscodeState.lastOpenDialogOptions = undefined;
+    vscodeState.openDialogResult = undefined;
     vscodeState.appliedEdits.length = 0;
   });
 
@@ -724,5 +791,68 @@ describe('VS Code save integrity & multi-root SPT folder fallback', () => {
     expect(overrides.has(normalizePathKey(tooBigSptIds))).toBe(false);
     expect(overrides.has(normalizePathKey(okWatch))).toBe(true);
     expect(overrides.has(normalizePathKey(tooBigWatch))).toBe(false);
+  });
+
+  it('seeds showOpenDialog defaultUri from trusted safe dataSource or its parent while blocking UNC, symlink, and untrusted paths', async () => {
+    const root = makeTempDir('spt-default-uri-');
+    const snapDir = join(root, 'snapshots');
+    const sptDir = join(root, 'SPT_5.0');
+    const symlinkTarget = join(root, 'real_target');
+    const symlinkDir = join(root, 'link_dir');
+    mkdirSync(snapDir, { recursive: true });
+    mkdirSync(sptDir, { recursive: true });
+    mkdirSync(symlinkTarget, { recursive: true });
+    symlinkSync(symlinkTarget, symlinkDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const snapFile = join(snapDir, 'spt-5.0.json.gz');
+    writeFileSync(snapFile, Buffer.from([0x1f, 0x8b, 0x08, 0x00]));
+    const missingInSnapDir = join(snapDir, 'deleted.json.gz');
+
+    // 1. Direct safe directory -> seeds that directory
+    expect(resolveSafeBrowseDefaultUri(sptDir)?.fsPath).toBe(sptDir);
+    // 2. Existing snapshot file -> seeds its parent directory
+    expect(resolveSafeBrowseDefaultUri(snapFile)?.fsPath).toBe(snapDir);
+    // 3. Missing file inside safe directory -> recovers to parent directory
+    expect(resolveSafeBrowseDefaultUri(missingInSnapDir)?.fsPath).toBe(snapDir);
+    // 4. UNC/device paths and symlink/junction paths -> never passed as defaultUri
+    expect(resolveSafeBrowseDefaultUri('\\\\evil-server\\share\\SPT')).toBeUndefined();
+    expect(resolveSafeBrowseDefaultUri(`\\\\?\\${sptDir}`)).toBeUndefined();
+    expect(resolveSafeBrowseDefaultUri(symlinkDir)).toBeUndefined();
+    expect(resolveSafeBrowseDefaultUri(join(symlinkDir, 'missing.json.gz'))).toBeUndefined();
+
+    // 5. End-to-end runSelectDataSource: trusted workspace passes safe defaultUri; untrusted ignores workspace dataSource
+    vscodeState.workspaceFolders = [{ uri: makeUri('file', root), name: 'ws', index: 0 }];
+    vscodeState.workspaceDataSource = snapFile;
+    vscodeState.quickPickSelector = (items) =>
+      items.find((i) => i.label.includes('Browse for .json.gz snapshot'));
+    vscodeState.openDialogResult = undefined;
+
+    const mockClient = { setSourceOrigin: vi.fn() } as unknown as IndexClient;
+    const mockOutput = { appendLine: vi.fn() } as unknown as vscode.OutputChannel;
+
+    const getDialogDefaultPath = (): string | undefined =>
+      vscodeState.lastOpenDialogOptions?.defaultUri?.fsPath;
+
+    await runSelectDataSource(mockClient, mockOutput, []);
+    expect(getDialogDefaultPath()).toBe(snapDir);
+
+    // Untrusted workspace with workspace-only dataSource -> defaultUri MUST be undefined
+    vscodeState.isTrusted = false;
+    vscodeState.lastOpenDialogOptions = undefined;
+    await runSelectDataSource(mockClient, mockOutput, []);
+    expect(getDialogDefaultPath()).toBeUndefined();
+
+    // Untrusted workspace with safe Global dataSource -> uses trusted Global parent directory
+    vscodeState.globalDataSource = sptDir;
+    vscodeState.lastOpenDialogOptions = undefined;
+    await runSelectDataSource(mockClient, mockOutput, []);
+    expect(getDialogDefaultPath()).toBe(sptDir);
+
+    // Trusted workspace with UNC dataSource -> defaultUri MUST be undefined
+    vscodeState.isTrusted = true;
+    vscodeState.workspaceDataSource = '\\\\evil-server\\share\\SPT';
+    vscodeState.lastOpenDialogOptions = undefined;
+    await runSelectDataSource(mockClient, mockOutput, []);
+    expect(getDialogDefaultPath()).toBeUndefined();
   });
 });
