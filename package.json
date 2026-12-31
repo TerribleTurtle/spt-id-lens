@@ -1,7 +1,7 @@
 {
   "name": "spt-id-lens",
   "displayName": "SPT ID Lens",
-  "description": "Inline ID names, hover stats & raw JSON for 3.11-5.0 from your local install or snapshots (offline). Plus category browser, unknown-ID checks, WTT export & MCP.",
+  "description": "SPT 3.11-5.0 inline ID names, hover stats & raw JSON from your local install or snapshots (offline). Plus category browser, unknown-ID checks, WTT export & MCP.",
   "version": "1.2.0",
   "publisher": "terribleturtle",
   "license": "MIT",
