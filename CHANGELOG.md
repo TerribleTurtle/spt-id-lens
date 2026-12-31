@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.3.1] - 2026-12-31
 
 ### Added
 - Depth-0 single-snapshot folder fallback in `detectDataSource` so pointing `sptIdLens.dataSource` at a folder containing a single valid `.json.gz` v2 snapshot resolves cleanly and emits a non-blocking warning recommending a direct file path (rejecting multi-snapshot ambiguity, symlinks/UNC/reparse points, non-gzip files, and `> 64 MB` compressed files).

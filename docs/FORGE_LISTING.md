@@ -1,4 +1,4 @@
-# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.3.0`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.3.1`)
 
 Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
@@ -23,16 +23,16 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
 | Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Create Mod Version form fields (`1.3.0`, single-build `Tools` release)
+## 2. Create Mod Version form fields (`1.3.1`, single-build `Tools` release)
 
 | Field | Rule | Value to enter |
 | :--- | :--- | :--- |
-| Version Number | Required (bare SemVer, max 50 chars) | `1.3.0` |
+| Version Number | Required (bare SemVer, max 50 chars) | `1.3.1` |
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
-| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.3.0/spt-id-lens-1.3.0-forge.zip` |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.3.1/spt-id-lens-1.3.1-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.3.0` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
-| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.3.0-forge.zip` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.3.1` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.3.1-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
 | Publish Date | Optional | `Now` |
@@ -110,15 +110,15 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 
 ---
 
-## 4. Version Notes for `1.3.0` (Paste into Create Mod Version -> Description)
+## 4. Version Notes for `1.3.1` (Paste into Create Mod Version -> Description)
 
 ```markdown
-Export portable custom IDs from single mods or your entire installed `user/mods/` folder with automatic parent links, broader WTT mod indexing, and clear scan-limit warnings.
+Smoother offline snapshot setup and larger custom ID file support for big modpacks, with clearer warnings and safer browse recovery.
 
-- Portable parent links on export: exported `.sptids.jsonc` files resolve cloned vanilla parents automatically, keeping Inspect Parent links and Template Nodes browsing intact when switching to a portable snapshot.
-- Whole `user/mods/` export: export all installed mods from your active live SPT folder in one pass under the 100-mod and 3,000-file budget, with linear-time batch writing for large modpacks.
-- Broader WTT mod indexing: reads WTT item, locale, quest, and custom trader folders, skips noisy offer, loadout, and spawn files, preserves richer legacy `.sptids` kinds, and attaches custom items under Template Nodes.
-- Clear scan-cap warnings: logs explicit Output entries and export notices whenever a workspace or installed-mods scan hits its file or mod limit so truncated results never fail silently.
+- Larger custom ID files: raised the `.sptids*` read, export, Quick Fix, and editor buffer limit from 2 MB to 10 MB so large modpack exports load cleanly, with explicit skip warnings in Output if a file exceeds the cap.
+- Single-snapshot folder fallback: pointing your data source at a folder holding one `.json.gz` v2 snapshot now loads automatically and logs a direct-file tip, while rejecting multi-snapshot folders, symlinks, and oversized files.
+- Smarter browse recovery: folder and snapshot browse dialogs now reopen in your configured path (or its parent folder) when safe, skipping network shares, symlinks, and untrusted workspace paths.
+- Clearer setup guidance: tightened setting hints and docs for `.json.gz` snapshots, custom ID files, and activating the sidebar on standalone config files.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
