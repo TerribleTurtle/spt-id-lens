@@ -69,7 +69,7 @@ An offline VS Code extension and local MCP server for SPT 3.11-5.0 modders. Poin
 
 *Quick Search filters items, quests, and presets offline with stat previews and one-click raw JSON inspection.*
 
-- Custom IDs and installed mods: reads `.sptids*` files (including nested-locale layouts) without modifying legacy `.sptids` files, indexes opt-in `extraIdFiles` or installed `user/mods/` (including WTT mods and custom traders) from the Status sidebar, and exports portable `.sptids.jsonc` files from single mods or all installed `user/mods/` with automatic `parentId` links and scan-cap warnings.
+- Custom IDs and installed mods: reads `.sptids*` files (up to 10 MB per file, including nested-locale layouts) without modifying legacy `.sptids` files, indexes opt-in `extraIdFiles` or installed `user/mods/` (including WTT mods and custom traders) from the Status sidebar, and exports portable `.sptids.jsonc` files from single mods or all installed `user/mods/` with automatic `parentId` links and scan-cap warnings.
 - Quiet unknown-ID checks and authoring tools: flags unrecognized 24-hex IDs only in SPT workspaces (keeping the Status Bar and editor menu hidden elsewhere), runs background workspace scans, and adds Quick Fixes, quote autocomplete, Copy Selection with Resolved Names, and MongoId generation.
 - Local MCP server: bundles a local stdio MCP server with 8 read-only lookup, search, raw JSON, descendant, scan, and annotation tools plus one-click config copy (including `.vscode/mcp.json`).
 
@@ -92,7 +92,7 @@ Modding on a second PC or laptop without a full SPT install? Generate a portable
 spt-data-diff snapshot <SPT_Data> <out.json.gz>
 ```
 
-Then run `SPT ID Lens: Select Data Source` -> `Browse for .json.gz snapshot...` and pick the **`.json.gz` file itself** (not its parent folder, and not `sptIdLens.extraIdFiles`, which is only for custom `.sptids*` or mod folders).
+Then run `SPT ID Lens: Select Data Source` -> `Browse for .json.gz snapshot...` and pick the **`.json.gz` file itself** (not `sptIdLens.extraIdFiles`, which is only for custom `.sptids*` or mod folders). Pointing `sptIdLens.dataSource` at a folder containing a single `.json.gz` snapshot also resolves automatically with a non-blocking tip recommending the direct file path.
 
 To uninstall, remove SPT ID Lens from the Extensions view (or run `code --uninstall-extension terribleturtle.spt-id-lens`). You can optionally delete the `terribleturtle.spt-id-lens` cache folder under VS Code `User/globalStorage/`. Uninstalling never touches your SPT install or mod files.
 
