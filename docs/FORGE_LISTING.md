@@ -86,11 +86,13 @@ Auto-detection checks `SPT_DATA_DIR`, trusted workspace `.env`, a unique parent 
 
 Editing a single standalone `config.json` or compiled mod folder (no `.csproj`, `package.json`, `.sptids*`, or `SPT_Data` inside)? Click the **SPT ID Lens** magnifying-glass icon in the left Activity Bar once to activate it; the extension stays quiet in unrelated repos until you do.
 
-Modding on a laptop without a full SPT install? Generate a portable v2 snapshot once from any SPT install and select the `.json.gz` file in `SPT ID Lens: Select Data Source`:
+Modding on a second PC or laptop without a full SPT install? Generate a portable v2 snapshot once from any SPT install:
 
 ```bash
 spt-data-diff snapshot <SPT_Data> <out.json.gz>
 ```
+
+Then run `SPT ID Lens: Select Data Source` -> `Browse for .json.gz snapshot...` and pick the **`.json.gz` file itself** (not its parent folder, and not `sptIdLens.extraIdFiles`, which is only for custom `.sptids*` or mod folders).
 
 To uninstall, remove SPT ID Lens from the Extensions view (or run `code --uninstall-extension terribleturtle.spt-id-lens`). You can optionally delete the `terribleturtle.spt-id-lens` cache folder under VS Code `User/globalStorage/`. Uninstalling never touches your SPT install or mod files.
 

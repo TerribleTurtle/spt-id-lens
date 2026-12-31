@@ -22,6 +22,7 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 | [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline bundled stdio MCP server over pure `src/core` | AI Coding Agents & Automation | Zero-dep `dist/mcp-server.js`; `.vscode/mcp.json` copy in `v1.2.0` | `Shipped (v0.1.0, expanded v1.2.0)` |
 | [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Parked due to multi-IDE client maintenance cost | `Deferred` |
 | [IDEA-16](#idea-16-property-value-search-prop-in-quick-search--browser) | Property-value search (`prop=`) in Quick Search & Category Browser | Custom Content & Modpack Authors | Parked for `v1.3+` to avoid bloating the compact in-memory index | `Deferred` |
+| [IDEA-17](#idea-17-standalone-json-onlanguagejson-auto-activation) | Standalone JSON (`onLanguage:json`) auto-activation | Second-PC / Standalone Config Tweakers | Cut; broader than banned `**/*.json` and triggers global worker/drive probes | `Refuted` |
 
 ---
 
@@ -120,3 +121,9 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 - Perspective: Custom item, compatibility patch, and modpack authors looking up items by raw `_props` fields (e.g., `prop=ConflictingItems`, `prop=Caliber`, `prop=armorClass`).
 - Gap: `Quick Search` and the Category Browser currently search by name, short name, ID, kind (`@item`, `@quest`, etc.), and `@parent:`, without filtering arbitrary `_props` keys or values.
 - Decision Notes: Deferred to `v1.3+`. Because `CompactEntity` intentionally stays small (~6.7 MB for 22k+ entities) rather than holding full raw `items.json` in extension host RAM, implementing `prop=` cleanly should either run on-demand streaming queries inside `indexer.worker.ts` (live `SPT_Data` / snapshot) or index a small high-value allowlist of `_props` fields without regressing warm load time or memory budget.
+
+### IDEA-17: Standalone JSON (`onLanguage:json`) Auto-Activation
+- Status: `Refuted`
+- Perspective: Players or modders opening a single standalone `.json` config file (outside a workspace with `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data/`, or `user/mods/`) on a second PC with a global snapshot configured.
+- Gap: None of the 23 bounded `activationEvents` in `package.json` fire when opening a standalone `.json` file, and VS Code does not support setting-gated or content-gated activation events.
+- Decision Notes: Refuted. Adding `onLanguage:json` is strictly broader than the explicitly banned `workspaceContains:**/*.json` and violates the bounded-activation contract (`tests/smoke.test.ts`). Opening any unrelated `.json` file in any non-SPT workspace would immediately activate `WorkspaceContext` crawls, synchronous drive probing (`discoverSptInstallsDetailed`), worker-thread hydration, and global editor listeners. Keep the 23 bounded activation events intact and direct standalone-file users to click the SPT ID Lens Activity Bar icon (`onView:sptIdLens.status`) or run `SPT ID Lens: Select Data Source` once.

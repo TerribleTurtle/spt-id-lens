@@ -97,12 +97,12 @@ The server speaks newline-delimited JSON-RPC 2.0 (NDJSON) over `stdin`/`stdout` 
 
 | Setting | Default | Scope | Description |
 | :--- | :--- | :--- | :--- |
-| `sptIdLens.dataSource` | `""` | Resource | Path to an SPT installation folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` snapshot (restricted in untrusted workspaces). |
+| `sptIdLens.dataSource` | `""` | Resource | Path to an SPT installation folder, `SPT_Data` directory, or `spt-data-diff` `.json.gz` v2 snapshot **file** (restricted in untrusted workspaces; prefer `SPT ID Lens: Select Data Source` to browse). |
 | `sptIdLens.locale` | `"en"` | Resource | Active locale code for live `SPT_Data` display names (snapshots always use English display names). |
 | `sptIdLens.autoDetect` | `true` | Window | Auto-discover a local SPT installation when `sptIdLens.dataSource` is empty. |
 | `sptIdLens.inlineLabels.enabled` | `true` | Resource | Render inline entity name labels next to recognized 24-hex IDs in the active viewport. |
 | `sptIdLens.diagnostics.enabled` | `true` | Resource | Highlight unrecognized 24-hex IDs in SPT mod workspaces. |
-| `sptIdLens.extraIdFiles` | `[]` | Resource | Opt-in external `.sptids*` files or mod directories to index for custom IDs (requires Workspace Trust). |
+| `sptIdLens.extraIdFiles` | `[]` | Resource | Opt-in external `.sptids*` files or mod directories to index for custom mod IDs only — not vanilla `.json.gz` snapshots (requires Workspace Trust). |
 | `sptIdLens.indexInstalledMods` | `false` | Resource | Opt-in indexing of installed `user/mods/` folders (including WTT `db/*` mods) under your live SPT installation (requires Workspace Trust; also toggleable directly from the Status sidebar). |
 
 ## Commands
@@ -158,11 +158,13 @@ When `sptIdLens.dataSource` is empty and `sptIdLens.autoDetect` is enabled, SPT 
 
 Live `SPT_Data` folders (SPT 3.11-5.0, including direct `database/` or one-level-deep `database/*` folder picks) load any installed locale on demand across all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`. Portable `spt-data-diff` `.json.gz` v2 snapshots work offline without a full SPT install (English display names only; schema v1 snapshots are rejected with upgrade guidance).
 
-Working on a machine without a full SPT install? Generate a portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff) and select the `.json.gz` file in `SPT ID Lens: Select Data Source`:
+Working on a second PC or laptop without a full SPT install? Generate a portable v2 snapshot once from any SPT install with [`spt-data-diff`](https://github.com/TerribleTurtle/spt-data-diff):
 
 ```bash
 spt-data-diff snapshot <SPT_Data> <out.json.gz>
 ```
+
+Then run `SPT ID Lens: Select Data Source` -> `Browse for .json.gz snapshot...` and pick the **`.json.gz` file itself** (not its parent folder, and not `sptIdLens.extraIdFiles`, which is only for custom `.sptids*` or mod folders). If you open a standalone `.json` file outside a recognized SPT workspace, click the **SPT ID Lens** magnifying-glass icon in the Activity Bar once to activate the extension.
 
 ## Companion tools
 
