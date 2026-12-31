@@ -44,11 +44,11 @@ Hovering any ID shows identical offline stats on live `SPT_Data` and v2 snapshot
 
 ## Key features
 
-- **Fast offline indexing:** Reads local `SPT_Data` (all 16 catalog domains plus `achievements.json` and `mainQuestNotes.json`, with lazy per-locale loading and friendly language names) or portable `spt-data-diff` `.json.gz` v2 snapshots in a Node `worker_threads` worker with a local disk cache (~50 ms cached load for 22k+ SPT 5.0 entities).
-- **Category browser and bulk insert:** Opens on Handbook Categories by default (including `Uncategorized Items`), alongside Template Nodes (including node-parented custom `.sptids` items) and Entity Kinds, with clickable leaf inspection, `@item`/`@quest`/`@trader`/`@node`/`@custom`/`@parent:"Assault rifle"` filtering, item counts, 200-item paging, inline Inspect/Insert/Copy/Bulk-Insert buttons (confirming above 50 IDs), and `Peek Descendants` (auto-resolving a hovered item's parent or offering a category picker).
-- **Custom IDs and installed mod indexing:** Resolves `.sptids`, `.sptids.json`, and `.sptids.jsonc` files, workspace self-IDs with `Go to Declaration`, and opt-in `sptIdLens.extraIdFiles` or installed `user/mods/` folders (covering WTT-CommonLib `db/Custom*`, `db/Items`, `db/locales`, `db/Quests`, and custom trader `db/base.json` while skipping runtime assort/loadout/spawn files, toggleable from the Status sidebar) behind VS Code Workspace Trust (`limited` Restricted Mode) with UNC, device, and symlink guards. Includes fast, comment-safe `Export .sptids.jsonc from Mod` for single mod folders or all installed `user/mods/` (up to 100 mods / 3,000 files) with portable `parentId` export (auto-resolving WTT `itemTplToClone` via the active index) and explicit scan-cap truncation warnings.
-- **Quiet unknown-ID diagnostics:** Flags unrecognized 24-hex IDs only in workspaces with a positive SPT signal (never bare `BepInEx`, `user/profiles`, or unrelated repos), ignores GUIDs, SHA hashes, comments, lockfiles, build outputs, and workspace self-IDs, flags `.sptids*` keys shadowing vanilla IDs (`sptIdLens.vanillaShadow`), surfaces config/load warnings in the Status sidebar, and persists full off-thread workspace scans in Problems.
-- **Comment-safe authoring tools:** Provides Quick Fixes and Refactors to add unknown IDs to `.sptids.jsonc` or `mod.watch.jsonc` (`ignoredIds`, `watchedIds`, `watchedParents`) and annotate recognized IDs with trailing `// Name` comments, plus a right-click SPT ID Lens editor menu, quote autocomplete on SPT 4/5 and WTT mod JSON keys and C# `MongoId` expressions, full Quick Search (`@item`, `@node`, `@quest`, `@trader`, `@location`, `@hideout`, `@preset`, `@achievement`, `@suit`, `@customization`, `@handbook`, `@slot`, `@parent:"<node>"`, `@custom`), Copy Selection with Resolved Names, and monotonic 24-hex BSON MongoId generation.
+- **Fast offline indexing:** Reads your local `SPT_Data` folder (any installed locale) or a portable `spt-data-diff` `.json.gz` v2 snapshot in a background worker with a disk cache (~50 ms warm load on 22k+ SPT 5.0 entities).
+- **Category browser and bulk insert:** Browse Handbook Categories, Template Nodes (including custom items with a `parentId`), and Entity Kinds. Filter with `@item`, `@quest`, `@custom`, or `@parent:"Assault rifle"`, inspect raw JSON in one click, or bulk-insert descendants.
+- **Custom IDs and installed mods:** Resolves `.sptids*` files, workspace self-IDs, opt-in `extraIdFiles`, and installed `user/mods/` (including WTT mods and custom traders) behind VS Code Workspace Trust. `Export .sptids.jsonc from Mod` exports a single mod or your whole `user/mods/` folder with portable `parentId` links and clear scan-cap warnings.
+- **Quiet unknown-ID checks:** Flags unrecognized 24-hex IDs only inside SPT workspaces, skips hashes, GUIDs, comments, and build outputs, catches `.sptids*` keys shadowing vanilla IDs, and runs full workspace scans in the background.
+- **Comment-safe authoring tools:** Quick Fixes for `.sptids.jsonc` and `mod.watch.jsonc`, inline `// Name` comment refactors, quote autocomplete for SPT JSON and C# `MongoId`, Copy Selection with Resolved Names, right-click editor actions, and fresh MongoId generation.
 
 ## Quickstart
 
@@ -128,7 +128,7 @@ The Status sidebar also provides title-bar Search and Reload icons, clickable st
 
 ## Custom IDs (`.sptids.jsonc`)
 
-Create `.sptids`, `.sptids.json`, or `.sptids.jsonc` in your workspace root or a nested mod subfolder (up to depth 2; Quick Fixes route to the nearest nested config), or run `Export .sptids.jsonc from Mod` on a workspace/external mod folder or directly on your live SPT install's `user/mods/` folder (up to 100 mods / 3,000 files, with explicit Output and toast warnings if a scan cap is reached). Exported entries preserve optional 24-hex `parentId` links (auto-resolving omitted or symbolic parents from WTT `CustomItems`/`Items` `itemTplToClone` and C# `NewItemFromCloneDetails` via the loaded SPT index) so hover **Inspect Parent** links and Template Nodes hierarchy browsing work portably even in snapshot mode. Files validate offline automatically against the bundled schema:
+Add a `.sptids`, `.sptids.json`, or `.sptids.jsonc` file in your workspace (up to depth 2) to name custom IDs and silence unknown-ID warnings. You can also run `Export .sptids.jsonc from Mod` on a single mod or your live `user/mods/` folder (up to 100 mods / 3,000 files, with a warning if a cap is hit). Exported entries keep `parentId` links (resolving WTT `itemTplToClone` automatically) so **Inspect Parent** and Template Nodes still work when you switch to a snapshot. Files validate offline against the bundled schema:
 
 ```jsonc
 {
@@ -166,8 +166,8 @@ spt-data-diff snapshot <SPT_Data> <out.json.gz>
 
 ## Companion tools
 
-- [**`spt-data-diff`**](https://github.com/TerribleTurtle/spt-data-diff) ([SP Mod Forge](https://sp-mod.com/mod/3568/spt-data-diff)): CLI to diff `SPT_Data` across SPT versions, audit `mod.watch.jsonc` targets in CI, and generate portable `.json.gz` v2 snapshots that SPT ID Lens loads directly offline.
-- [**`spt-preset-exporter`**](https://github.com/TerribleTurtle/spt-preset-exporter) ([Web App](https://spt-presets.terribleturtles.dev)): Browser-local SPT profile weapon build exporter to `ItemPresets` / `WTT-CommonLib` and locale JSON; pairs with SPT ID Lens's portable `.sptids.jsonc` export (including `parentId`) and `.json.gz` snapshots when authoring presets and custom items.
+- [**`spt-data-diff`**](https://github.com/TerribleTurtle/spt-data-diff) ([Forge](https://sp-mod.com/mod/3568/spt-data-diff)) — Diff `SPT_Data` across SPT versions, check `mod.watch.jsonc` in CI, and build the portable `.json.gz` v2 snapshots SPT ID Lens loads offline.
+- [**`spt-preset-exporter`**](https://github.com/TerribleTurtle/spt-preset-exporter) ([Web App](https://spt-presets.terribleturtles.dev)) — Export SPT profile weapon builds to `ItemPresets`, WTT-CommonLib, and locale JSON in your browser; pairs neatly with portable `.sptids.jsonc` files and `.json.gz` snapshots.
 
 ## Build and verify
 
