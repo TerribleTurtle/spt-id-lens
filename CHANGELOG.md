@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.3.0] - 2026-12-31
 
 ### Added
 - Optional 24-hex `parentId` field on `v1Entry` in `schemas/sptids.v1.schema.json` (keeping `schemaVersion: 1` and `additionalProperties: false`), emitted by `Export .sptids.jsonc from Mod` (resolving omitted or symbolic `parentId` from WTT `CustomItems` / `Items` / `CustomQuestItems` `itemTplToClone` and C# `NewItemFromCloneDetails` via the loaded vanilla index) so portable `.sptids.jsonc` files preserve hover parent links and Template Nodes hierarchy browsing.

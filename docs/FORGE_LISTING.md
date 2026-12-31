@@ -1,4 +1,4 @@
-# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.2.0`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.3.0`)
 
 Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
@@ -23,16 +23,16 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
 | Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Create Mod Version form fields (`1.2.0`, single-build `Tools` release)
+## 2. Create Mod Version form fields (`1.3.0`, single-build `Tools` release)
 
 | Field | Rule | Value to enter |
 | :--- | :--- | :--- |
-| Version Number | Required (bare SemVer, max 50 chars) | `1.2.0` |
+| Version Number | Required (bare SemVer, max 50 chars) | `1.3.0` |
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
-| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.2.0/spt-id-lens-1.2.0-forge.zip` |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.3.0/spt-id-lens-1.3.0-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.2.0` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
-| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.2.0-forge.zip` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.3.0` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.3.0-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
 | Publish Date | Optional | `Now` |
@@ -108,16 +108,15 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 
 ---
 
-## 4. Version Notes for `1.2.0` (Paste into Create Mod Version -> Description)
+## 4. Version Notes for `1.3.0` (Paste into Create Mod Version -> Description)
 
 ```markdown
-One-click installed mod indexing in the Status sidebar, a faster Handbook-first Category Browser, right-click editor actions, and quieter behavior outside SPT workspaces.
+Export portable custom IDs from single mods or your entire installed `user/mods/` folder with automatic parent links, broader WTT mod indexing, and clear scan-limit warnings.
 
-- Status sidebar and menus: toggle installed mod indexing in one click, launch search or reload from the Status title bar, open loaded custom ID files, and use the new Status Bar action menu and right-click editor menu.
-- Hover cards and node labels: hover cards place Inspect Raw JSON, Copy ID, and Inspect Parent above compact Price and Size lines so links stay above the fold, and category nodes show real names inline.
-- Category Browser and search: opens on Handbook Categories by default with clickable raw JSON and declaration opens, bulk-insert confirmation above 50 IDs, and Quick Search match counts with quoted parent filters.
-- Self-ID hovers and VS Code MCP copy: workspace self-declared IDs show file-and-line hovers with Go to Declaration jumps, Peek Descendants resolves an item's parent automatically, and MCP copy supports `.vscode/mcp.json`.
-- Smarter setup and quiet reliability: enclosing SPT installs load automatically, detected installs appear first and save as your default, multi-install setups show a Status Bar count, load errors add Retry, and unrelated repos stay quiet.
+- Portable parent links on export: exported `.sptids.jsonc` files resolve cloned vanilla parents automatically, keeping Inspect Parent links and Template Nodes browsing intact when switching to a portable snapshot.
+- Whole `user/mods/` export: export all installed mods from your active live SPT folder in one pass under the 100-mod and 3,000-file budget, with linear-time batch writing for large modpacks.
+- Broader WTT mod indexing: reads WTT item, locale, quest, and custom trader folders, skips noisy offer, loadout, and spawn files, preserves richer legacy `.sptids` kinds, and attaches custom items under Template Nodes.
+- Clear scan-cap warnings: logs explicit Output entries and export notices whenever a workspace or installed-mods scan hits its file or mod limit so truncated results never fail silently.
 
 Install in VS Code via Marketplace, or install the `.vsix` inside this Forge zip (also on GitHub Releases) for VSCodium, Cursor, or offline setups. Do not extract into `BepInEx/plugins/` or `SPT_Runtime/user/mods/`.
 ```
