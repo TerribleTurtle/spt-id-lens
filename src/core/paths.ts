@@ -1,8 +1,9 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   hasUncOrDeviceTarget,
+  isRegularNonSymlinkFileInsideRoot,
   isSafeExternalDirectory,
   isUncOrDevicePath,
   normalizePathKey,
@@ -11,6 +12,7 @@ import {
 import type { DataSourceDescriptor } from './types.js';
 
 const MAX_DOTENV_BYTES = 64 * 1024;
+export const MAX_SNAPSHOT_COMPRESSED_BYTES = 64 * 1024 * 1024;
 
 export interface ResolvedSptDataPaths {
   /** Directory containing `database/` and optional `configs/`. */
@@ -128,6 +130,67 @@ export function isGzipFile(filePath: string): boolean {
   }
 }
 
+function findSingleSnapshotInDirectory(dirPath: string): string | null {
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+
+  const candidates: string[] = [];
+  for (const entry of entries) {
+    if (!entry.name.toLowerCase().endsWith('.json.gz')) {
+      continue;
+    }
+    if (entry.isSymbolicLink() || !entry.isFile()) {
+      continue;
+    }
+    const childPath = join(dirPath, entry.name);
+    if (
+      hasUncOrDeviceTarget(childPath) ||
+      !isRegularNonSymlinkFileInsideRoot(childPath, dirPath)
+    ) {
+      continue;
+    }
+    candidates.push(childPath);
+  }
+
+  if (candidates.length === 0) {
+    return null;
+  }
+  if (candidates.length > 1) {
+    candidates.sort((a, b) => a.localeCompare(b));
+    const sample = candidates.slice(0, 3).map((p) => basename(p)).join(', ');
+    throw new Error(
+      `Multiple .json.gz snapshot files found in "${dirPath}" (${candidates.length} found: ${sample}${candidates.length > 3 ? ', ...' : ''}). Select a specific .json.gz snapshot file directly.`
+    );
+  }
+
+  const soleCandidate = candidates[0]!;
+  let size: number;
+  try {
+    const st = lstatSync(soleCandidate);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return null;
+    }
+    size = st.size;
+  } catch {
+    return null;
+  }
+  if (size > MAX_SNAPSHOT_COMPRESSED_BYTES) {
+    throw new Error(
+      `Snapshot file "${soleCandidate}" exceeds the ${Math.round(MAX_SNAPSHOT_COMPRESSED_BYTES / (1024 * 1024))} MB compressed size limit.`
+    );
+  }
+  if (!isGzipFile(soleCandidate)) {
+    throw new Error(
+      `File is not a valid gzipped spt-data-diff snapshot (.json.gz expected, gzip magic 0x1F 0x8B missing): ${soleCandidate}`
+    );
+  }
+  return soleCandidate;
+}
+
 export function detectDataSource(inputPath: string): DataSourceDescriptor {
   const trimmed = inputPath.trim();
   if (trimmed.length === 0) {
@@ -155,17 +218,24 @@ export function detectDataSource(inputPath: string): DataSourceDescriptor {
 
   if (isDirectory(fullPath)) {
     const resolved = resolveSptDataPaths(fullPath);
-    if (!resolved) {
-      throw new Error(
-        `Could not locate an SPT database/ directory under: ${fullPath}. Select an SPT install root, SPT_Data folder, database folder, or .json.gz snapshot.`
-      );
+    if (resolved) {
+      return {
+        kind: 'spt-data',
+        rootPath: fullPath,
+        resolvedDataRoot: resolved.dataRoot,
+        resolvedDatabasePath: resolved.databaseDir,
+      };
     }
-    return {
-      kind: 'spt-data',
-      rootPath: fullPath,
-      resolvedDataRoot: resolved.dataRoot,
-      resolvedDatabasePath: resolved.databaseDir,
-    };
+    const snapshotChild = findSingleSnapshotInDirectory(fullPath);
+    if (snapshotChild) {
+      return {
+        kind: 'snapshot',
+        rootPath: snapshotChild,
+      };
+    }
+    throw new Error(
+      `Could not locate an SPT database/ directory under: ${fullPath}. Select an SPT install root, SPT_Data folder, database folder, or .json.gz snapshot.`
+    );
   }
 
   throw new Error(`Unsupported SPT data source path: ${fullPath}`);
