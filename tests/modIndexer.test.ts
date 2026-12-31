@@ -4,7 +4,8 @@ import Ajv from 'ajv';
 import { describe, expect, it } from 'vitest';
 import { createTempDirTracker } from './helpers.js';
 import { scanWorkspaceFoldersForDiagnostics } from '../src/core/diagnosticsEngine.js';
-import { isUncOrDevicePath, readUtf8FileCapped } from '../src/core/fsSecurity.js';
+import { isUncOrDevicePath, readUtf8FileCapped, walkWorkspaceFiles } from '../src/core/fsSecurity.js';
+import { HierarchyBrowserModel } from '../src/core/hierarchyBrowser.js';
 import { parseJsoncText } from '../src/core/json.js';
 import {
   indexExternalIdSources,
@@ -14,6 +15,7 @@ import { detectDataSource, discoverSptInstalls, resolveInstalledModsDir } from '
 import {
   exportModToSptIdsJsonc,
   isLegacySptIdsText,
+  parseSptIdsText,
   resolveTargetSptIdsFile,
   resolveWritableSptIdsTarget,
   upsertSptIdsEntry,
@@ -767,6 +769,171 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
       result.warnings.some(
         (w) => w.includes('does-not-exist.sptids.jsonc') && /missing/i.test(w)
       )
+    ).toBe(true);
+  });
+
+  it('exports portable parentId resolving WTT itemTplToClone via vanilla index when parentId is omitted and integrates with HierarchyBrowserModel', () => {
+    const schema = JSON.parse(
+      readFileSync(join(process.cwd(), 'schemas', 'sptids.v1.schema.json'), 'utf8')
+    ) as Record<string, unknown>;
+    const validate = new Ajv({ allErrors: true, strict: false }).compile(schema);
+
+    const modDir = makeTempDir('spt-parent-export-');
+    const vanillaNodeId = '5447b5f14bdc2d61278b4567';
+    const vanillaM4Id = '5447a9cd4bdc2dbd208b4567';
+    const vanillaIntelNodeId = '5448ecbe4bdc2d60728b4568';
+    const vanillaIntelId = '590c621186f774138d11ea29';
+    const explicitItemId = '699000000000000000000001';
+    const clonedItemId = '699000000000000000000002';
+    const chainedItemId = '699000000000000000000003';
+    const csClonedItemId = '699000000000000000000004';
+
+    mkdirSync(join(modDir, 'db', 'CustomItems'), { recursive: true });
+    mkdirSync(join(modDir, 'db', 'CustomQuestItems'), { recursive: true });
+    mkdirSync(join(modDir, 'src'), { recursive: true });
+
+    writeFileSync(
+      join(modDir, 'db', 'CustomItems', 'rifles.json'),
+      JSON.stringify({
+        [explicitItemId]: {
+          itemTplToClone: vanillaIntelId,
+          parentId: vanillaNodeId,
+          locales: { en: { name: 'Explicit Parent Rifle', shortName: 'EPR' } },
+        },
+        [clonedItemId]: {
+          itemTplToClone: vanillaM4Id,
+          locales: { en: { name: 'Cloned M4 Variant', shortName: 'CM4' } },
+        },
+        [chainedItemId]: {
+          itemTplToClone: clonedItemId,
+          locales: { en: { name: 'Chained M4 Variant' } },
+        },
+      }),
+      'utf8'
+    );
+    writeFileSync(
+      join(modDir, 'src', 'CustomStim.cs'),
+      [
+        'var details = new NewItemFromCloneDetails {',
+        `  ItemTplToClone = "${vanillaIntelId}",`,
+        `  NewId = "${csClonedItemId}",`,
+        '  Name = "CSharp Cloned Intel"',
+        '};',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const indexed = indexModDirectory(modDir);
+    const vanillaEntities = new Map<string, CompactEntity>([
+      [vanillaNodeId, { id: vanillaNodeId, kind: 'node', name: 'Assault rifle', source: 'vanilla' }],
+      [
+        vanillaM4Id,
+        { id: vanillaM4Id, kind: 'item', name: 'Colt M4A1', parentId: vanillaNodeId, source: 'vanilla' },
+      ],
+      [vanillaIntelNodeId, { id: vanillaIntelNodeId, kind: 'node', name: 'Info', source: 'vanilla' }],
+      [
+        vanillaIntelId,
+        {
+          id: vanillaIntelId,
+          kind: 'item',
+          name: 'Intelligence folder',
+          parentId: vanillaIntelNodeId,
+          source: 'vanilla',
+        },
+      ],
+    ]);
+
+    const exported = exportModToSptIdsJsonc({
+      existingText: null,
+      extracted: indexed.entities,
+      vanillaCatalogHasId: (id) => vanillaEntities.has(id),
+      resolveVanillaEntity: (id) => vanillaEntities.get(id),
+    });
+
+    expect(exported.addedCount).toBe(4);
+    const parsedJson = parseJsoncText(exported.text, '.sptids.jsonc') as Record<string, unknown>;
+    expect(validate(parsedJson), JSON.stringify(validate.errors)).toBe(true);
+
+    // Explicit parentId wins over itemTplToClone; omitted parentId resolves via vanilla index
+    const loaded = parseSptIdsText(exported.text, '.sptids.jsonc');
+    expect(loaded.get(explicitItemId)?.parentId).toBe(vanillaNodeId);
+    expect(loaded.get(clonedItemId)?.parentId).toBe(vanillaNodeId);
+    expect(loaded.get(chainedItemId)?.parentId).toBe(vanillaNodeId);
+    expect(loaded.get(csClonedItemId)?.parentId).toBe(vanillaIntelNodeId);
+
+    // Portable parentId feeds HierarchyBrowserModel Template Nodes without needing original mod files
+    const browser = new HierarchyBrowserModel([...vanillaEntities.values(), ...loaded.values()]);
+    const descendants = browser.getDescendants(vanillaNodeId).map((e) => e.id);
+    expect(descendants).toContain(explicitItemId);
+    expect(descendants).toContain(clonedItemId);
+    expect(descendants).toContain(chainedItemId);
+  });
+
+  it('records scan-cap warnings whenever walkWorkspaceFiles hits maxFiles or installed-mod caps truncate', () => {
+    const dir = makeTempDir('spt-walk-cap-');
+    for (let i = 0; i < 4; i++) {
+      writeFileSync(join(dir, `f_${i}.json`), JSON.stringify({ idx: i }), 'utf8');
+    }
+
+    // Exact match (4 files, maxFiles: 4) -> zero truncation callback
+    const exactHits: number[] = [];
+    const exactWalk = walkWorkspaceFiles(dir, {
+      maxFiles: 4,
+      matchFile: (name) => name.endsWith('.json'),
+      onMaxFilesReached: (limit) => exactHits.push(limit),
+    });
+    expect(exactWalk).toHaveLength(4);
+    expect(exactHits).toEqual([]);
+
+    // Exceeds cap (4 files, maxFiles: 3) -> invokes callback once with limit 3
+    const capHits: number[] = [];
+    const cappedWalk = walkWorkspaceFiles(dir, {
+      maxFiles: 3,
+      matchFile: (name) => name.endsWith('.json'),
+      onMaxFilesReached: (limit) => capHits.push(limit),
+    });
+    expect(cappedWalk).toHaveLength(3);
+    expect(capHits).toEqual([3]);
+
+    // indexModDirectory records a warning when maxFiles truncates and stays quiet when uncapped
+    const uncappedMod = indexModDirectory(dir, { maxFiles: 4 });
+    expect(uncappedMod.warnings).toEqual([]);
+    const cappedMod = indexModDirectory(dir, { maxFiles: 3 });
+    expect(cappedMod.filesScanned).toBe(3);
+    expect(cappedMod.warnings.some((w) => /truncat|limit/i.test(w) && w.includes('3'))).toBe(true);
+
+    // indexExternalIdSources records a warning even when total budget hits exact mod boundary and skips a later mod
+    const modsDir = makeTempDir('spt-ext-cap-warn-');
+    const mod1 = join(modsDir, '01_ModOne');
+    const mod2 = join(modsDir, '02_ModTwo');
+    mkdirSync(mod1, { recursive: true });
+    mkdirSync(mod2, { recursive: true });
+    for (let i = 0; i < 3; i++) {
+      writeFileSync(join(mod1, `a_${i}.json`), '{}', 'utf8');
+    }
+    writeFileSync(join(mod2, 'b_0.json'), '{}', 'utf8');
+
+    const totalCapped = indexExternalIdSources({
+      extraIdFiles: [],
+      installedModsDir: modsDir,
+      maxTotalInstalledModFiles: 3,
+    });
+    expect(totalCapped.filesScanned).toBe(3);
+    expect(totalCapped.warnings.some((w) => /truncat|limit/i.test(w) && w.includes('3'))).toBe(
+      true
+    );
+
+    // Exceeding 100 installed mod directories emits a 100-mod limit warning
+    const manyModsDir = makeTempDir('spt-many-mods-');
+    for (let i = 0; i < 101; i++) {
+      mkdirSync(join(manyModsDir, `mod_${String(i).padStart(3, '0')}`), { recursive: true });
+    }
+    const modCountCapped = indexExternalIdSources({
+      extraIdFiles: [],
+      installedModsDir: manyModsDir,
+    });
+    expect(
+      modCountCapped.warnings.some((w) => /100-mod limit/i.test(w) && w.includes('101'))
     ).toBe(true);
   });
 });

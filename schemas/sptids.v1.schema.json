@@ -30,6 +30,11 @@
               "type": "string",
               "description": "Optional entity category label (e.g. item, quest, trader, custom)."
             },
+            "parentId": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{24}$",
+              "description": "Optional 24-hex parent template, category, or owner ID for hover navigation and hierarchy browsing."
+            },
             "description": {
               "type": "string",
               "description": "Optional description shown in hover tooltips."

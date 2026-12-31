@@ -25,7 +25,11 @@ import {
 } from './json.js';
 import { advanceStringLiteral, stripCommentsPreservingPositions } from './scanner.js';
 import { extractSelfIdLocationsFromFile } from './selfIds.js';
-import { isSptIdsFilename, loadSptIdsFileInto } from './sptidsLoader.js';
+import {
+  CLONED_FROM_META_KEY,
+  isSptIdsFilename,
+  loadSptIdsFileInto,
+} from './sptidsLoader.js';
 import type { CompactEntity, EntityLocation } from './types.js';
 
 const MAX_MOD_FILE_BYTES = 5 * 1024 * 1024;
@@ -67,11 +71,13 @@ function isRelevantModFile(filePath: string): boolean {
 
 function walkContainedFiles(
   rootDir: string,
-  maxFiles = MAX_MOD_FILES_PER_SCAN
+  maxFiles = MAX_MOD_FILES_PER_SCAN,
+  onMaxFilesReached?: (limit: number) => void
 ): string[] {
   return walkWorkspaceFiles(rootDir, {
     maxDepth: MAX_MOD_WALK_DEPTH,
     maxFiles,
+    onMaxFilesReached,
     extraSkipDirs: EXTRA_MOD_SKIP_DIRS,
     skipDir: (dirName) => dirName.toLowerCase().includes('tests'),
     matchFile: (_fileName, fullPath) => isRelevantModFile(fullPath),
@@ -263,6 +269,12 @@ function extractCSharpCloneItemMetadata(
     );
 
     const parentId = normalizeMongoId(parentMatch?.[1]) ?? undefined;
+    const cloneMatch = !parentId
+      ? /\bItemTplToClone\s*=\s*(?:new(?:\s+[\w.]*MongoId)?\s*\(\s*)?"([0-9a-fA-F]{24})"/.exec(
+          body
+        )
+      : null;
+    const clonedFromId = normalizeMongoId(cloneMatch?.[1]) ?? undefined;
 
     const idInBody = body.indexOf(newIdMatch[1], newIdMatch.index);
     const startOffset = bodyStart + idInBody;
@@ -278,6 +290,7 @@ function extractCSharpCloneItemMetadata(
           description,
           parentId,
           source: 'sptids',
+          meta: clonedFromId ? { [CLONED_FROM_META_KEY]: clonedFromId } : undefined,
         },
         location: {
           filePath,
@@ -312,7 +325,15 @@ export function indexModDirectory(
   }
 
   const root = resolve(modDir);
-  const allFiles = walkContainedFiles(root, options.maxFiles ?? MAX_MOD_FILES_PER_SCAN);
+  const allFiles = walkContainedFiles(
+    root,
+    options.maxFiles ?? MAX_MOD_FILES_PER_SCAN,
+    (limit) => {
+      warnings.push(
+        `Truncated mod scan in ${root}: reached ${limit}-file limit; some custom IDs may be omitted.`
+      );
+    }
+  );
 
   // Helper to record entity + location without clobbering richer entries from .sptids*
   const putEntity = (
@@ -448,7 +469,10 @@ export function indexModDirectory(
             lookupLocaleOverlay(localeOverlay, `${id} Name`) ??
             getNonEmptyString(rawVal, 'newName') ??
             id;
-          const parentId = normalizeMongoId(rawVal['parentId']) ?? undefined;
+          const parentId = normalizeMongoId(rawVal['parentId'] ?? rawVal['ParentId']) ?? undefined;
+          const clonedFromId = !parentId
+            ? normalizeMongoId(rawVal['itemTplToClone'] ?? rawVal['ItemTplToClone']) ?? undefined
+            : undefined;
           record({
             id,
             kind: 'item',
@@ -458,6 +482,7 @@ export function indexModDirectory(
               locInfo.description ?? lookupLocaleOverlay(localeOverlay, `${id} Description`),
             parentId,
             source: 'sptids',
+            meta: clonedFromId ? { [CLONED_FROM_META_KEY]: clonedFromId } : undefined,
           });
 
           const presets = getArray(rawVal, 'weaponPresets');
@@ -878,13 +903,20 @@ export function indexExternalIdSources(
           ? Math.min(Math.trunc(input.maxTotalInstalledModFiles), MAX_TOTAL_INSTALLED_MOD_FILES)
           : MAX_TOTAL_INSTALLED_MOD_FILES;
       let totalModFiles = 0;
+      if (modEntries.length > MAX_INSTALLED_MOD_DIRS) {
+        warnings.push(
+          `Truncated installed mods scan in ${input.installedModsDir}: reached ${MAX_INSTALLED_MOD_DIRS}-mod limit (${modEntries.length} mod folders found); some custom IDs may be omitted.`
+        );
+      }
       const cappedModEntries = modEntries.slice(0, MAX_INSTALLED_MOD_DIRS);
+      let skippedByTotalBudget = 0;
       for (const entry of cappedModEntries) {
-        if (totalModFiles >= maxTotalFiles) {
-          break;
-        }
         const modPath = join(input.installedModsDir, entry.name);
         if (!isPathContainedInRoot(modPath, input.installedModsDir)) {
+          continue;
+        }
+        if (totalModFiles >= maxTotalFiles) {
+          skippedByTotalBudget++;
           continue;
         }
         const remaining = Math.min(
@@ -897,6 +929,11 @@ export function indexExternalIdSources(
         });
         totalModFiles += modData.filesScanned;
         mergeModData(modData);
+      }
+      if (skippedByTotalBudget > 0) {
+        warnings.push(
+          `Truncated installed mods scan in ${input.installedModsDir}: reached ${maxTotalFiles}-file total limit (${skippedByTotalBudget} mod folder(s) skipped).`
+        );
       }
     }
   }

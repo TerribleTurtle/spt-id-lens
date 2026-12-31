@@ -642,7 +642,7 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
       { numRuns: 50 }
     );
 
-    // Rich object entry validates; malformed entries fail schema validation
+    // Rich object entry (including optional 24-hex parentId) validates; malformed entries fail schema validation
     expect(
       validateSptIds({
         schemaVersion: 1,
@@ -650,10 +650,29 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
           name: 'Custom Keycard',
           shortName: 'CKey',
           kind: 'item',
+          parentId: '5c164d2286f774194c5e69fa',
           description: 'Opens test room.',
         },
       })
     ).toBe(true);
+    expect(
+      validateSptIds({
+        schemaVersion: 1,
+        '66f000000000000000000001': {
+          name: 'Bad Parent',
+          parentId: 'not-a-24-hex-id',
+        },
+      })
+    ).toBe(false);
+    expect(
+      validateSptIds({
+        schemaVersion: 1,
+        '66f000000000000000000001': {
+          name: 'Extra Prop',
+          _props: {},
+        },
+      })
+    ).toBe(false);
     expect(validateSptIds({ schemaVersion: 2 })).toBe(false);
     expect(validateSptIds({ schemaVersion: 1, notAnId: 'Bad Key' })).toBe(false);
     expect(validateSptIds({ notAnId: 'Bad Key' })).toBe(false);
@@ -839,15 +858,16 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
             mongoIdArb,
             safeLabelArb,
             fc.option(safeLabelArb, { nil: undefined }),
-            fc.constantFrom<'item' | 'quest' | 'node' | 'custom'>('item', 'quest', 'node', 'custom')
+            fc.constantFrom<'item' | 'quest' | 'node' | 'custom'>('item', 'quest', 'node', 'custom'),
+            fc.option(mongoIdArb, { nil: undefined })
           ),
           { minLength: 1, maxLength: 6 }
         ),
         (entries) => {
           const extracted = new Map<string, CompactEntity>();
-          for (const [rawId, name, shortName, kind] of entries) {
+          for (const [rawId, name, shortName, kind, parentId] of entries) {
             const id = rawId.toLowerCase();
-            extracted.set(id, { id, kind, name, shortName, source: 'sptids' });
+            extracted.set(id, { id, kind, name, shortName, parentId, source: 'sptids' });
           }
 
           const existing = `{\n  // keep header\n  "schemaVersion": 1\n}\n`;
@@ -858,6 +878,14 @@ describe('Layer 1: AJV JSON Schema validation (draft-07 .sptids & draft-2020-12 
           expect(res.text).toContain('// keep header');
           const parsed = parseJsoncText(res.text, '.sptids.jsonc');
           expect(validateSptIds(parsed), JSON.stringify(validateSptIds.errors)).toBe(true);
+          const loaded = parseSptIdsText(res.text, '.sptids.jsonc');
+          for (const [id, entity] of extracted) {
+            const expectedParent =
+              entity.parentId && entity.parentId.toLowerCase() !== id
+                ? entity.parentId.toLowerCase()
+                : undefined;
+            expect(loaded.get(id)?.parentId).toBe(expectedParent);
+          }
         }
       ),
       { numRuns: 50 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Optional 24-hex `parentId` field on `v1Entry` in `schemas/sptids.v1.schema.json` (keeping `schemaVersion: 1` and `additionalProperties: false`), emitted by `Export .sptids.jsonc from Mod` (resolving omitted `parentId` from WTT `CustomItems` / `CustomQuestItems` `itemTplToClone` and C# `NewItemFromCloneDetails` via the loaded vanilla index) so portable `.sptids.jsonc` files preserve hover parent links and Template Nodes hierarchy browsing.
+- Installed `user/mods/` export support in `Export .sptids.jsonc from Mod` (`installedModsDir`, auto-detected `user/mods/` folders, and a QuickPick entry for the active live SPT install) using the 3,000-file / 100-mod installed-mods budget instead of the 1,500-file single-mod cap.
+- Explicit scan-cap truncation warnings whenever `walkWorkspaceFiles` hits `maxFiles` or installed-mod indexing hits the 100-mod / 3,000-file budget, surfaced in Output logs and export completion warnings.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added

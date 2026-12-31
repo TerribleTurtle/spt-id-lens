@@ -701,10 +701,16 @@ export function upsertSptIdsEntry(
   return applyEdits(existingText, edits);
 }
 
+export const CLONED_FROM_META_KEY = 'Cloned From';
+
+const MAX_CLONE_RESOLUTION_HOPS = 8;
+
 export interface ExportModSptIdsInput {
   existingText: string | null;
   extracted: ReadonlyMap<string, CompactEntity>;
   vanillaCatalogHasId?: (id: string) => boolean;
+  /** Optional vanilla entity lookup used to resolve omitted `parentId` from WTT `itemTplToClone`. */
+  resolveVanillaEntity?: (id: string) => Pick<CompactEntity, 'id' | 'kind' | 'parentId'> | undefined;
   overwriteExisting?: boolean;
 }
 
@@ -716,9 +722,67 @@ export interface ExportModSptIdsResult {
   skippedVanillaCount: number;
 }
 
+type SptIdsSchemaObjectValue = {
+  name: string;
+  shortName?: string;
+  kind?: EntityKind;
+  parentId?: string;
+  description?: string;
+};
+
+function getClonedTemplateId(entity: CompactEntity): string | undefined {
+  const raw = entity.meta?.[CLONED_FROM_META_KEY] ?? entity.meta?.['itemTplToClone'];
+  return typeof raw === 'string' ? normalizeMongoId(raw) ?? undefined : undefined;
+}
+
+function resolveExportParentId(
+  entity: CompactEntity,
+  normalizedId: string,
+  extractedByNormId: ReadonlyMap<string, CompactEntity>,
+  resolveVanillaEntity?: (id: string) => Pick<CompactEntity, 'id' | 'kind' | 'parentId'> | undefined
+): string | undefined {
+  const explicit = normalizeMongoId(entity.parentId);
+  if (explicit && explicit !== normalizedId) {
+    return explicit;
+  }
+
+  let currentCloneId = getClonedTemplateId(entity);
+  if (!currentCloneId) {
+    return undefined;
+  }
+
+  const visited = new Set<string>([normalizedId]);
+  for (let hop = 0; hop < MAX_CLONE_RESOLUTION_HOPS && currentCloneId; hop++) {
+    if (visited.has(currentCloneId)) {
+      break;
+    }
+    visited.add(currentCloneId);
+
+    const vanilla = resolveVanillaEntity?.(currentCloneId);
+    if (vanilla) {
+      const vanillaParent = normalizeMongoId(vanilla.parentId);
+      return vanillaParent && vanillaParent !== normalizedId ? vanillaParent : undefined;
+    }
+
+    const customBase = extractedByNormId.get(currentCloneId);
+    if (!customBase) {
+      break;
+    }
+    const baseExplicit = normalizeMongoId(customBase.parentId);
+    if (baseExplicit && baseExplicit !== normalizedId) {
+      return baseExplicit;
+    }
+    currentCloneId = getClonedTemplateId(customBase);
+  }
+
+  return undefined;
+}
+
 function toSptIdsSchemaValue(
-  entity: CompactEntity
-): string | { name: string; shortName?: string; kind?: EntityKind; description?: string } {
+  entity: CompactEntity,
+  resolvedParentId?: string
+): string | SptIdsSchemaObjectValue {
+  const cleanId = normalizeMongoId(entity.id);
   const cleanName = entity.name.trim() || `Custom ID ${entity.id.slice(0, 8)}`;
   const cleanShort =
     entity.shortName && entity.shortName.trim().length > 0 && entity.shortName.trim() !== cleanName
@@ -730,12 +794,15 @@ function toSptIdsSchemaValue(
       : undefined;
   const validKind =
     entity.kind !== 'custom' && isValidEntityKind(entity.kind) ? entity.kind : undefined;
+  const candidateParent = normalizeMongoId(resolvedParentId ?? entity.parentId);
+  const cleanParentId =
+    candidateParent && candidateParent !== cleanId ? candidateParent : undefined;
 
-  if (!cleanShort && !cleanDesc && !validKind) {
+  if (!cleanShort && !cleanDesc && !validKind && !cleanParentId) {
     return cleanName;
   }
 
-  const obj: { name: string; shortName?: string; kind?: EntityKind; description?: string } = {
+  const obj: SptIdsSchemaObjectValue = {
     name: cleanName,
   };
   if (cleanShort) {
@@ -743,6 +810,9 @@ function toSptIdsSchemaValue(
   }
   if (validKind) {
     obj.kind = validKind;
+  }
+  if (cleanParentId) {
+    obj.parentId = cleanParentId;
   }
   if (cleanDesc) {
     obj.description = cleanDesc;
@@ -776,6 +846,14 @@ export function exportModToSptIdsJsonc(
     existingKeyByNorm.set(loc.id, loc.raw);
   }
 
+  const extractedByNormId = new Map<string, CompactEntity>();
+  for (const [rawKey, entity] of input.extracted.entries()) {
+    const norm = normalizeMongoId(rawKey);
+    if (norm) {
+      extractedByNormId.set(norm, entity);
+    }
+  }
+
   let addedCount = 0;
   let updatedCount = 0;
   let skippedExistingCount = 0;
@@ -800,7 +878,13 @@ export function exportModToSptIdsJsonc(
     }
 
     const targetKey = existingRawKey ?? id;
-    const value = toSptIdsSchemaValue(entity);
+    const resolvedParentId = resolveExportParentId(
+      entity,
+      id,
+      extractedByNormId,
+      input.resolveVanillaEntity
+    );
+    const value = toSptIdsSchemaValue(entity, resolvedParentId);
     const edits = modify(text, [targetKey], value, {
       formattingOptions: DEFAULT_FORMATTING,
     });

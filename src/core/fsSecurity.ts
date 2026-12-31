@@ -375,6 +375,8 @@ export interface WalkedFileEntry {
 export interface WalkWorkspaceFilesOptions {
   maxDepth?: number;
   maxFiles?: number;
+  /** Invoked once when traversal hits `maxFiles` and stops with additional matching files remaining. */
+  onMaxFilesReached?: (maxFiles: number) => void;
   extraSkipDirs?: ReadonlySet<string>;
   skipDir?: (dirName: string, fullPath: string, depth: number) => boolean;
   matchFile: (fileName: string, fullPath: string, depth: number) => boolean;
@@ -403,6 +405,8 @@ export function walkWorkspaceFiles(
       ? Math.trunc(options.maxFiles)
       : Number.POSITIVE_INFINITY;
   const enforceContainment = options.enforceContainment ?? true;
+  const detectTruncation =
+    options.onMaxFilesReached !== undefined && Number.isFinite(maxFiles);
 
   const startDir = resolvedRoot;
   let realRoot: string | undefined;
@@ -418,9 +422,10 @@ export function walkWorkspaceFiles(
   }
 
   const results: WalkedFileEntry[] = [];
+  let hitMaxFiles = false;
   const stack: Array<{ dir: string; depth: number }> = [{ dir: startDir, depth: 0 }];
 
-  while (stack.length > 0 && results.length < maxFiles) {
+  while (stack.length > 0 && !hitMaxFiles && (detectTruncation || results.length < maxFiles)) {
     const current = stack.pop();
     if (!current) {
       break;
@@ -437,7 +442,7 @@ export function walkWorkspaceFiles(
     const subdirs: Array<{ dir: string; depth: number }> = [];
     const currentBase = basename(current.dir);
     for (const entry of entries) {
-      if (results.length >= maxFiles) {
+      if (!detectTruncation && results.length >= maxFiles) {
         break;
       }
       if (entry.isSymbolicLink()) {
@@ -465,14 +470,22 @@ export function walkWorkspaceFiles(
         if (realRoot !== undefined && !isRealPathInside(fullPath, realRoot)) {
           continue;
         }
+        if (results.length >= maxFiles) {
+          hitMaxFiles = true;
+          break;
+        }
         results.push({ filePath: fullPath, depth: current.depth });
       }
     }
-    if (options.deterministicOrder) {
+    if (!hitMaxFiles && options.deterministicOrder) {
       for (let i = subdirs.length - 1; i >= 0; i--) {
         stack.push(subdirs[i]!);
       }
     }
+  }
+
+  if (hitMaxFiles) {
+    options.onMaxFilesReached?.(maxFiles);
   }
 
   return results;
