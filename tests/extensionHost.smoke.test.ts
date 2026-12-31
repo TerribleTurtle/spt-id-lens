@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import * as vscode from 'vscode';
 import type { SptIdLensApi } from '../src/extension.js';
 
@@ -1486,6 +1486,90 @@ async function runSptWorkspaceMatrix(
 
     // Restore workspace settings.json
     writeFileSync(wsSettingsPath, prevSettingsRaw, 'utf8');
+  }
+
+  // 10. Portable parentId export from installed user/mods/ into workspace .sptids.jsonc + live schema & hover verification
+  {
+    const installedModsDir = join(dirname(wsRoot), 'installed-mods-fixture', 'user', 'mods');
+    const installedModItemId = 'f22200000000000000000001';
+    const expectedVanillaNodeId = '100000000000000000000001';
+    mkdirSync(join(installedModsDir, 'ModAlpha', 'db', 'CustomItems'), { recursive: true });
+    writeFileSync(
+      join(installedModsDir, 'ModAlpha', 'db', 'CustomItems', 'rifles.json'),
+      JSON.stringify(
+        {
+          [installedModItemId]: {
+            itemTplToClone: '100000000000000000000002',
+            locales: {
+              en: {
+                name: 'Portable Installed Carbine',
+                shortName: 'PIC',
+              },
+            },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const workspaceTarget = join(wsRoot, '.sptids.jsonc');
+    const installedExport = await vscode.commands.executeCommand<{
+      targetPath: string;
+      addedCount: number;
+      warnings?: readonly string[];
+    } | null>('sptIdLens.exportSptIdsFromMod', {
+      installedModsDir,
+      targetPath: workspaceTarget,
+    });
+    assert.ok(installedExport, 'exportSptIdsFromMod with installedModsDir must return a summary');
+    assert.equal(installedExport.targetPath.toLowerCase(), workspaceTarget.toLowerCase());
+    assert.equal(installedExport.addedCount, 1);
+    assert.deepEqual(installedExport.warnings ?? [], []);
+
+    const portableDoc = await vscode.workspace.openTextDocument(workspaceTarget);
+    const portableText = portableDoc.getText();
+    assert.ok(portableText.includes(installedModItemId), 'Exported .sptids.jsonc must include custom ID');
+    assert.ok(
+      portableText.includes(`"parentId": "${expectedVanillaNodeId}"`),
+      `Exported .sptids.jsonc must resolve itemTplToClone parentId ${expectedVanillaNodeId}, got:\n${portableText}`
+    );
+
+    await vscode.window.showTextDocument(portableDoc);
+    await new Promise((r) => setTimeout(r, 500));
+    const portableSchemaDiags = vscode.languages
+      .getDiagnostics(portableDoc.uri)
+      .filter((d) => d.source !== 'SPT ID Lens');
+    assert.deepEqual(
+      portableSchemaDiags.map((d) => d.message),
+      [],
+      `Portable .sptids.jsonc with parentId must have 0 JSON schema warnings, got: ${portableSchemaDiags
+        .map((d) => d.message)
+        .join('; ')}`
+    );
+
+    // Pure portable hover (extraIdFiles=[], indexInstalledMods=false) must display Parent + Inspect Parent link
+    await waitFor(() => (api.hasCustomEntity(installedModItemId) ? true : null));
+    const portableRefDoc = await vscode.workspace.openTextDocument({
+      language: 'jsonc',
+      content: `{ "custom": "${installedModItemId}" }\n`,
+    });
+    await vscode.window.showTextDocument(portableRefDoc);
+    const portableHover = await waitFor(async () => {
+      const text = await getHoverText(portableRefDoc.uri, new vscode.Position(0, 18));
+      return text.includes('Portable Installed Carbine') && text.includes('Inspect Parent')
+        ? text
+        : null;
+    });
+    assert.ok(
+      portableHover.includes(expectedVanillaNodeId),
+      `Expected portable hover to show parentId ${expectedVanillaNodeId}, got:\n${portableHover}`
+    );
+    assert.ok(
+      portableHover.includes('[Inspect Parent](command:sptIdLens.openRawJson?'),
+      `Expected portable hover to include Inspect Parent action link, got:\n${portableHover}`
+    );
   }
 }
 
