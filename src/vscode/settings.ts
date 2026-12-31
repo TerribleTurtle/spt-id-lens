@@ -173,8 +173,12 @@ export function readSettings(resource?: vscode.Uri): ExtensionSettings {
           .map((v) => v.trim())
           .filter((v) => v.length > 0)
       : [];
+  const inspectedDataSource = cfg.inspect<unknown>('dataSource');
+  const rawDataSource: unknown = isTrusted
+    ? cfg.get<unknown>('dataSource', '')
+    : inspectedDataSource?.globalValue;
   return {
-    dataSource: cfg.get<string>('dataSource', '').trim(),
+    dataSource: typeof rawDataSource === 'string' ? rawDataSource.trim() : '',
     locale: readEffectiveLocale(effectiveResource),
     autoDetect: cfg.get<boolean>('autoDetect', true),
     inlineLabelsEnabled: cfg.get<boolean>('inlineLabels.enabled', true),

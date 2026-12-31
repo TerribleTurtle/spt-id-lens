@@ -1,10 +1,12 @@
 import { statSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import {
   computeLiveSptFingerprint,
   computeSnapshotFingerprint,
   readCachedIndex,
   writeCachedIndex,
 } from './cache.js';
+import { normalizePathKey } from './fsSecurity.js';
 import type { JsonRecord } from './json.js';
 import { detectDataSource } from './paths.js';
 import {
@@ -124,14 +126,25 @@ export async function loadIndex(options: LoadIndexOptions): Promise<SerializedIn
 
   if (source.kind === 'snapshot') {
     const fingerprint = computeSnapshotFingerprint(source.rootPath);
+    const extraWarnings: string[] = [];
     const localeWarning = formatSnapshotLocaleWarning(requestedLocale);
+    if (localeWarning) {
+      extraWarnings.push(localeWarning);
+    }
+    const resolvedInput = resolve(options.sourcePath.trim());
+    if (normalizePathKey(resolvedInput) !== normalizePathKey(source.rootPath)) {
+      extraWarnings.push(
+        `Resolved folder "${resolvedInput}" to snapshot "${basename(source.rootPath)}". Point sptIdLens.dataSource directly to "${source.rootPath}" to avoid ambiguity.`
+      );
+    }
 
     if (options.cacheDir && !options.bypassCache) {
       const cached = readCachedIndex(options.cacheDir, source.rootPath, 'en', fingerprint);
       if (cached) {
-        const warnings = localeWarning
-          ? [...cached.summary.warnings, localeWarning]
-          : [...cached.summary.warnings];
+        const warnings =
+          extraWarnings.length > 0
+            ? [...cached.summary.warnings, ...extraWarnings]
+            : [...cached.summary.warnings];
         return {
           ...cached,
           summary: {
@@ -154,12 +167,12 @@ export async function loadIndex(options: LoadIndexOptions): Promise<SerializedIn
       }
     }
 
-    return localeWarning
+    return extraWarnings.length > 0
       ? {
           ...basePayload,
           summary: {
             ...basePayload.summary,
-            warnings: [...basePayload.summary.warnings, localeWarning],
+            warnings: [...basePayload.summary.warnings, ...extraWarnings],
           },
         }
       : basePayload;

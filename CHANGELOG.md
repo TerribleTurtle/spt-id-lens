@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.1] - 2026-12-31
+
+### Added
+- Depth-0 single-snapshot folder fallback in `detectDataSource` so pointing `sptIdLens.dataSource` at a folder containing a single valid `.json.gz` v2 snapshot resolves cleanly and emits a non-blocking warning recommending a direct file path (rejecting multi-snapshot ambiguity, symlinks/UNC/reparse points, non-gzip files, and `> 64 MB` compressed files).
+- Safe `defaultUri` seeding for `Select Data Source` browse dialogs from trust-filtered `sptIdLens.dataSource` (or its existing parent directory), skipping UNC/device paths, symlinks, junctions, and untrusted workspace settings.
+
+### Changed
+- Raised the `.sptids*` read, re-export, Quick Fix, and open-buffer size cap from 2 MB to 10 MB with dynamic skip warnings (including `indexModDirectory` Pass 3) while keeping `mod.watch.jsonc` capped at 2 MB.
+- Clarified `sptIdLens.dataSource` and `sptIdLens.extraIdFiles` setting descriptions for `.json.gz` snapshots and custom `.sptids*` files.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added

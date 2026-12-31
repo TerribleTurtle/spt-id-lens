@@ -32,7 +32,8 @@ import {
   type EntityLocation,
 } from './types.js';
 
-const MAX_CONFIG_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_SPTIDS_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_SPTIDS_FILE_MB = Math.round(MAX_SPTIDS_FILE_BYTES / (1024 * 1024));
 
 const LOCALE_KEY_RE = /^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,4})?$/;
 const SUFFIX_KEY_RE = /^([0-9a-fA-F]{24}) (Name|ShortName|Description)$/i;
@@ -560,7 +561,11 @@ export interface LoadSptIdsFileIntoOptions {
 export function loadSptIdsFileInto(options: LoadSptIdsFileIntoOptions): boolean {
   const preferredLocale = options.preferredLocale ?? 'en';
   const text =
-    options.textOverride ?? readUtf8FileCapped(options.filePath, MAX_CONFIG_FILE_BYTES);
+    options.textOverride !== undefined
+      ? Buffer.byteLength(options.textOverride, 'utf8') <= MAX_SPTIDS_FILE_BYTES
+        ? options.textOverride
+        : null
+      : readUtf8FileCapped(options.filePath, MAX_SPTIDS_FILE_BYTES);
   if (text === null) {
     if (options.skipWarning) {
       options.warnings.push(options.skipWarning);
@@ -621,7 +626,7 @@ export function loadWorkspaceSptIds(
         locations,
         filesLoaded,
         warnings,
-        skipWarning: `Skipped ${fullPath}: file is a symlink, unreadable, or exceeds 2 MB.`,
+        skipWarning: `Skipped ${fullPath}: file is a symlink, unreadable, or exceeds ${MAX_SPTIDS_FILE_MB} MB.`,
       });
     }
   }
@@ -640,7 +645,7 @@ export function resolveWritableSptIdsTarget(
   const text =
     candidateText !== undefined
       ? candidateText
-      : readUtf8FileCapped(candidatePath, MAX_CONFIG_FILE_BYTES);
+      : readUtf8FileCapped(candidatePath, MAX_SPTIDS_FILE_BYTES);
   if (text !== null && isLegacySptIdsText(text)) {
     return join(dirname(candidatePath), '.sptids.jsonc');
   }

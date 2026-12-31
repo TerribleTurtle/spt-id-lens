@@ -1,4 +1,11 @@
+import { lstatSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import * as vscode from 'vscode';
+import {
+  hasUncOrDeviceTarget,
+  isSafeExternalDirectory,
+  isSafeExternalFile,
+} from '../core/fsSecurity.js';
 import {
   discoverSptInstallsDetailed,
   formatInstallLabel,
@@ -124,6 +131,55 @@ function formatPickerOrigin(origin: DiscoveredSptInstall['origin']): string {
   }
 }
 
+/**
+ * Resolves a safe local directory URI to seed `showOpenDialog({ defaultUri })` from
+ * trust-filtered `sptIdLens.dataSource` (or its parent directory), strictly rejecting
+ * UNC/device paths, symlinks, junctions, and inaccessible folders.
+ */
+export function resolveSafeBrowseDefaultUri(
+  rawSourcePath = readSettings().dataSource
+): vscode.Uri | undefined {
+  const trimmed = rawSourcePath.trim();
+  if (trimmed.length === 0 || !isAbsolute(trimmed) || hasUncOrDeviceTarget(trimmed)) {
+    return undefined;
+  }
+  const candidate = resolve(trimmed);
+  if (isSafeExternalDirectory(candidate)) {
+    return vscode.Uri.file(candidate);
+  }
+
+  let existsOnDisk = false;
+  try {
+    const st = lstatSync(candidate);
+    if (st.isSymbolicLink()) {
+      return undefined;
+    }
+    existsOnDisk = true;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+        ? err.code
+        : undefined;
+    if (code !== 'ENOENT') {
+      return undefined;
+    }
+  }
+
+  if (existsOnDisk && !isSafeExternalFile(candidate)) {
+    return undefined;
+  }
+
+  const parentDir = dirname(candidate);
+  if (
+    parentDir !== candidate &&
+    !hasUncOrDeviceTarget(parentDir) &&
+    isSafeExternalDirectory(parentDir)
+  ) {
+    return vscode.Uri.file(parentDir);
+  }
+  return undefined;
+}
+
 export async function runSelectDataSource(
   client: IndexClient,
   output: vscode.OutputChannel,
@@ -246,8 +302,10 @@ export async function runSelectDataSource(
     if (picked.action === 'path' && picked.path) {
       selectedPath = picked.path;
     } else if (picked.action === 'folder') {
+      const defaultUri = resolveSafeBrowseDefaultUri();
       const uris = await vscode.window.showOpenDialog({
         title: 'Select your SPT folder (e.g. C:\\SPT or SPT_Data)',
+        defaultUri,
         canSelectFiles: false,
         canSelectFolders: true,
         canSelectMany: false,
@@ -255,8 +313,10 @@ export async function runSelectDataSource(
       });
       selectedPath = uris?.[0]?.fsPath;
     } else if (picked.action === 'snapshot') {
+      const defaultUri = resolveSafeBrowseDefaultUri();
       const uris = await vscode.window.showOpenDialog({
         title: 'Select an spt-data-diff .json.gz v2 snapshot',
+        defaultUri,
         canSelectFiles: true,
         canSelectFolders: false,
         canSelectMany: false,

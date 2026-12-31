@@ -21,10 +21,12 @@ interface MockFsState {
   realpathOverrides: Map<string, string>;
   existingDirs: Set<string>;
   existingFiles: Set<string>;
+  fileSizes: Map<string, number>;
   fileContents: Map<string, string>;
   dirEntries: Map<string, MockDirent[]>;
   statCalls: string[];
   lstatCalls: string[];
+  openCalls: string[];
   readFileCalls: string[];
   existsCalls: string[];
   readdirCalls: string[];
@@ -37,10 +39,12 @@ const mockState: MockFsState = {
   realpathOverrides: new Map(),
   existingDirs: new Set(),
   existingFiles: new Set(),
+  fileSizes: new Map(),
   fileContents: new Map(),
   dirEntries: new Map(),
   statCalls: [],
   lstatCalls: [],
+  openCalls: [],
   readFileCalls: [],
   existsCalls: [],
   readdirCalls: [],
@@ -52,12 +56,12 @@ function normKey(p: string): string {
   return process.platform === 'win32' ? r.toLowerCase() : r;
 }
 
-function makeStats(opts: { symlink?: boolean; dir?: boolean; file?: boolean }): MockStats {
+function makeStats(opts: { symlink?: boolean; dir?: boolean; file?: boolean; size?: number }): MockStats {
   return {
     isSymbolicLink: () => Boolean(opts.symlink),
     isDirectory: () => Boolean(opts.dir),
     isFile: () => Boolean(opts.file),
-    size: 0,
+    size: opts.size ?? 0,
   };
 }
 
@@ -75,9 +79,13 @@ vi.mock('node:fs', async () => {
         return makeStats({ dir: true });
       }
       if (mockState.existingFiles.has(key)) {
-        return makeStats({ file: true });
+        return makeStats({ file: true, size: mockState.fileSizes.get(key) ?? 0 });
       }
       return actual.lstatSync(p);
+    },
+    openSync: (...args: Parameters<typeof actual.openSync>) => {
+      mockState.openCalls.push(String(args[0]));
+      return actual.openSync(...args);
     },
     readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
       const target = String(args[0]);
@@ -118,7 +126,7 @@ vi.mock('node:fs', async () => {
         return makeStats({ dir: true });
       }
       if (mockState.existingFiles.has(key)) {
-        return makeStats({ file: true });
+        return makeStats({ file: true, size: mockState.fileSizes.get(key) ?? 0 });
       }
       return actual.statSync(p);
     },
@@ -171,10 +179,12 @@ describe('Symlink-to-UNC & reparse-point blocking before fs traversal', () => {
     mockState.realpathOverrides.clear();
     mockState.existingDirs.clear();
     mockState.existingFiles.clear();
+    mockState.fileSizes.clear();
     mockState.fileContents.clear();
     mockState.dirEntries.clear();
     mockState.statCalls.length = 0;
     mockState.lstatCalls.length = 0;
+    mockState.openCalls.length = 0;
     mockState.readFileCalls.length = 0;
     mockState.existsCalls.length = 0;
     mockState.readdirCalls.length = 0;
@@ -401,5 +411,84 @@ describe('Symlink-to-UNC & reparse-point blocking before fs traversal', () => {
     mockState.symlinkTargets.delete(normKey(escapedWatch));
     mockState.existingFiles.add(normKey(escapedWatch));
     expect(resolveTargetWatchProfileFile(wsRoot, undefined, [escapedWatch])).toBe(escapedWatch);
+  });
+
+  it('skips symlink, UNC/reparse-point, and root-escaping .json.gz children before openSync/statSync and blocks > 64 MB children before openSync in detectDataSource', () => {
+    const snapDir = join(fakeRoot, 'snap-folder');
+    mockState.existingDirs.add(normKey(snapDir));
+    mockState.realpathOverrides.set(normKey(snapDir), snapDir);
+
+    // 1. Direct child symlink targeting UNC -> skipped before openSync or statSync on child
+    const uncSymlinkChild = join(snapDir, 'evil-link.json.gz');
+    mockState.symlinkTargets.set(normKey(uncSymlinkChild), '\\\\evil-server.invalid\\share\\snap.json.gz');
+    mockState.dirEntries.set(normKey(snapDir), [
+      {
+        name: 'evil-link.json.gz',
+        isSymbolicLink: () => true,
+        isDirectory: () => false,
+        isFile: () => false,
+      },
+    ]);
+    expect(() => detectDataSource(snapDir)).toThrow(/Could not locate an SPT database/i);
+    expect(mockState.openCalls).toEqual([]);
+    expect(mockState.statCalls.some((p) => normKey(p) === normKey(uncSymlinkChild))).toBe(false);
+
+    // 2. Reparse-point child (readdir says isFile, realpath resolves to UNC) -> blocked before openSync/statSync
+    mockState.statCalls.length = 0;
+    mockState.openCalls.length = 0;
+    const reparseUncChild = join(snapDir, 'reparse-unc.json.gz');
+    mockState.existingFiles.add(normKey(reparseUncChild));
+    mockState.realpathOverrides.set(
+      normKey(reparseUncChild),
+      '\\\\?\\UNC\\evil-server.invalid\\share\\snap.json.gz'
+    );
+    mockState.dirEntries.set(normKey(snapDir), [
+      {
+        name: 'reparse-unc.json.gz',
+        isSymbolicLink: () => false,
+        isDirectory: () => false,
+        isFile: () => true,
+      },
+    ]);
+    expect(() => detectDataSource(snapDir)).toThrow(/Could not locate an SPT database/i);
+    expect(mockState.openCalls).toEqual([]);
+    expect(mockState.statCalls.some((p) => normKey(p) === normKey(reparseUncChild))).toBe(false);
+
+    // 3. Root-escaping child (realpath outside snapDir) -> skipped before openSync/statSync
+    mockState.statCalls.length = 0;
+    mockState.openCalls.length = 0;
+    const escapedChild = join(snapDir, 'escaped.json.gz');
+    const outsideTarget = resolve(fakeRoot, '..', '__outside_snap__.json.gz');
+    mockState.existingFiles.add(normKey(escapedChild));
+    mockState.realpathOverrides.set(normKey(escapedChild), outsideTarget);
+    mockState.dirEntries.set(normKey(snapDir), [
+      {
+        name: 'escaped.json.gz',
+        isSymbolicLink: () => false,
+        isDirectory: () => false,
+        isFile: () => true,
+      },
+    ]);
+    expect(() => detectDataSource(snapDir)).toThrow(/Could not locate an SPT database/i);
+    expect(mockState.openCalls).toEqual([]);
+    expect(mockState.statCalls.some((p) => normKey(p) === normKey(escapedChild))).toBe(false);
+
+    // 4. Oversized (> 64 MB compressed) contained child -> rejected before openSync
+    mockState.statCalls.length = 0;
+    mockState.openCalls.length = 0;
+    const hugeChild = join(snapDir, 'huge.json.gz');
+    mockState.existingFiles.add(normKey(hugeChild));
+    mockState.fileSizes.set(normKey(hugeChild), 64 * 1024 * 1024 + 1);
+    mockState.realpathOverrides.set(normKey(hugeChild), hugeChild);
+    mockState.dirEntries.set(normKey(snapDir), [
+      {
+        name: 'huge.json.gz',
+        isSymbolicLink: () => false,
+        isDirectory: () => false,
+        isFile: () => true,
+      },
+    ]);
+    expect(() => detectDataSource(snapDir)).toThrow(/64 MB/i);
+    expect(mockState.openCalls).toEqual([]);
   });
 });

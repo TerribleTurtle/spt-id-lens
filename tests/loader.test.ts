@@ -2,6 +2,7 @@ import {
   cpSync,
   mkdirSync,
   readdirSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -20,6 +21,7 @@ import {
   extractMongoIdAtColumn,
   formatHoverMarkdown,
 } from '../src/core/compactIndex.js';
+import { loadIndex } from '../src/core/indexFacade.js';
 import { parseJsoncText } from '../src/core/json.js';
 import {
   detectDataSource,
@@ -769,6 +771,70 @@ describe('Snapshot (.json.gz) loader', () => {
     }
     expect(enWarm.payload.summary.fromCache).toBe(true);
     expect(enWarm.payload.summary.warnings).toEqual([]);
+  });
+
+  it('resolves a folder containing a single depth-0 valid .json.gz snapshot in detectDataSource, keeps warning outside cache, and never matches in resolveSptDataPaths/discoverSptInstallsDetailed', async () => {
+    const parent = makeTempDir('spt-snap-folder-parent-');
+    const snapDir = join(parent, 'SPT_Snapshots');
+    const nestedDir = join(snapDir, 'nested');
+    mkdirSync(nestedDir, { recursive: true });
+    const cacheDir = makeTempDir('spt-snap-folder-cache-');
+
+    const childSnap = writeGzJson(snapDir, 'spt-5.0.json.gz', makeMinimalV2Snapshot('present'));
+    // Non-snapshot sibling and depth-1 nested snapshot must be ignored by depth-0 fallback
+    writeFileSync(join(snapDir, 'README.txt'), 'notes', 'utf8');
+    writeGzJson(nestedDir, 'nested.json.gz', makeMinimalV2Snapshot('present'));
+
+    expect(detectDataSource(snapDir)).toEqual({
+      kind: 'snapshot',
+      rootPath: childSnap,
+    });
+    expect(resolveSptDataPaths(snapDir)).toBeNull();
+    const discovered = discoverSptInstallsDetailed({
+      workspaceFolders: [snapDir],
+      driveRoots: [parent],
+      env: { SPT_DATA_DIR: snapDir },
+      allowWorkspaceDotEnv: true,
+    });
+    expect(discovered.installs).toEqual([]);
+
+    // Cold load via folder: loads entities and emits non-blocking direct-path warning
+    const folderCold = await loadIndex({ sourcePath: snapDir, locale: 'en', cacheDir });
+    expect(folderCold.summary.fromCache).toBe(false);
+    expect(folderCold.summary.source.rootPath).toBe(childSnap);
+    expect(new CompactIndex(folderCold).get('100000000000000000000002')?.name).toBe('Snap Rifle');
+    expect(folderCold.summary.warnings).toHaveLength(1);
+    expect(folderCold.summary.warnings[0]).toContain(childSnap);
+
+    // Warm cache hit via folder: still exactly 1 warning (no duplicate)
+    const folderWarm = await loadIndex({ sourcePath: snapDir, locale: 'en', cacheDir });
+    expect(folderWarm.summary.fromCache).toBe(true);
+    expect(folderWarm.summary.warnings).toHaveLength(1);
+
+    // Warm cache hit via direct file path: 0 warnings (folder warning never polluted cache)
+    const directWarm = await loadIndex({ sourcePath: childSnap, locale: 'en', cacheDir });
+    expect(directWarm.summary.fromCache).toBe(true);
+    expect(directWarm.summary.warnings).toEqual([]);
+  });
+
+  it('rejects ambiguous multi-snapshot folders, non-gzip .json.gz children, and > 64 MB compressed children cleanly', () => {
+    // 1. Multiple .json.gz files -> clear disambiguation error (never silently guesses)
+    const multiDir = makeTempDir('spt-snap-multi-');
+    writeGzJson(multiDir, 'spt-4.0.json.gz', makeMinimalV2Snapshot('present'));
+    writeGzJson(multiDir, 'spt-5.0.json.gz', makeMinimalV2Snapshot('present'));
+    expect(() => detectDataSource(multiDir)).toThrow(/multiple.*\.json\.gz/i);
+
+    // 2. Single non-gzip .json.gz child -> rejected cleanly with magic-header error
+    const badGzDir = makeTempDir('spt-snap-badgz-');
+    writeFileSync(join(badGzDir, 'fake.json.gz'), '{"schemaVersion":2}', 'utf8');
+    expect(() => detectDataSource(badGzDir)).toThrow(/0x1F 0x8B/);
+
+    // 3. Single oversized (> 64 MB compressed) .json.gz child -> rejected cleanly before gzip read
+    const oversizedDir = makeTempDir('spt-snap-oversized-');
+    const oversizedFile = join(oversizedDir, 'huge.json.gz');
+    writeFileSync(oversizedFile, Buffer.from([0x1f, 0x8b, 0x08, 0x00]));
+    truncateSync(oversizedFile, 64 * 1024 * 1024 + 1024);
+    expect(() => detectDataSource(oversizedDir)).toThrow(/64 MB/i);
   });
 });
 

@@ -18,10 +18,11 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 | [IDEA-10](#idea-10-expanded-c-and-spt-45-schema-autocomplete--constant-helpers) | Expanded SPT 4-5 C#/JSON autocomplete and inline-comment Refactor Action | SPT 4-5 C# Server Mod Authors | Never offers `//` comments in strict `.json` | `Shipped (v0.1.0, expanded v1.2.0)` |
 | [IDEA-11](#idea-11-watch-valid-id-code-actions-for-modwatchjsonc) | Add to `watchedIds` / `watchedParents` Refactor Code Actions | `spt-data-diff` Users / Maintainers | Per-folder in-memory `watchProfile` gate (zero disk I/O) | `Shipped (v0.1.0, refined v1.2.0)` |
 | [IDEA-12](#idea-12-spt-data-diff-report--two-snapshot-upgrade-overlay) | `spt-data-diff` report / two-snapshot upgrade overlay | SPT Upgrade Maintainers | Cut; duplicates `spt-data-diff --format sarif` | `Refuted` |
-| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) and `user/mods/` indexing | Multi-Mod / Framework Authors | Opt-in, Workspace Trust-gated; sidebar toggle in `v1.2.0` | `Shipped (v0.1.0, expanded v1.2.0)` |
+| [IDEA-13](#idea-13-opt-in-multi-mod-dependency-sptids-files) | Opt-in multi-mod `.sptids` dependency imports (`extraIdFiles`) and `user/mods/` indexing | Multi-Mod / Framework Authors | Opt-in, Workspace Trust-gated; sidebar toggle in `v1.2.0`, whole-`user/mods/` export in `v1.3.0`, 10 MB cap in `v1.3.1` | `Shipped (v0.1.0, expanded v1.2.0-v1.3.1)` |
 | [IDEA-14](#idea-14-offline-cli--mcp-server-companion-over-srccore) | Offline bundled stdio MCP server over pure `src/core` | AI Coding Agents & Automation | Zero-dep `dist/mcp-server.js`; `.vscode/mcp.json` copy in `v1.2.0` | `Shipped (v0.1.0, expanded v1.2.0)` |
 | [IDEA-15](#idea-15-editor-agnostic-lsp-server-over-srccore) | Editor-agnostic LSP wrapper for Rider / VS / Neovim | Non-VS Code C# Modders | Parked due to multi-IDE client maintenance cost | `Deferred` |
-| [IDEA-16](#idea-16-property-value-search-prop-in-quick-search--browser) | Property-value search (`prop=`) in Quick Search & Category Browser | Custom Content & Modpack Authors | Parked for `v1.3+` to avoid bloating the compact in-memory index | `Deferred` |
+| [IDEA-16](#idea-16-property-value-search-prop-in-quick-search--browser) | Property-value search (`prop=`) in Quick Search & Category Browser | Custom Content & Modpack Authors | Parked for a future release to avoid bloating the compact in-memory index | `Deferred` |
+| [IDEA-17](#idea-17-standalone-json-onlanguagejson-auto-activation) | Standalone JSON (`onLanguage:json`) auto-activation | Second-PC / Standalone Config Tweakers | Cut; broader than banned `**/*.json` and triggers global worker/drive probes | `Refuted` |
 
 ---
 
@@ -100,9 +101,9 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 - Decision Notes: Refuted. `spt-data-diff`'s `SarifDiffRenderer` already emits complete SARIF 2.1.0 (`SDD001`-`SDD005`, `%SRCROOT%` relative paths, fix hints, and related locations) that VS Code's official SARIF Viewer renders natively.
 
 ### IDEA-13: Opt-In Multi-Mod Dependency `.sptids` Files
-- Status: `Shipped (v0.1.0, expanded v1.2.0)`
+- Status: `Shipped (v0.1.0, expanded v1.2.0-v1.3.1)`
 - Perspective: Authors building compatibility patches for large mod packs (WTT, Realism, custom traders).
-- Decision Notes: Shipped as opt-in resource-scoped `sptIdLens.extraIdFiles` and `sptIdLens.indexInstalledMods` (default `false`), gated on `vscode.workspace.isTrusted` (`capabilities.untrustedWorkspaces: "limited"`) with UNC/device and `realpathSync` containment guards, worker-side WTT-CommonLib `db/*` indexing across all 5 schema shapes, and comment-safe `Export .sptids.jsonc from Mod`. In `v1.2.0`, added a one-click `Installed Mods` toggle directly in the Status sidebar (`sptIdLens.toggleIndexInstalledMods`).
+- Decision Notes: Shipped as opt-in resource-scoped `sptIdLens.extraIdFiles` and `sptIdLens.indexInstalledMods` (default `false`), gated on `vscode.workspace.isTrusted` (`capabilities.untrustedWorkspaces: "limited"`) with UNC/device and `realpathSync` containment guards, worker-side WTT-CommonLib `db/*` indexing, and comment-safe `Export .sptids.jsonc from Mod`. In `v1.2.0`, added a one-click `Installed Mods` toggle directly in the Status sidebar (`sptIdLens.toggleIndexInstalledMods`). In `v1.3.0`, expanded WTT mod indexing (`db/Items/`, `db/locales/`, `db/Quests/`, trader `db/base.json`) and added whole-`user/mods/` export with portable `parentId` links and scan-cap warnings. In `v1.3.1`, raised the `.sptids*` read/edit/buffer cap to 10 MB with dynamic skip warnings.
 
 ### IDEA-14: Offline CLI & MCP Server Companion over `src/core`
 - Status: `Shipped (v0.1.0, expanded v1.2.0)`
@@ -119,4 +120,10 @@ This ledger records feature proposals, user perspectives, and triage outcomes fo
 - Status: `Deferred`
 - Perspective: Custom item, compatibility patch, and modpack authors looking up items by raw `_props` fields (e.g., `prop=ConflictingItems`, `prop=Caliber`, `prop=armorClass`).
 - Gap: `Quick Search` and the Category Browser currently search by name, short name, ID, kind (`@item`, `@quest`, etc.), and `@parent:`, without filtering arbitrary `_props` keys or values.
-- Decision Notes: Deferred to `v1.3+`. Because `CompactEntity` intentionally stays small (~6.7 MB for 22k+ entities) rather than holding full raw `items.json` in extension host RAM, implementing `prop=` cleanly should either run on-demand streaming queries inside `indexer.worker.ts` (live `SPT_Data` / snapshot) or index a small high-value allowlist of `_props` fields without regressing warm load time or memory budget.
+- Decision Notes: Deferred to a future release. Because `CompactEntity` intentionally stays small (~6.7 MB for 22k+ entities) rather than holding full raw `items.json` in extension host RAM, implementing `prop=` cleanly should either run on-demand streaming queries inside `indexer.worker.ts` (live `SPT_Data` / snapshot) or index a small high-value allowlist of `_props` fields without regressing warm load time or memory budget.
+
+### IDEA-17: Standalone JSON (`onLanguage:json`) Auto-Activation
+- Status: `Refuted`
+- Perspective: Players or modders opening a single standalone `.json` config file (outside a workspace with `.csproj`, `package.json`, `.sptids*`, `mod.watch.jsonc`, `SPT_Data/`, or `user/mods/`) on a second PC with a global snapshot configured.
+- Gap: None of the 23 bounded `activationEvents` in `package.json` fire when opening a standalone `.json` file, and VS Code does not support setting-gated or content-gated activation events.
+- Decision Notes: Refuted. Adding `onLanguage:json` is strictly broader than the explicitly banned `workspaceContains:**/*.json` and violates the bounded-activation contract (`tests/smoke.test.ts`). Opening any unrelated `.json` file in any non-SPT workspace would immediately activate `WorkspaceContext` crawls, synchronous drive probing (`discoverSptInstallsDetailed`), worker-thread hydration, and global editor listeners. Keep the 23 bounded activation events intact and direct standalone-file users to click the SPT ID Lens Activity Bar icon (`onView:sptIdLens.status`) or run `SPT ID Lens: Select Data Source` once; second-PC snapshot friction is addressed separately via safe single-snapshot folder fallback in `detectDataSource` and safe `defaultUri` browse recovery.

@@ -15,11 +15,13 @@ import { detectDataSource, discoverSptInstalls, resolveInstalledModsDir } from '
 import {
   exportModToSptIdsJsonc,
   isLegacySptIdsText,
+  loadWorkspaceSptIds,
   parseSptIdsText,
   resolveTargetSptIdsFile,
   resolveWritableSptIdsTarget,
   upsertSptIdsEntry,
 } from '../src/core/sptidsLoader.js';
+import { loadWorkspaceWatchProfiles } from '../src/core/watchProfile.js';
 import type { CompactEntity } from '../src/core/types.js';
 
 const makeTempDir = createTempDirTracker();
@@ -1163,5 +1165,72 @@ describe('Phase 3.1: UNC/symlink guards, WTT/mod indexer & .sptids.jsonc batch e
     const resSingle = exportModToSptIdsJsonc({ existingText: singleLine, extracted });
     expect(resSingle.addedCount).toBe(60);
     expect(validate(parseJsoncText(resSingle.text, '.sptids.jsonc'))).toBe(true);
+  });
+
+  it('reads > 2 MB (~2.4 MB) .sptids* files under the 10 MB cap across workspace, mod, external, and legacy routing', () => {
+    const ws = makeTempDir('spt-sptids-24mb-');
+    const customId = '69c000000000000000000001';
+    const padding = 'x'.repeat(2_600_000);
+    const bigJsonc = `{\n  // ${padding}\n  "schemaVersion": 1,\n  "${customId}": "Large Pack Item"\n}\n`;
+    expect(Buffer.byteLength(bigJsonc, 'utf8')).toBeGreaterThan(2.4 * 1024 * 1024);
+
+    const sptidsPath = join(ws, '.sptids.jsonc');
+    writeFileSync(sptidsPath, bigJsonc, 'utf8');
+
+    const wsLoaded = loadWorkspaceSptIds([ws]);
+    expect(wsLoaded.warnings).toEqual([]);
+    expect(wsLoaded.entities.get(customId)?.name).toBe('Large Pack Item');
+
+    const modLoaded = indexModDirectory(ws);
+    expect(modLoaded.warnings).toEqual([]);
+    expect(modLoaded.entities.get(customId)?.name).toBe('Large Pack Item');
+
+    const extLoaded = indexExternalIdSources({ extraIdFiles: [sptidsPath] });
+    expect(extLoaded.warnings).toEqual([]);
+    expect(extLoaded.entities.get(customId)?.name).toBe('Large Pack Item');
+
+    // Legacy .sptids > 2 MB must still be detected as legacy and routed to sibling .sptids.jsonc
+    const legacyDir = makeTempDir('spt-legacy-24mb-');
+    const legacyPath = join(legacyDir, '.sptids');
+    const legacyBig = `{\n  // ${padding}\n  "${customId}": { "en": { "Name": "Large Legacy Item" } }\n}\n`;
+    writeFileSync(legacyPath, legacyBig, 'utf8');
+    expect(resolveWritableSptIdsTarget(legacyPath)).toBe(join(legacyDir, '.sptids.jsonc'));
+  });
+
+  it('emits 10 MB skip warnings (no silent drop) for > 10 MB .sptids* files while keeping mod.watch.jsonc capped at 2 MB', () => {
+    const ws = makeTempDir('spt-sptids-over10mb-');
+    const over10Mb = `{\n  // ${'a'.repeat(10 * 1024 * 1024 + 256)}\n  "schemaVersion": 1\n}\n`;
+    const bigSptIdsPath = join(ws, '.sptids.jsonc');
+    writeFileSync(bigSptIdsPath, over10Mb, 'utf8');
+
+    const modLoaded = indexModDirectory(ws);
+    expect(modLoaded.filesLoaded).toEqual([]);
+    expect(
+      modLoaded.warnings.some((w) => w.includes(bigSptIdsPath) && w.includes('10 MB'))
+    ).toBe(true);
+
+    const extLoaded = indexExternalIdSources({ extraIdFiles: [bigSptIdsPath] });
+    expect(extLoaded.filesLoaded).toEqual([]);
+    expect(
+      extLoaded.warnings.some((w) => w.includes(bigSptIdsPath) && w.includes('10 MB'))
+    ).toBe(true);
+
+    const wsLoaded = loadWorkspaceSptIds([ws]);
+    expect(wsLoaded.filesLoaded).toEqual([]);
+    expect(
+      wsLoaded.warnings.some((w) => w.includes(bigSptIdsPath) && w.includes('10 MB'))
+    ).toBe(true);
+
+    // mod.watch.jsonc remains strictly capped at 2 MB
+    const watchDir = makeTempDir('spt-watch-over2mb-');
+    const watchPath = join(watchDir, 'mod.watch.jsonc');
+    const over2MbWatch = `{\n  // ${'b'.repeat(2 * 1024 * 1024 + 256)}\n  "schemaVersion": 2\n}\n`;
+    writeFileSync(watchPath, over2MbWatch, 'utf8');
+
+    const watchLoaded = loadWorkspaceWatchProfiles([watchDir]);
+    expect(watchLoaded.filesLoaded).toEqual([]);
+    expect(
+      watchLoaded.warnings.some((w) => w.includes(watchPath) && w.includes('2 MB'))
+    ).toBe(true);
   });
 });
