@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.2] - 2027-01-01
+
+### Changed
+- Item hover cards now honor SPT's `configs/ragfair.json` Flea blacklist rules (`dynamic.blacklist.custom`, `customItemCategoryList` when `enableCustomItemCategoryList` is enabled, `damagedAmmoPacks`, and `enableBsgList`) identically across live `SPT_Data` and v2 snapshots while keeping abstract `Node` and `QuestItem`-only hovers uncluttered.
+- Bumped local disk index cache format (`CACHE_FORMAT_VERSION`) from `3` to `4` so existing caches refresh automatically with `configs/ragfair.json` Flea blacklist labels.
+
 ## [1.3.1] - 2026-12-31
 
 ### Added
