@@ -16,7 +16,7 @@ import { getArray, getNumber, getRecord, getString, isRecord } from './json.js';
 import { isSafeLocaleCode, type ResolvedSptDataPaths } from './paths.js';
 import type { SerializedIndexPayload } from './types.js';
 
-export const CACHE_FORMAT_VERSION = 3;
+export const CACHE_FORMAT_VERSION = 4;
 const MAX_CACHE_INFLATED_BYTES = 64 * 1024 * 1024; // 64 MB (typical SPT 5.0 index is ~7 MB)
 
 export interface FileStamp {

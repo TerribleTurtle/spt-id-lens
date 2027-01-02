@@ -729,19 +729,10 @@ export function loadFromSptData(
     includeDescriptions: true,
   });
 
-  // --- Priority 7 (highest): Items / Nodes ---
-  assembleItemAndNodeEntities({
-    items: parsedItems,
-    localeMap,
-    handbookPriceByItem,
-    handbookCategoryByItem,
-    fleaPriceByItem,
-    globalsRaw,
-    builder,
-    includeDescriptions: true,
-  });
-
-  // --- Priority 8 (lowest, TryAdd): Config-referenced 24-hex IDs ---
+  // Pre-load optional configs/*.json once so ragfair.json can inform Item Flea blacklists
+  // while keeping Priority 8 (config-referenced IDs) strictly below Priority 7 (Items / Nodes).
+  const loadedConfigs: Array<{ fileName: string; raw: unknown }> = [];
+  let ragfairConfigRaw: unknown;
   const configsDir = join(resolved.dataRoot, 'configs');
   if (existsSync(configsDir)) {
     let entries: import('node:fs').Dirent[] = [];
@@ -755,9 +746,30 @@ export function loadFromSptData(
     for (const entry of entries) {
       const cfgRaw = readOptionalJsonc(join(configsDir, entry.name), warnings);
       if (cfgRaw !== undefined) {
-        extractConfigIds(entry.name, cfgRaw, localeMap, builder);
+        loadedConfigs.push({ fileName: entry.name, raw: cfgRaw });
+        if (entry.name.toLowerCase() === 'ragfair.json') {
+          ragfairConfigRaw = cfgRaw;
+        }
       }
     }
+  }
+
+  // --- Priority 7 (highest): Items / Nodes ---
+  assembleItemAndNodeEntities({
+    items: parsedItems,
+    localeMap,
+    handbookPriceByItem,
+    handbookCategoryByItem,
+    fleaPriceByItem,
+    globalsRaw,
+    ragfairConfigRaw,
+    builder,
+    includeDescriptions: true,
+  });
+
+  // --- Priority 8 (lowest, TryAdd): Config-referenced 24-hex IDs ---
+  for (const { fileName, raw } of loadedConfigs) {
+    extractConfigIds(fileName, raw, localeMap, builder);
   }
 
   return builder.buildPayload({

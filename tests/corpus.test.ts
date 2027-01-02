@@ -378,6 +378,27 @@ describe('Layer 2: Multi-snapshot & live SPT 5.0 corpus parity (skip-if-absent)'
           expect(String(m['Optic'])).toContain('1–4x');
         },
       },
+      {
+        id: '5af056f186f7746da511291f', // IMP mine detector (CanSellOnRagfair=true, banned in ragfair.json custom)
+        label: 'Ragfair custom-blacklisted item (IMP mine detector)',
+        check: (m) => {
+          expect(String(m['Flea'])).toContain('(blacklisted)');
+        },
+      },
+      {
+        id: '5c1127d0d174af29be75cf68', // 12/70 RIP ammo pack (CanSellOnRagfair=true, banned in ragfair.json custom)
+        label: 'Ragfair custom-blacklisted ammo pack (12/70 RIP)',
+        check: (m) => {
+          expect(String(m['Flea'])).toContain('(blacklisted)');
+        },
+      },
+      {
+        id: '57372e94245977685648d3e1', // 5.45x39mm PS gs damaged ammo pack (CanSellOnRagfair=true, damagedAmmoPacks=true)
+        label: 'Ragfair damaged ammo pack (5.45 PS damaged)',
+        check: (m) => {
+          expect(String(m['Flea'])).toContain('(blacklisted)');
+        },
+      },
     ];
 
     for (const spec of hoverParitySpecs) {

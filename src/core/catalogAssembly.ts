@@ -37,6 +37,56 @@ export function ordinalCompare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+const AMMO_BOX_BASECLASS_ID = '543be5cb4bdc2deb348b4568';
+
+export interface RagfairBlacklistRules {
+  enableBsgList: boolean;
+  customIds: ReadonlySet<string>;
+  customCategoryIds: ReadonlySet<string>;
+  damagedAmmoPacks: boolean;
+}
+
+export function extractRagfairBlacklistRules(ragfairRaw: unknown): RagfairBlacklistRules {
+  const customIds = new Set<string>();
+  const customCategoryIds = new Set<string>();
+  let enableBsgList = true;
+  let damagedAmmoPacks = false;
+
+  const root = isRecord(ragfairRaw) ? ragfairRaw : undefined;
+  const dynamic = root ? getRecord(root, 'dynamic') : undefined;
+  const bl = dynamic ? getRecord(dynamic, 'blacklist') : undefined;
+  if (bl) {
+    if (typeof bl['enableBsgList'] === 'boolean') {
+      enableBsgList = bl['enableBsgList'];
+    }
+    const customArr = getArray(bl, 'custom');
+    if (customArr) {
+      for (const entry of customArr) {
+        const id = normalizeMongoId(entry);
+        if (id) {
+          customIds.add(id);
+        }
+      }
+    }
+    if (bl['enableCustomItemCategoryList'] === true) {
+      const catArr = getArray(bl, 'customItemCategoryList');
+      if (catArr) {
+        for (const entry of catArr) {
+          const id = normalizeMongoId(entry);
+          if (id) {
+            customCategoryIds.add(id);
+          }
+        }
+      }
+    }
+    if (bl['damagedAmmoPacks'] === true) {
+      damagedAmmoPacks = true;
+    }
+  }
+
+  return { enableBsgList, customIds, customCategoryIds, damagedAmmoPacks };
+}
+
 function resolveItemDisplayName(
   localeMap: ReadonlyMap<string, string>,
   id: string,
@@ -537,6 +587,7 @@ export function assembleItemAndNodeEntities(params: {
   handbookCategoryByItem: ReadonlyMap<string, string>;
   fleaPriceByItem: ReadonlyMap<string, number>;
   globalsRaw: unknown;
+  ragfairConfigRaw?: unknown;
   builder: CatalogBuilder;
   includeDescriptions: boolean;
 }): void {
@@ -547,11 +598,13 @@ export function assembleItemAndNodeEntities(params: {
     handbookCategoryByItem,
     fleaPriceByItem,
     globalsRaw,
+    ragfairConfigRaw,
     builder,
     includeDescriptions,
   } = params;
 
   const stimulatorBuffsByKey = extractStimulatorBuffsFromGlobals(globalsRaw);
+  const ragfairRules = extractRagfairBlacklistRules(ragfairConfigRaw);
   const parentNameLookup = new Map<string, string>();
   const parentById = new Map<string, string>();
   const propsById = new Map<string, JsonRecord>();
@@ -584,9 +637,22 @@ export function assembleItemAndNodeEntities(params: {
     if (hbPrice !== undefined) {
       meta['Handbook'] = `${hbPrice.toLocaleString('en-US')} ₽`;
     }
+    // Mirror SPT RagfairServerHelper.IsItemValidRagfairItem (direct _parent match for
+    // customItemCategoryList and damagedAmmoPacks; QuestItem intentionally left to meta['QuestItem']).
+    const bsgBlacklisted =
+      ragfairRules.enableBsgList &&
+      (item.canSellOnRagfair === false || item.props?.['CanSellOnRagfair'] === false);
+    const customBlacklisted = ragfairRules.customIds.has(item.id);
+    const categoryBlacklisted =
+      item.parentId !== undefined && ragfairRules.customCategoryIds.has(item.parentId);
+    const damagedAmmoPackBlacklisted =
+      ragfairRules.damagedAmmoPacks &&
+      item.parentId === AMMO_BOX_BASECLASS_ID &&
+      typeof item.rawName === 'string' &&
+      item.rawName.includes('_damaged');
     const fleaBlacklisted =
       kind === 'item' &&
-      (item.canSellOnRagfair === false || item.props?.['CanSellOnRagfair'] === false);
+      (bsgBlacklisted || customBlacklisted || categoryBlacklisted || damagedAmmoPackBlacklisted);
     const fleaPrice = fleaPriceByItem.get(item.id);
     if (fleaPrice !== undefined) {
       meta['Flea'] = fleaBlacklisted
