@@ -507,6 +507,17 @@ export async function loadFromSnapshot(
     includeDescriptions: false,
   });
 
+  const configsRaw = getRecord(parsed, 'configs');
+  let ragfairConfigRaw: unknown;
+  if (configsRaw) {
+    for (const [cfgName, cfgVal] of Object.entries(configsRaw)) {
+      if (cfgName.toLowerCase() === 'ragfair.json') {
+        ragfairConfigRaw = cfgVal;
+        break;
+      }
+    }
+  }
+
   // --- Priority 7 (highest): Items / Nodes ---
   assembleItemAndNodeEntities({
     items: parsedItems,
@@ -515,12 +526,12 @@ export async function loadFromSnapshot(
     handbookCategoryByItem,
     fleaPriceByItem,
     globalsRaw,
+    ragfairConfigRaw,
     builder,
     includeDescriptions: false,
   });
 
   // --- Priority 8 (lowest, TryAdd): Config-referenced IDs ---
-  const configsRaw = getRecord(parsed, 'configs');
   if (configsRaw) {
     for (const [cfgName, cfgVal] of Object.entries(configsRaw)) {
       extractConfigIds(cfgName, cfgVal, localeMap, builder);

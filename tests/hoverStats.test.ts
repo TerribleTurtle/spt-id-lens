@@ -20,14 +20,15 @@ import {
   formatDurationSeconds,
 } from '../src/core/hoverStats.js';
 import { detectDataSource, resolveSptDataPaths } from '../src/core/paths.js';
+import { loadIndex } from '../src/core/indexFacade.js';
 import { loadFromSnapshot } from '../src/core/snapshotLoader.js';
 import { loadFromSptData } from '../src/core/sptLoader.js';
 
 const makeTempDir = createTempDirTracker();
 
 describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
-  it('bumps CACHE_FORMAT_VERSION to 3 for v1.1 hover metadata', () => {
-    expect(CACHE_FORMAT_VERSION).toBe(3);
+  it('bumps CACHE_FORMAT_VERSION to 4 for ragfair.json Flea blacklist metadata', () => {
+    expect(CACHE_FORMAT_VERSION).toBe(4);
   });
 
   it('formats durations cleanly across seconds, minutes, and hours', () => {
@@ -1710,5 +1711,264 @@ describe('Phase 2: Rich offline hover stats & live/snapshot parity', () => {
         shortName: 'M4A1',
       })
     ).toBe('M4A1');
+  });
+
+  it('honors configs/ragfair.json dynamic.blacklist across live SPT_Data and v2 snapshots', async () => {
+    const ammoBoxNode = '543be5cb4bdc2deb348b4568';
+    const maskNode = 'aa1000000000000000000001';
+    const customBannedPriced = 'aa1000000000000000000002';
+    const customBannedUnpriced = 'aa1000000000000000000003';
+    const catBannedItem = 'aa1000000000000000000004';
+    const damagedBoxItem = 'aa1000000000000000000005';
+    const normalBoxItem = 'aa1000000000000000000006';
+    const bsgBannedItem = 'aa1000000000000000000007';
+    const questOnlyItem = 'aa1000000000000000000008';
+
+    const ragfairConfig = {
+      dynamic: {
+        blacklist: {
+          enableBsgList: true,
+          custom: [customBannedPriced, customBannedUnpriced, maskNode],
+          enableCustomItemCategoryList: true,
+          customItemCategoryList: [maskNode],
+          enableQuestList: true,
+          damagedAmmoPacks: true,
+        },
+      },
+    };
+
+    const dir = makeTempDir('spt-id-lens-ragfair-bl-');
+    const sptData = join(dir, 'SPT_Data');
+    const db = join(sptData, 'database');
+    const configsDir = join(sptData, 'configs');
+    mkdirSync(join(db, 'templates'), { recursive: true });
+    mkdirSync(join(db, 'locales', 'global'), { recursive: true });
+    mkdirSync(configsDir, { recursive: true });
+
+    writeFileSync(
+      join(db, 'templates', 'items.json'),
+      JSON.stringify({
+        [ammoBoxNode]: { _id: ammoBoxNode, _name: 'AmmoBox', _type: 'Node', _props: {} },
+        [maskNode]: { _id: maskNode, _name: 'CustomMaskNode', _type: 'Node', _props: {} },
+        [customBannedPriced]: {
+          _id: customBannedPriced,
+          _name: 'item_spec_mine_detector',
+          _type: 'Item',
+          _props: { CanSellOnRagfair: true, Width: 1, Height: 1 },
+        },
+        [customBannedUnpriced]: {
+          _id: customBannedUnpriced,
+          _name: 'item_leftover_mask',
+          _type: 'Item',
+          _props: { CanSellOnRagfair: true, Width: 1, Height: 1 },
+        },
+        [catBannedItem]: {
+          _id: catBannedItem,
+          _name: 'item_cat_banned_mask',
+          _parent: maskNode,
+          _type: 'Item',
+          _props: { CanSellOnRagfair: true, Width: 1, Height: 1 },
+        },
+        [damagedBoxItem]: {
+          _id: damagedBoxItem,
+          _name: 'item_ammo_box_545x39_120_ps_damaged',
+          _parent: ammoBoxNode,
+          _type: 'Item',
+          _props: { CanSellOnRagfair: true, Width: 2, Height: 1 },
+        },
+        [normalBoxItem]: {
+          _id: normalBoxItem,
+          _name: 'item_ammo_box_545x39_120_ps',
+          _parent: ammoBoxNode,
+          _type: 'Item',
+          _props: { CanSellOnRagfair: true, Width: 2, Height: 1 },
+        },
+        [bsgBannedItem]: {
+          _id: bsgBannedItem,
+          _name: 'item_bsg_banned',
+          _type: 'Item',
+          _props: { CanSellOnRagfair: false, Width: 1, Height: 1 },
+        },
+        [questOnlyItem]: {
+          _id: questOnlyItem,
+          _name: 'item_quest_case',
+          _type: 'Item',
+          _props: { CanSellOnRagfair: true, QuestItem: true, Width: 1, Height: 1 },
+        },
+      }),
+      'utf8'
+    );
+    writeFileSync(
+      join(db, 'templates', 'prices.json'),
+      JSON.stringify({
+        [customBannedPriced]: 100500,
+        [catBannedItem]: 22500,
+        [damagedBoxItem]: 24000,
+        [normalBoxItem]: 24000,
+        [bsgBannedItem]: 50000,
+      }),
+      'utf8'
+    );
+    writeFileSync(join(db, 'locales', 'global', 'en.json'), JSON.stringify({}), 'utf8');
+    writeFileSync(join(configsDir, 'ragfair.json'), JSON.stringify(ragfairConfig), 'utf8');
+
+    const snapPath = join(dir, 'ragfair-bl.v2.json.gz');
+    writeFileSync(
+      snapPath,
+      gzipSync(
+        Buffer.from(
+          JSON.stringify({
+            schemaVersion: 2,
+            locales: {},
+            items: {
+              [ammoBoxNode]: { id: ammoBoxNode, name: 'AmmoBox', type: 'Node', props: {} },
+              [maskNode]: { id: maskNode, name: 'CustomMaskNode', type: 'Node', props: {} },
+              [customBannedPriced]: {
+                id: customBannedPriced,
+                name: 'item_spec_mine_detector',
+                type: 'Item',
+                width: 1,
+                height: 1,
+                canSellOnRagfair: true,
+                props: { CanSellOnRagfair: true },
+              },
+              [customBannedUnpriced]: {
+                id: customBannedUnpriced,
+                name: 'item_leftover_mask',
+                type: 'Item',
+                width: 1,
+                height: 1,
+                canSellOnRagfair: true,
+                props: { CanSellOnRagfair: true },
+              },
+              [catBannedItem]: {
+                id: catBannedItem,
+                name: 'item_cat_banned_mask',
+                parentId: maskNode,
+                type: 'Item',
+                width: 1,
+                height: 1,
+                canSellOnRagfair: true,
+                props: { CanSellOnRagfair: true },
+              },
+              [damagedBoxItem]: {
+                id: damagedBoxItem,
+                name: 'item_ammo_box_545x39_120_ps_damaged',
+                parentId: ammoBoxNode,
+                type: 'Item',
+                width: 2,
+                height: 1,
+                canSellOnRagfair: true,
+                props: { CanSellOnRagfair: true },
+              },
+              [normalBoxItem]: {
+                id: normalBoxItem,
+                name: 'item_ammo_box_545x39_120_ps',
+                parentId: ammoBoxNode,
+                type: 'Item',
+                width: 2,
+                height: 1,
+                canSellOnRagfair: true,
+                props: { CanSellOnRagfair: true },
+              },
+              [bsgBannedItem]: {
+                id: bsgBannedItem,
+                name: 'item_bsg_banned',
+                type: 'Item',
+                width: 1,
+                height: 1,
+                canSellOnRagfair: false,
+                props: { CanSellOnRagfair: false },
+              },
+              [questOnlyItem]: {
+                id: questOnlyItem,
+                name: 'item_quest_case',
+                type: 'Item',
+                width: 1,
+                height: 1,
+                questItem: true,
+                canSellOnRagfair: true,
+                props: { CanSellOnRagfair: true, QuestItem: true },
+              },
+            },
+            economy: {
+              handbookCategories: {},
+              handbookItems: {},
+              fleaPrices: {
+                [customBannedPriced]: 100500,
+                [catBannedItem]: 22500,
+                [damagedBoxItem]: 24000,
+                [normalBoxItem]: 24000,
+                [bsgBannedItem]: 50000,
+              },
+            },
+            configs: { 'ragfair.json': ragfairConfig },
+          }),
+          'utf8'
+        )
+      )
+    );
+
+    const liveResolved = resolveSptDataPaths(sptData)!;
+    const liveIdx = new CompactIndex(loadFromSptData(detectDataSource(sptData), liveResolved, 'en'));
+    const snapIdx = new CompactIndex(await loadFromSnapshot(detectDataSource(snapPath), 'en'));
+
+    for (const id of [
+      maskNode,
+      customBannedPriced,
+      customBannedUnpriced,
+      catBannedItem,
+      damagedBoxItem,
+      normalBoxItem,
+      bsgBannedItem,
+      questOnlyItem,
+    ]) {
+      expect(liveIdx.get(id)?.meta, `live/snap drift for ${id}`).toEqual(snapIdx.get(id)?.meta);
+    }
+
+    // Abstract Node in custom blacklist must never receive Flea: Blacklisted
+    expect(liveIdx.get(maskNode)?.meta?.['Flea']).toBeUndefined();
+    // dynamic.blacklist.custom overrides CanSellOnRagfair: true
+    expect(liveIdx.get(customBannedPriced)?.meta?.['Flea']).toBe('100,500 ₽ (blacklisted)');
+    expect(liveIdx.get(customBannedUnpriced)?.meta?.['Flea']).toBe('Blacklisted');
+    // dynamic.blacklist.customItemCategoryList when enableCustomItemCategoryList: true
+    expect(liveIdx.get(catBannedItem)?.meta?.['Flea']).toBe('22,500 ₽ (blacklisted)');
+    // dynamic.blacklist.damagedAmmoPacks blocks _damaged AmmoBox items only
+    expect(liveIdx.get(damagedBoxItem)?.meta?.['Flea']).toBe('24,000 ₽ (blacklisted)');
+    expect(liveIdx.get(normalBoxItem)?.meta?.['Flea']).toBe('24,000 ₽');
+    // BSG CanSellOnRagfair: false honored while enableBsgList: true
+    expect(liveIdx.get(bsgBannedItem)?.meta?.['Flea']).toBe('50,000 ₽ (blacklisted)');
+    // QuestItem without Flea ban stays uncluttered (QuestItem flag already shown)
+    expect(liveIdx.get(questOnlyItem)?.meta?.['QuestItem']).toBe(true);
+    expect(liveIdx.get(questOnlyItem)?.meta?.['Flea']).toBeUndefined();
+
+    // Respect enableBsgList: false and enableCustomItemCategoryList: false, and verify loadIndex
+    // invalidates its disk cache automatically when configs/ragfair.json changes on disk
+    const cacheDir = join(dir, 'cache');
+    const warm1 = await loadIndex({ sourcePath: sptData, locale: 'en', cacheDir });
+    expect(warm1.summary.fromCache).toBe(false);
+    const warm2 = await loadIndex({ sourcePath: sptData, locale: 'en', cacheDir });
+    expect(warm2.summary.fromCache).toBe(true);
+    expect(new CompactIndex(warm2).get(bsgBannedItem)?.meta?.['Flea']).toBe('50,000 ₽ (blacklisted)');
+
+    const relaxedRagfair = {
+      dynamic: {
+        blacklist: {
+          enableBsgList: false,
+          custom: [customBannedPriced],
+          enableCustomItemCategoryList: false,
+          customItemCategoryList: [maskNode],
+          damagedAmmoPacks: false,
+        },
+      },
+    };
+    writeFileSync(join(configsDir, 'ragfair.json'), JSON.stringify(relaxedRagfair), 'utf8');
+    const reloaded = await loadIndex({ sourcePath: sptData, locale: 'en', cacheDir });
+    expect(reloaded.summary.fromCache).toBe(false);
+    const relaxedIdx = new CompactIndex(reloaded);
+    expect(relaxedIdx.get(bsgBannedItem)?.meta?.['Flea']).toBe('50,000 ₽');
+    expect(relaxedIdx.get(catBannedItem)?.meta?.['Flea']).toBe('22,500 ₽');
+    expect(relaxedIdx.get(damagedBoxItem)?.meta?.['Flea']).toBe('24,000 ₽');
+    expect(relaxedIdx.get(customBannedPriced)?.meta?.['Flea']).toBe('100,500 ₽ (blacklisted)');
   });
 });

@@ -1,4 +1,4 @@
-# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.3.1`)
+# SP Mod Forge (`sp-mod.com`) Submission Sheet (`v1.3.2`)
 
 Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Create Mod Version forms) for a single-build `Tools` release.
 
@@ -23,16 +23,16 @@ Validated against `SP-Tushonka/forge` (`https://sp-mod.com`, Create Mod and Crea
 | Add-ons / Mod Lists | Checkboxes | Disable Add-ons: `Yes`, Disable Mod Lists: `Yes` |
 | Notifications | Checkbox | Subscribe to Comment Notifications: `Yes` (optional) |
 
-## 2. Create Mod Version form fields (`1.3.1`, single-build `Tools` release)
+## 2. Create Mod Version form fields (`1.3.2`, single-build `Tools` release)
 
 | Field | Rule | Value to enter |
 | :--- | :--- | :--- |
-| Version Number | Required (bare SemVer, max 50 chars) | `1.3.1` |
+| Version Number | Required (bare SemVer, max 50 chars) | `1.3.2` |
 | Description | Required (Markdown; opening ~250 chars shown in Discord) | Paste Section 4 below verbatim |
-| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.3.1/spt-id-lens-1.3.1-forge.zip` |
+| Download Link | Required (direct `.zip`/`.7z`, max 255 chars) | `https://github.com/TerribleTurtle/spt-id-lens/releases/download/v1.3.2/spt-id-lens-1.3.2-forge.zip` |
 | SPT Version Constraint | Required (single-minor SemVer range, max 75 chars) | `~5.0.0` |
-| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.3.1` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
-| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.3.1-forge.zip` |
+| VirusTotal Link 1 (URL) | Required (canonical `https://www.virustotal.com/gui/file/<64-hex-sha256>`) | Update from published `v1.3.2` GitHub Release asset SHA-256: `https://www.virustotal.com/gui/file/<64-hex-sha256>` |
+| VirusTotal Link 1 (Label) | Optional (max 255 chars) | `spt-id-lens-1.3.2-forge.zip` |
 | Fika Compatibility | Dropdown | `Compatibility Unknown` |
 | Mod Dependencies | Optional | Leave empty |
 | Publish Date | Optional | `Now` |
@@ -110,11 +110,12 @@ Independent community tool, not affiliated with or endorsed by the SPT or BepInE
 
 ---
 
-## 4. Version Notes for `1.3.1` (Paste into Create Mod Version -> Description)
+## 4. Version Notes for `1.3.2` (Paste into Create Mod Version -> Description)
 
 ```markdown
-Smoother offline snapshot setup and larger custom ID file support for big modpacks, with clearer warnings and safer browse recovery.
+More accurate Flea blacklist hover badges from SPT's Ragfair config, plus smoother offline snapshot setup and 10 MB custom ID files for large modpacks.
 
+- Ragfair config Flea bans: hover cards now honor SPT's `configs/ragfair.json` custom item bans, category bans, and damaged ammo pack rules on live `SPT_Data` and v2 snapshots, auto-refreshing local caches.
 - Larger custom ID files: raised the `.sptids*` read, export, Quick Fix, and editor buffer limit from 2 MB to 10 MB so large modpack exports load cleanly, with explicit skip warnings in Output if a file exceeds the cap.
 - Single-snapshot folder fallback: pointing your data source at a folder holding one `.json.gz` v2 snapshot now loads automatically and logs a direct-file tip, while rejecting multi-snapshot folders, symlinks, and oversized files.
 - Smarter browse recovery: folder and snapshot browse dialogs now reopen in your configured path (or its parent folder) when safe, skipping network shares, symlinks, and untrusted workspace paths.
